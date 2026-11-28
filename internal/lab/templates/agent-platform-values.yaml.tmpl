@@ -1373,12 +1373,13 @@ modelServing:
 # muster registration with the agent-platform tool group): the guest image
 # the pod's init container fetches — the lab registry's copy of a local build
 # (platform.vmManager.imageDir, pushed at `agentlab platform`, pinned by
-# digest so a rebuilt image rolls the pod) or, without one, the artifact the
-# chart's release published (the chart default) — and a state claim on the
-# node's local-path storage, so the fetched image and the golden PCR values
-# recorded into its policy.json survive a pod restart (the lab's VMs and their
-# disks with them). The devices come from the node, a privileged container
-# with the host's /dev; nothing is mounted from the node.
+# digest so a rebuilt image rolls the pod; guestImage.allowUnsigned where the
+# chart takes it, since no vm-manager release signed the build) or, without
+# one, the artifact the chart's release published (the chart default) — and a
+# state claim on the node's local-path storage, so the fetched image and the
+# golden PCR values recorded into its policy.json survive a pod restart (the
+# lab's VMs and their disks with them). The devices come from the node, a
+# privileged container with the host's /dev; nothing is mounted from the node.
 vm-manager:
 {{- with .VMManagerGuestImage }}
   guestImage:
@@ -1387,6 +1388,9 @@ vm-manager:
     tag: {{ .Tag }}
     digest: {{ .Digest }}
     plainHTTP: true
+{{- if .AllowUnsigned }}
+    allowUnsigned: true
+{{- end }}
 {{- end }}
   persistence:
     create: true
