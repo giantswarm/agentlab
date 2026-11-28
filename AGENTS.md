@@ -146,9 +146,8 @@ with Dex doing the logins.
   `aiKey.source` records, read in agentlab's process through `op`, `sops` or
   the embedded client and merge-patched into the key (secretsource.go,
   docs/secrets.md; never an argument, a file or the output — the run prints
-  the length; beekeeper's `secret copy` instead where it is on PATH; a held
-  key stays, a source that cannot be placed fails the run), else from
-  `$ANTHROPIC_API_KEY` on the host, else with a placeholder
+  the length; a held key stays, a source that cannot be placed fails the
+  run), else from `$ANTHROPIC_API_KEY` on the host, else with a placeholder
   so the ModelConfig resolves (agent turns then fail until the key is
   placed). Never inline a real key in config, templates, or rendered values.
   `platform.extraModels` adds further ModelConfigs (self-hosted
@@ -309,8 +308,6 @@ agentlab klaus-gateway-test # Swarmgeist on the host against the edge, and with 
 agentlab klaus-gateway-test --part signin  # a sign-in a turn needs, decided from Slack (Not now, a typed no, stop, the Sign in click resuming with accept, its retry held in muster's sign-in wait for --hold) and the portal's answer route; an answer to a request the other surface already answered is refused on both
 agentlab klaus-gateway-test --part refresh  # a real Slack sign-in through muster, then two replicas refreshing the same link at once: the person stays signed in and muster logs no refresh token reuse
 agentlab decisions-test  # klaus-gateway's POST /decisions as a ServiceAccount: answered by click, modal and thread reply, each a muster tool call as the user; a refusal, a close as defaulted
-agentlab beekeeper-decisions-test  # beekeeper serve behind muster puts decisions to people through klaus-gateway: a click (another user's refused), a thread reply, a default at the due time, a withdrawal; the guide conversing with its person in a direct message
-agentlab beekeeper-central-test --part notes  # beekeeper's central notes through two lab users' CLIs: note add --for the other, listed and answered on the other's machine, the answer printed once by the filer's watch across a restart; a withdrawal only its filer may make; a fold into and a park on a central note, the park settled with the answer once
 agentlab test            # RBAC assertions for every configured user
 agentlab backstage-test  # headless Backstage sign-in for every user, the portal's Agent Platform and Models pages (--agent kagent/<name>: on an existing agent, no create or delete)
 agentlab roadmap-test    # the fake pro (a fixture board) registered with muster as pro: x_pro_list_issues as the person, with backstage.hive the portal's roadmap-backend routes reading it; --keep leaves it for the Hive spec (docs/backstage.md "The roadmap board fixture")

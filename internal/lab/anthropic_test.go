@@ -27,10 +27,8 @@ const (
 	testEnvKey   = "sk-ant-env"   // #nosec G101 -- a test value, not a credential
 	// testKeySource is the reference the tests record as aiKey.source.
 	testKeySource = "op://lab/anthropic/credential"
-	// testToolVersion is what a fake beekeeper reports, testOpVersion a fake
-	// op.
-	testToolVersion = "v0.108.3"
-	testOpVersion   = "2.41.1"
+	// testOpVersion is what a fake op reports.
+	testOpVersion = "2.41.1"
 	// testReaderFailure is what the fake reader answers for a source it
 	// does not hold: the 1Password CLI without a signed-in account.
 	testReaderFailure = "op read --no-newline: exit status 1: [ERROR] not signed in"
@@ -54,38 +52,14 @@ func storedAnthropicKey(t *testing.T, f *fakeLab) string {
 	return string(raw)
 }
 
-// fakeSecretTool puts a fake beekeeper on PATH for a test: it records every
-// call and runs place against the fake lab, the way beekeeper writes the
-// value into the apiserver in its own process; nothing is read in-process.
-func fakeSecretTool(t *testing.T, place func() error) *[][]string {
-	t.Helper()
-	var calls [][]string
-	prevRun, prevOnPath, prevRead := runSecretTool, secretToolOnPath, readSecretSource
-	secretToolOnPath = func() bool { return true }
-	readSecretSource = func(context.Context, string) ([]byte, error) {
-		t.Error("a source read in agentlab's process while beekeeper is on PATH")
-		return nil, errors.New("not here")
-	}
-	runSecretTool = func(args ...string) (string, error) {
-		calls = append(calls, args)
-		if place == nil {
-			return "", errors.New("exit status 78: the shared vault answered nothing within a minute")
-		}
-		return "42 bytes\n", place()
-	}
-	t.Cleanup(func() { runSecretTool, secretToolOnPath, readSecretSource = prevRun, prevOnPath, prevRead })
-	return &calls
-}
-
-// fakeSecretSources replaces the source reader for a test, beekeeper off
-// PATH: each source answers its value from values, one it does not hold
-// fails as op does without a signed-in account, and every read is recorded.
-// The placement itself runs for real against the fake lab.
+// fakeSecretSources replaces the source reader for a test: each source
+// answers its value from values, one it does not hold fails as op does
+// without a signed-in account, and every read is recorded. The placement
+// itself runs for real against the fake lab.
 func fakeSecretSources(t *testing.T, values map[string]string) *[]string {
 	t.Helper()
 	var reads []string
-	prevRead, prevOnPath := readSecretSource, secretToolOnPath
-	secretToolOnPath = func() bool { return false }
+	prevRead := readSecretSource
 	readSecretSource = func(_ context.Context, source string) ([]byte, error) {
 		reads = append(reads, source)
 		v, ok := values[source]
@@ -94,7 +68,7 @@ func fakeSecretSources(t *testing.T, values map[string]string) *[]string {
 		}
 		return []byte(v), nil
 	}
-	t.Cleanup(func() { readSecretSource, secretToolOnPath = prevRead, prevOnPath })
+	t.Cleanup(func() { readSecretSource = prevRead })
 	return &reads
 }
 
@@ -103,7 +77,7 @@ func fakeSecretSources(t *testing.T, values map[string]string) *[]string {
 // ModelConfig resolves; a re-run leaves it; a real key is left alone too.
 func TestEnsureAnthropicSecretPlaceholder(t *testing.T) {
 	t.Setenv(AnthropicKeyEnv, "")
-	calls := fakeSecretTool(t, nil)
+	reads := fakeSecretSources(t, nil)
 	f := newFakeLab(t)
 	cfg := config.Default()
 	wrote, err := ensureAnthropicSecret(cfg)
@@ -117,8 +91,8 @@ func TestEnsureAnthropicSecretPlaceholder(t *testing.T) {
 	if err != nil || wrote {
 		t.Errorf("a re-run must leave the placeholder as it is: wrote %v, %v", wrote, err)
 	}
-	if len(*calls) != 0 {
-		t.Errorf("no source, no tooling call: %v", *calls)
+	if len(*reads) != 0 {
+		t.Errorf("no source, nothing read: %v", *reads)
 	}
 
 	real := newFakeLab(t, anthropicSecretWith(testRealKey))
@@ -135,7 +109,7 @@ func TestEnsureAnthropicSecretPlaceholder(t *testing.T) {
 // the placeholder, and never overwrites a real key.
 func TestEnsureAnthropicSecretFromEnv(t *testing.T) {
 	t.Setenv(AnthropicKeyEnv, testEnvKey)
-	fakeSecretTool(t, nil)
+	fakeSecretSources(t, nil)
 	cfg := config.Default()
 	for _, tc := range []struct {
 		name      string
@@ -165,17 +139,16 @@ func TestEnsureAnthropicSecretFromEnv(t *testing.T) {
 	}
 }
 
-// TestEnsureAnthropicSecretFromSource: a recorded source is handed to the
-// secret tooling as `secret copy <source> --to-secret
-// kind-<cluster>/kagent/kagent-anthropic/ANTHROPIC_API_KEY` — on a fresh lab
-// (the restore after down and up) and over the placeholder — and agentlab
-// writes nothing itself; a real key already there is left alone without a
-// call; the variable is ignored while a source is recorded.
+// TestEnsureAnthropicSecretFromSource: a recorded source is read in
+// agentlab's process and its value placed into
+// kagent/kagent-anthropic/ANTHROPIC_API_KEY — on a fresh lab (the restore
+// after down and up) and over the placeholder — the output naming the reader
+// and the length, never the value; a real key already there is left alone
+// without a read; the variable is ignored while a source is recorded.
 func TestEnsureAnthropicSecretFromSource(t *testing.T) {
 	t.Setenv(AnthropicKeyEnv, testEnvKey)
 	const source = testKeySource
 	cfg := config.Default()
-	cfg.ClusterName = "agentlab-2"
 	cfg.AIKey.Source = source
 
 	for _, tc := range []struct {
@@ -225,31 +198,14 @@ func TestEnsureAnthropicSecretFromSource(t *testing.T) {
 			t.Errorf("a real key is left alone, the source not read: %v", *reads)
 		}
 	})
-
-	t.Run("beekeeper on PATH places it", func(t *testing.T) {
-		f := newFakeLab(t)
-		calls := fakeSecretTool(t, func() error {
-			return ensureSecret(kagentNamespace, anthropicSecret, corev1.SecretTypeOpaque, map[string][]byte{anthropicSecretKey: []byte(testVaultKey)})
-		})
-		wrote, err := ensureAnthropicSecret(cfg)
-		if err != nil || !wrote {
-			t.Fatalf("wrote %v, %v", wrote, err)
-		}
-		want := []string{"secret", "copy", source, "--to-secret", "kind-agentlab-2/kagent/kagent-anthropic/ANTHROPIC_API_KEY"}
-		if len(*calls) != 1 || !reflect.DeepEqual((*calls)[0], want) {
-			t.Errorf("beekeeper calls %v, want one: %v", *calls, want)
-		}
-		if got := storedAnthropicKey(t, f); got != testVaultKey {
-			t.Errorf("key %q, want the one beekeeper placed", got)
-		}
-	})
 }
 
 // TestEnsureAnthropicSecretSourceFailureIsNoPlaceholder: a source that
 // cannot be read fails the run, naming the Secret, the source and what the
 // reader said, and nothing is written — a lab whose configuration says where
 // the key is never runs on a placeholder; the same for a source naming an
-// empty value, and when beekeeper answers but the key is not there.
+// empty value, and for one naming the placeholder, which the Secret then
+// still lacks a value for.
 func TestEnsureAnthropicSecretSourceFailureIsNoPlaceholder(t *testing.T) {
 	t.Setenv(AnthropicKeyEnv, "")
 	cfg := config.Default()
@@ -277,10 +233,10 @@ func TestEnsureAnthropicSecretSourceFailureIsNoPlaceholder(t *testing.T) {
 	}
 
 	newFakeLab(t)
-	fakeSecretTool(t, func() error { return nil })
+	fakeSecretSources(t, map[string]string{testKeySource: placeholderAPIKey})
 	_, err = ensureAnthropicSecret(cfg)
 	if err == nil || !strings.Contains(err.Error(), "still lacks a value") {
-		t.Errorf("an answer without the key is a failure: %v", err)
+		t.Errorf("a placement that leaves no key is a failure: %v", err)
 	}
 }
 
@@ -317,8 +273,7 @@ func TestClassifyAnthropicKey(t *testing.T) {
 // TestPreflightAsksForASourcesReader: a recorded source adds its reader to
 // the verdict when it is missing — one line per reader, naming the sources,
 // their Secrets and where the reader comes from; a k8s:// source needs none,
-// beekeeper on PATH answers for every source, and without a source no
-// reader is asked for.
+// and without a source no reader is asked for.
 func TestPreflightAsksForASourcesReader(t *testing.T) {
 	const sopsSource = "/lab/agents.sops.yaml#stringData.private-key"
 	sources := []SecretSource{
@@ -343,17 +298,13 @@ func TestPreflightAsksForASourcesReader(t *testing.T) {
 	if err := d.Preflight(); err != nil {
 		t.Errorf("with the readers answering: %v", err)
 	}
-	d.SecretReaders, d.Beekeeper = map[string]string{opBin: "", sopsBin: ""}, testToolVersion
-	if err := d.Preflight(); err != nil {
-		t.Errorf("with beekeeper answering: %v", err)
-	}
 	if err := (&Discovery{Tools: toolVersions("29.7.2")}).Preflight(); err != nil {
 		t.Errorf("without a source no reader is asked for: %v", err)
 	}
 }
 
 // TestReportAnthropicKeyLine: the report says where the key comes from —
-// the source with the tooling's version, the variable, or the placeholder
+// the source with its reader's version, the variable, or the placeholder
 // with the command that places the key.
 func TestReportAnthropicKeyLine(t *testing.T) {
 	cfg := config.Default()
@@ -368,9 +319,6 @@ func TestReportAnthropicKeyLine(t *testing.T) {
 	tools := toolVersions("29.7.2")
 	if line := keyLine(&Discovery{Tools: tools, KeySource: testKeySource, SecretReaders: map[string]string{opBin: testOpVersion}}); !strings.Contains(line, "aiKey.source "+testKeySource+" — agentlab reads it through op "+testOpVersion+" and places it into the Secret kagent/kagent-anthropic") {
 		t.Errorf("source line %q", line)
-	}
-	if line := keyLine(&Discovery{Tools: tools, KeySource: testKeySource, Beekeeper: testToolVersion}); !strings.Contains(line, "aiKey.source "+testKeySource+" — beekeeper "+testToolVersion+" places it into the Secret kagent/kagent-anthropic") {
-		t.Errorf("source line with beekeeper %q", line)
 	}
 	if line := keyLine(&Discovery{Tools: tools, KeySource: "k8s://kind-agentlab/kagent/kagent-anthropic/ANTHROPIC_API_KEY"}); !strings.Contains(line, "agentlab reads it through the kubeconfig context kind-agentlab") {
 		t.Errorf("k8s:// source line %q", line)
@@ -456,7 +404,7 @@ func TestWaitDefaultModelConfigResolved(t *testing.T) {
 
 // TestEnsurePortalAnthropicSecret: the portal's copy lands in its own
 // namespace by the agents' rules — the variable on a fresh lab, the recorded
-// source through the tooling to agent-platform/agentlab-anthropic — and the
+// source read and placed into agent-platform/agentlab-anthropic — and the
 // agents' Secret is not touched.
 func TestEnsurePortalAnthropicSecret(t *testing.T) {
 	stored := func(t *testing.T, f *fakeLab) string {
@@ -471,7 +419,7 @@ func TestEnsurePortalAnthropicSecret(t *testing.T) {
 
 	t.Run("from the variable", func(t *testing.T) {
 		t.Setenv(AnthropicKeyEnv, testEnvKey)
-		fakeSecretTool(t, nil)
+		fakeSecretSources(t, nil)
 		f := newFakeLab(t)
 		wrote, err := ensurePortalAnthropicSecret(config.Default())
 		if err != nil || !wrote {
@@ -493,25 +441,22 @@ func TestEnsurePortalAnthropicSecret(t *testing.T) {
 		cfg := config.Default()
 		cfg.AIKey.Source = testKeySource
 		f := newFakeLab(t)
-		calls := fakeSecretTool(t, func() error {
-			return ensureSecret(platformNamespace, portalAnthropicSecret, corev1.SecretTypeOpaque, map[string][]byte{anthropicSecretKey: []byte(testVaultKey)})
-		})
+		reads := fakeSecretSources(t, map[string]string{testKeySource: testVaultKey})
 		wrote, err := ensurePortalAnthropicSecret(cfg)
 		if err != nil || !wrote {
 			t.Fatalf("wrote %v, %v", wrote, err)
 		}
-		want := secretCopyArgs(testKeySource, "kind-agentlab/agent-platform/agentlab-anthropic/ANTHROPIC_API_KEY")
-		if len(*calls) != 1 || !reflect.DeepEqual((*calls)[0], want) {
-			t.Errorf("tooling calls %v, want one: %v", *calls, want)
+		if !reflect.DeepEqual(*reads, []string{testKeySource}) {
+			t.Errorf("sources read %v, want %s once", *reads, testKeySource)
 		}
 		if got := stored(t, f); got != testVaultKey {
-			t.Errorf("key %q, want the one the tooling placed", got)
+			t.Errorf("key %q, want the source's", got)
 		}
 	})
 
 	t.Run("placeholder", func(t *testing.T) {
 		t.Setenv(AnthropicKeyEnv, "")
-		fakeSecretTool(t, nil)
+		fakeSecretSources(t, nil)
 		f := newFakeLab(t)
 		if wrote, err := ensurePortalAnthropicSecret(config.Default()); err != nil || !wrote {
 			t.Fatalf("wrote %v, %v", wrote, err)

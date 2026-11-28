@@ -113,7 +113,7 @@ func TestEnsureGitHubAppSecret(t *testing.T) {
 // TestGitHubAppFromWorkspacesWiresAgentManager: a lab recording the
 // workspaces GitHub App and only the skills installation id wires
 // agent-manager's skills.github.app, and the Secret carries the workspaces
-// App's id while its private key source goes to the secret tooling.
+// App's id while its private key is placed from its source.
 func TestGitHubAppFromWorkspacesWiresAgentManager(t *testing.T) {
 	const workspacesKeySource = "/lab/agents.sops.yaml#stringData.private-key"
 	cfg := gitHubTokenTestConfig()
@@ -150,9 +150,9 @@ func TestGitHubAppFromWorkspacesWiresAgentManager(t *testing.T) {
 // TestGitHubAppWiresThePortal: the workspaces App with its OAuth client
 // gives the portal the App too — its Secret in extraEnvVarsSecrets, the
 // overlay's integrations.github apps entry referencing the env vars — and
-// the placement applies the public ids and hands the private key and the
-// client secret to the secret tooling. Without the client the portal stays
-// as it was.
+// the placement applies the public ids and places the private key and the
+// client secret from their sources. Without the client the portal stays as
+// it was.
 func TestGitHubAppWiresThePortal(t *testing.T) {
 	const keySource, clientSecretSource = "/lab/agents.sops.yaml#stringData.private-key", "/lab/agents.sops.yaml#stringData.client-secret" // #nosec G101 -- references, not credentials
 	cfg := gitHubTokenTestConfig()

@@ -37,12 +37,10 @@ type Discovery struct {
 	// Sources are every secret source agentlab.yaml records that up and
 	// platform place (recordedSecretSources); SecretReaders the versions of
 	// the CLIs they are read through (op, sops; secretsource.go), "" for one
-	// that is not on PATH or does not answer; Beekeeper beekeeper's version
-	// when it answers on PATH, which then places every source instead. All
-	// three probed only while a source is recorded.
+	// that is not on PATH or does not answer, probed only while a source is
+	// recorded.
 	Sources       []SecretSource
 	SecretReaders map[string]string
-	Beekeeper     string
 	// GitHubTokenSource is the reference recorded for the GitHub token
 	// (githubToken.source), "" when none.
 	GitHubTokenSource string
@@ -130,7 +128,6 @@ func Discover(cfg *config.Config) *Discovery {
 	d.Tools = toolVersions(dockerVersion())
 	d.Sources = recordedSecretSources(cfg)
 	if len(d.Sources) > 0 {
-		d.Beekeeper = beekeeperVersion()
 		d.SecretReaders = map[string]string{}
 		for _, s := range d.Sources {
 			if r := secretReader(s.Source); r != "" {
@@ -332,8 +329,7 @@ var toolRequirements = []toolRequirement{
 // where to get it. So nobody walks through the whole form to be refused at
 // boot time. The container engine is the one tool always asked for; a
 // secret source's reader (op, sops) only while agentlab.yaml records a
-// source of its form and beekeeper is not on PATH; everything else the lab
-// runs is in the binary.
+// source of its form; everything else the lab runs is in the binary.
 func (d *Discovery) Preflight() error {
 	var problems []string
 	for _, req := range toolRequirements {
@@ -669,13 +665,10 @@ func recordedSecretSources(cfg *config.Config) []SecretSource {
 	return out
 }
 
-// sourcePlacement says who places a recorded source on this machine:
-// beekeeper where it answers, else agentlab through the source's reader — or
-// that the reader is missing, so up and platform cannot.
+// sourcePlacement says how a recorded source is placed on this machine:
+// agentlab reads it through the source's reader — or the reader is missing,
+// so up and platform cannot.
 func (d *Discovery) sourcePlacement(source string) string {
-	if d.Beekeeper != "" {
-		return fmt.Sprintf("%s %s places it", secretTool, d.Beekeeper)
-	}
 	reader := secretReader(source)
 	if reader == "" {
 		kubeContext, _, _ := strings.Cut(strings.TrimPrefix(source, "k8s://"), "/")
@@ -688,12 +681,8 @@ func (d *Discovery) sourcePlacement(source string) string {
 }
 
 // secretReaderProblems are Preflight's verdicts on the readers: one per
-// reader a recorded source needs that does not answer, naming the sources —
-// none while beekeeper answers, which places them all.
+// reader a recorded source needs that does not answer, naming the sources.
 func (d *Discovery) secretReaderProblems() []string {
-	if d.Beekeeper != "" {
-		return nil
-	}
 	var problems []string
 	for _, reader := range []string{opBin, sopsBin} {
 		if d.SecretReaders[reader] != "" {
@@ -730,23 +719,6 @@ func secretReaderVersion(reader string) string {
 		return fields[1]
 	}
 	return strings.TrimSpace(first)
-}
-
-// beekeeperVersion is beekeeper's version (`beekeeper version` answers
-// `beekeeper vX.Y.Z (commit …)`; the second word), "" when it is not on
-// PATH or does not answer.
-func beekeeperVersion() string {
-	if !secretToolOnPath() {
-		return ""
-	}
-	out, err := outputQuiet(secretTool, "version")
-	if err != nil {
-		return ""
-	}
-	if fields := strings.Fields(out); len(fields) >= 2 {
-		return fields[1]
-	}
-	return strings.TrimSpace(out)
 }
 
 // dockerVersion is the engine version, naming podman when its
