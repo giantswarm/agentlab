@@ -74,7 +74,10 @@ chart version), then a generated overlay that swaps every in-cluster address
 for one this machine reaches — the frontend on `http://localhost:3000`, the
 backend on `backstage.localDevPort` (both bound to localhost, nothing on the
 network), the apiserver on its published port with
-the cluster CA, muster and the kagent API through the edge. The OIDC client
+the cluster CA, muster and the kagent API through the edge, and with
+`platform.observability` the lab Prometheus too
+(`gs.installations.agent-platform.mimir.url`), so the portal's metrics and
+the Usage page's model cost read it as the in-cluster portal does. The OIDC client
 and session secrets come from the lab's `agent-platform-secrets`, and the lab
 CA through `NODE_EXTRA_CA_CERTS`. All of it is written to
 `state/backstage-dev/`; the checkout is never written to.

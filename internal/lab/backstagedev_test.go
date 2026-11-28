@@ -52,6 +52,12 @@ func TestBackstageDevOverlay(t *testing.T) {
 				}
 			}
 		} `yaml:"agentPlatform"`
+		GS struct {
+			Installations map[string]struct {
+				MimirEnabled bool `yaml:"mimirEnabled"`
+				Mimir        struct{ URL string }
+			}
+		} `yaml:"gs"`
 	}
 	if err := yaml.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
@@ -65,6 +71,7 @@ func TestBackstageDevOverlay(t *testing.T) {
 		"apiserver caData":    {got.Kubernetes.ClusterLocatorMethods[0].Clusters[0].CAData, "Y2E="},
 		"muster url":          {got.Muster.Installations[0].URL, "https://muster.127.0.0.1.nip.io:8443/mcp"},
 		"kagent api":          {got.AgentPlatform.Kagent.Installations[platformNamespace].APIBaseURL, "https://agentgateway.127.0.0.1.nip.io:8443"},
+		"mimir url":           {got.GS.Installations[platformNamespace].Mimir.URL, "https://observability.127.0.0.1.nip.io:8443"},
 	}
 	for name, c := range checks {
 		if c[0] != c[1] {
@@ -73,6 +80,23 @@ func TestBackstageDevOverlay(t *testing.T) {
 	}
 	if got.Backend.Listen.Port != 7017 {
 		t.Errorf("backend.listen.port = %d, want 7017", got.Backend.Listen.Port)
+	}
+	if !got.GS.Installations[platformNamespace].MimirEnabled {
+		t.Error("gs.installations.agent-platform.mimirEnabled is not true: the local portal shows no metrics and no model cost")
+	}
+
+	// Without the lab's observability stack there is no Prometheus to name.
+	cfg.Platform.Observability = false
+	raw, err = backstageDevOverlay(cfg, "https://127.0.0.1:6443", []byte("ca"), "/users.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var off map[string]any
+	if err := yaml.Unmarshal(raw, &off); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := off["gs"]; ok {
+		t.Error("the overlay enables Mimir with platform.observability off")
 	}
 }
 

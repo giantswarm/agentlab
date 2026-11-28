@@ -289,10 +289,15 @@ func backstageDevInputs(ctx context.Context, cfg *config.Config) ([]devFile, []s
 	return files, env, nil
 }
 
+// installationsKey is the app-config key the portal's plugins list their
+// installations under (agentPlatform.kagent, gs, muster).
+const installationsKey = "installations"
+
 // backstageDevOverlay is the app-config the local run layers last: the local
 // URLs, and every in-cluster address of the chart's app-config swapped for
 // the one this machine reaches — the apiserver on its published port, muster
-// and the kagent API through the edge.
+// and the kagent API through the edge, and with platform.observability the
+// lab Prometheus too (the portal's metrics and model cost).
 func backstageDevOverlay(cfg *config.Config, apiserver string, caData []byte, usersFile string) ([]byte, error) {
 	backend := cfg.BackstageLocalDevURL()
 	overlay := map[string]any{
@@ -330,7 +335,7 @@ func backstageDevOverlay(cfg *config.Config, apiserver string, caData []byte, us
 			}},
 		},
 		musterValues: map[string]any{
-			"installations": []any{map[string]any{
+			installationsKey: []any{map[string]any{
 				nameKey:        platformNamespace,
 				urlKey:         cfg.MusterBaseURL() + "/mcp",
 				"authProvider": "oidc-agent-platform",
@@ -338,11 +343,27 @@ func backstageDevOverlay(cfg *config.Config, apiserver string, caData []byte, us
 		},
 		"agentPlatform": map[string]any{
 			"kagent": map[string]any{
-				"installations": map[string]any{
+				installationsKey: map[string]any{
 					platformNamespace: map[string]any{"apiBaseUrl": cfg.AgentgatewayBaseURL()},
 				},
 			},
 		},
+	}
+	if cfg.Platform.Observability {
+		// The chart's app-config says mimirEnabled: false, and the lab's
+		// override of it (backstage-catalog.yaml.tmpl) is in a ConfigMap this
+		// run does not read. Without a url the portal asks
+		// observability.<baseDomain> on 443, which answers only in the
+		// cluster: from this machine the lab Prometheus is behind the edge's
+		// own port. The key is the umbrella's release name, as there.
+		overlay["gs"] = map[string]any{
+			installationsKey: map[string]any{
+				platformNamespace: map[string]any{
+					"mimirEnabled": true,
+					"mimir":        map[string]any{urlKey: cfg.GatewayURL("observability")},
+				},
+			},
+		}
 	}
 	raw, err := yaml.Marshal(overlay)
 	if err != nil {
