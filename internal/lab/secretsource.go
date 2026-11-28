@@ -44,10 +44,6 @@ import (
 //     a Secret in another cluster, read through the embedded client with
 //     the named context of the shell's kubeconfig ($KUBECONFIG, else
 //     ~/.kube/config) — the one read of that kubeconfig the lab makes.
-//
-// Where beekeeper (secretTool) is on PATH, the reference is handed to its
-// `secret copy` instead, as before agentlab read sources itself: it reads
-// the value in its own process under its own vault rules.
 
 // The CLIs a source is read through.
 const (
@@ -106,13 +102,6 @@ func secretReader(source string) string {
 		return ""
 	}
 	return sopsBin
-}
-
-// secretToolOnPath reports whether beekeeper answers on PATH, which then
-// places every source; the seam the tests replace.
-var secretToolOnPath = func() bool {
-	_, err := exec.LookPath(secretTool)
-	return err == nil
 }
 
 // readSecretSource reads the one value source names, in this process; the
@@ -281,7 +270,7 @@ type sourcedSecretKey struct {
 // `agentlab place-secret`. A source that cannot be placed fails the run, so
 // a lab whose configuration says where a credential is never comes up
 // without it. It reports whether it wrote the key.
-func ensureSourcedKey(cfg *config.Config, k sourcedSecretKey) (bool, error) {
+func ensureSourcedKey(k sourcedSecretKey) (bool, error) {
 	ctx := context.Background()
 	held, err := secretKeyHeld(ctx, k.ns, k.name, k.key)
 	if err != nil {
@@ -291,7 +280,7 @@ func ensureSourcedKey(cfg *config.Config, k sourcedSecretKey) (bool, error) {
 		note("secret %s/%s key %s already holds a value, left alone (delete it and re-run to place %s again)", k.ns, k.name, k.key, k.source)
 		return false, nil
 	}
-	how, err := placeSecretSource(cfg, k.source, k.ns, k.name, k.key)
+	how, err := placeSecretSource(k.source, k.ns, k.name, k.key)
 	if err != nil {
 		return false, fmt.Errorf("secret %s/%s key %s from %s %s: %w\n  %s reads it; once the source answers, re-run `agentlab platform`",
 			k.ns, k.name, k.key, k.field, k.source, err, k.consumer)
@@ -308,16 +297,8 @@ func ensureSourcedKey(cfg *config.Config, k sourcedSecretKey) (bool, error) {
 
 // placeSecretSource writes the value source names into key of the lab
 // Secret ns/name, the Secret created when absent and its other keys kept,
-// and answers how, for the note: beekeeper's answer where it is on PATH,
-// else the reader and the value's length.
-func placeSecretSource(cfg *config.Config, source, ns, name, key string) (string, error) {
-	if secretToolOnPath() {
-		answer, err := runSecretTool(secretCopyArgs(source, secretTarget(cfg, ns, name, key))...)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("by %s: %s", secretTool, strings.TrimSpace(answer)), nil
-	}
+// and answers how, for the note: the reader and the value's length.
+func placeSecretSource(source, ns, name, key string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), secretSourceTimeout)
 	defer cancel()
 	value, err := readSecretSource(ctx, source)
@@ -417,7 +398,7 @@ func PlaceSecret(cfg *config.Config, source, target string) error {
 	}
 	ns, name, key := parts[0], parts[1], parts[2]
 	step("Placing %s into the Secret %s/%s key %s", source, ns, name, key)
-	how, err := placeSecretSource(cfg, source, ns, name, key)
+	how, err := placeSecretSource(source, ns, name, key)
 	if err != nil {
 		return fmt.Errorf("secret %s/%s key %s from %s: %w", ns, name, key, source, err)
 	}

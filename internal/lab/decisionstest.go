@@ -45,6 +45,7 @@ const (
 	decisionsTokenTTL    = 20 * time.Minute
 	// decisionsNote marks what the proof puts to the gateway as the lab's.
 	decisionsNote      = "agentlab"
+	decisionsKeyNote   = "note"
 	decisionsKeyLabel  = "label"
 	decisionsKeyPerson = "person"
 )
@@ -440,7 +441,7 @@ func (a *decisionsAPI) post(body map[string]any) (decisionReceipt, error) {
 // answered with tool; addressee is {"team", "channel"} or {"person"}.
 func decisionBody(addressee map[string]any, question, tool string) map[string]any {
 	body := map[string]any{
-		beekeeperKeyNote: decisionsNote,
+		decisionsKeyNote: decisionsNote,
 		"question":       question,
 		"statusQuo":      "graveler and glean run the release since Tuesday without a restart.",
 		"options": []any{
@@ -451,7 +452,7 @@ func decisionBody(addressee map[string]any, question, tool string) map[string]an
 		"due":       time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
 		"default":   "Wait for Monday.",
 		"askedBy":   "agentlab decisions-test",
-		"answer":    map[string]any{"tool": tool, "arguments": map[string]any{"note": decisionsNote}},
+		"answer":    map[string]any{"tool": tool, "arguments": map[string]any{decisionsKeyNote: decisionsNote}},
 	}
 	for k, v := range addressee {
 		body[k] = v

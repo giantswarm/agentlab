@@ -200,7 +200,6 @@ flag and stage.
 | `substrate-tunnel-test` | gRPC to an HTTP/1.1-only actor failing at once |
 | `klaus-gateway-test` | Swarmgeist through its Slack adapter, the OBO link store |
 | `decisions-test` | klaus-gateway's decisions |
-| `beekeeper-decisions-test`, `beekeeper-central-test`, `beekeeper-subscriptions-test` | beekeeper's decisions in Slack, its central resources, resource subscriptions through muster |
 | `backstage-test` | The headless Backstage sign-in and the muster hop with the person's token |
 
 ## Verify a downloaded release

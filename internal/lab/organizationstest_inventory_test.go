@@ -12,7 +12,7 @@ func TestSettledOrganizationInventory(t *testing.T) {
 	fixture := &unstructured.Unstructured{}
 	fixture.SetGeneration(7)
 	organization := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": organizationAPIVersion, beekeeperKeyKind: organizationKind,
+		"apiVersion": organizationAPIVersion, fieldKind: organizationKind,
 		crMetadata: map[string]any{"namespace": organizationsRootNamespace, nameKey: organizationsTestA},
 	}}
 	for _, present := range []bool{true, false} {

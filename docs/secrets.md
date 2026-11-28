@@ -28,8 +28,8 @@ dots in it resolves unquoted (`stringData.credentials.json.token`). For a
 `k8s://` source it walks the YAML or JSON document the key holds.
 
 `configure` refuses to go on while a recorded source's reader is not on PATH,
-naming the sources that need it, and `discover`'s report says who places each
-source.
+naming the sources that need it, and `discover`'s report names the reader
+each source is read through.
 
 ## What `up` and `platform` do
 
@@ -68,13 +68,3 @@ and the [GitHub sign-in](github-signin.md) App's client secret. A consumer
 that reads its environment only at start (the portal, Dex) takes the new
 value on its next restart; the next `agentlab platform` rolls the ones the lab
 manages.
-
-## beekeeper
-
-Where [beekeeper](https://github.com/giantswarm/beekeeper) answers on PATH,
-agentlab hands every source to its `secret copy <ref> --to-secret
-kind-<clusterName>/<namespace>/<secret>/<key>` instead of reading it: beekeeper
-reads the value in its own process under its own vault rules (its shared
-vault's service account, age identities from the vault) and agentlab prints
-its answer. The rest is the same: a held key stays, a failed placement fails
-the run, and `discover` names beekeeper as the one that places each source.

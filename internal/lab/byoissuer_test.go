@@ -413,9 +413,6 @@ func TestDefaultIssuerInCluster(t *testing.T) {
 	if targets, err := dexLocalhostTargets(cfg, render(cfg)); err != nil || len(targets) != 0 {
 		t.Errorf("sidecar targets under the domain = %v, %v; want none", targets, err)
 	}
-	if beekeeperDexSidecar(cfg) != "" {
-		t.Error("beekeeper serve gets the sidecar under the domain")
-	}
 
 	legacy := localhostIssuerConfig()
 	if targets, err := dexLocalhostTargets(legacy, render(legacy)); err != nil || len(targets[componentMCPKubernetes]) != 1 {
