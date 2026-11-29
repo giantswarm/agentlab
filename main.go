@@ -2139,7 +2139,7 @@ func vmManagerTestCmd() *cobra.Command {
 	var opts lab.VMManagerTestOptions
 	cmd := &cobra.Command{
 		Use:   "vm-manager-test [email]",
-		Short: "Headless vm-manager proof (the VM provisioner as a pod of the node): 401 anonymous -> the person's token accepted -> x_vm-manager_* through muster (annotations, get_host, images, networks) -> create_vm -> ready -> attestation -> delete_vm",
+		Short: "Headless vm-manager proof (the VM provisioner as a pod of the node): 401 anonymous (API and /metrics) -> the person's token accepted -> x_vm-manager_* through muster (annotations, get_host, images, networks) -> create_vm -> ready -> attestation -> delete_vm",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadProofLab()

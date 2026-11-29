@@ -64,14 +64,15 @@ platform:
     render says so.
 - **`agentlab platform`** turns `components.vm-manager` on in the chart's
   values: the meta chart's own `vm-manager:` block brings the pinned Service
-  name, OAuth against `global.identity` (the lab Dex, private URLs and IPs)
-  and the muster `MCPServer` with the `agent-platform` tool group and
-  forward-token auth; the lab adds `guestImage` (the guest image registry, by
-  digest, its CA as `registryCA`) when a local build is configured and a state
-  claim (`persistence.create: true`, the node's local-path storage) so the
-  fetched image, its golden PCR values and the lab's VM records survive a pod
-  restart. The pull always verifies the signature: the release's on the
-  release's own guest image, the build key's on a local build.
+  name, OAuth against `global.identity` (the lab Dex; vm-manager has no
+  anonymous mode and no switch for one from 0.30) and the muster `MCPServer`
+  with the `agent-platform` tool group and forward-token auth; the lab adds
+  `guestImage` (the guest image registry, by digest, its CA as `registryCA`)
+  when a local build is configured and a state claim (`persistence.create:
+  true`, the node's local-path storage) so the fetched image, its golden PCR
+  values and the lab's VM records survive a pod restart. The pull always
+  verifies the signature: the release's on the release's own guest image, the
+  build key's on a local build.
   A vm-manager whose own NetworkPolicy is always on admits on its API port
   only the callers its values name and lets out only DNS, the in-cluster
   peers its values name and every public address (its guests share the pod's
@@ -164,12 +165,16 @@ agentlab vm-manager-test [email] [--skip-vm] [--vm-timeout 6m]
 ```
 
 1. **The identity boundary, against the pod's Service from inside the
-   cluster** (a probe pod, the way muster dials it). `GET /api/v1/host`
-   without a token answers 401; with the person's Dex id_token — the very
-   token muster forwards — it answers the capability report (`ready`,
-   `missing`, the kernel, CPUs, memory). A vm-manager that answers
-   anonymously (OAuth off in the release's values), or refuses the lab's token
-   (another issuer, CA or audience), fails here with the fix.
+   cluster** (a probe pod, the way muster dials it). `GET /api/v1/host` and
+   `GET /metrics` without a token answer 401; with the person's Dex
+   id_token — the very token muster forwards — the host answers the
+   capability report (`ready`, `missing`, the kernel, CPUs, memory). A
+   vm-manager that answers anonymously (a release before 0.30), or refuses
+   the lab's token (another issuer, CA or audience), fails here with the fix.
+   With `platform.observability` the lab Prometheus reports the vm-manager
+   target up: its ServiceMonitor presents the chart's scrape token (Secret
+   `vm-manager-metrics`), the only credential besides an OAuth token that
+   `/metrics` takes.
 2. **Through muster as the person.** The `x_vm-manager_*` tools are
    aggregated — the core set of nineteen — with vm-manager's annotations
    intact (`get_host` read-only, `delete_vm` destructive: what a model reads
