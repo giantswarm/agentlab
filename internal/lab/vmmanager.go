@@ -71,6 +71,9 @@ type vmManagerGuestImage struct {
 	Repository string
 	Tag        string
 	Digest     string
+	// AllowUnsigned accepts the build, which no vm-manager release signed,
+	// where the chart takes the key (vmManagerTakesAllowUnsigned).
+	AllowUnsigned bool
 }
 
 // vmManagerHostPath is the guarded capability report the proof calls; the

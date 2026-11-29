@@ -51,6 +51,13 @@ platform:
   plain HTTP) when a local build is configured and a state claim
   (`persistence.create: true`, the node's local-path storage) so the fetched
   image, its golden PCR values and the lab's VM records survive a pod restart.
+  A local build is signed by no vm-manager release, and a vm-manager that
+  verifies the guest image's release signature (its `image pull`) refuses it
+  unless the chart is told to accept it: the lab adds
+  `guestImage.allowUnsigned: true` when the chart takes the key, which it
+  finds out by rendering the vm-manager release once more with the key set
+  (an older chart's closed `guestImage` block refuses it, and the lab leaves
+  it out). The release's own guest image is always verified.
   A `platform.devImages.vm-manager` build is side-loaded into the node and
   swapped in like model-manager's (both containers of the pod run it). The run
   waits until muster reports the registration reachable.
