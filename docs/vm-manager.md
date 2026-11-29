@@ -58,6 +58,17 @@ platform:
   finds out by rendering the vm-manager release once more with the key set
   (an older chart's closed `guestImage` block refuses it, and the lab leaves
   it out). The release's own guest image is always verified.
+  A vm-manager whose own NetworkPolicy is always on admits on its API port
+  only the callers its values name and lets out only DNS, the in-cluster
+  peers its values name and every public address (its guests share the pod's
+  egress), never the cluster's networks. The lab names its own
+  (`networkPolicy` in the values): muster and the probe pods of
+  `vm-manager-test` as callers, the lab Prometheus's namespace while it
+  scrapes, the lab Dex as a peer and, for a local guest image, the lab
+  registry's address on the kind network. It sets them when the chart takes
+  them, which it finds out by rendering the vm-manager release once more with
+  the probe pods as a caller (an older chart, whose policy is off by default,
+  refuses the key).
   A `platform.devImages.vm-manager` build is side-loaded into the node and
   swapped in like model-manager's (both containers of the pod run it). The run
   waits until muster reports the registration reachable.
@@ -216,5 +227,5 @@ pod (`--verbose` is on in the lab's values for a dev image).
 The pod's VMs end with the pod: a `agentlab platform` that rolls the
 Deployment (a new dev image, a new guest image digest, changed values) stops
 every VM; their records and disks stay on the state claim for the next
-`start_vm`. What is **not** in the lab: a network policy around the pod (the
-lab runs without policies).
+`start_vm`. The pod's policy is the chart's own (above); the connectivity
+chart's vm-manager policies join it only with `platform.networkPolicy`.
