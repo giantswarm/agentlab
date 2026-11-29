@@ -36,8 +36,9 @@ import (
 // Harness dev image travels. A build of the checkout's binary swaps in
 // through the dev-image loop (platform.devImages.vm-manager, devimages.go).
 //
-// Identity is the chart's: the meta chart's vm-manager block turns OAuth on
-// against the lab Dex through global.identity, and the chart's own MCPServer
+// Identity is the chart's: vm-manager is an OAuth resource server, always
+// (no anonymous mode from 0.30), against the lab Dex through global.identity,
+// and the chart's own MCPServer
 // CR carries the agent-platform tool group and forward-token auth, so muster
 // forwards the person's Dex id_token and vm-manager validates it. What the
 // wiring proves is `agentlab vm-manager-test` (vmmanagertest.go).
