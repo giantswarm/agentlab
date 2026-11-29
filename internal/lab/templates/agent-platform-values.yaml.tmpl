@@ -1393,10 +1393,8 @@ vm-manager:
     repository: {{ .Repository }}
     tag: {{ .Tag }}
     digest: {{ .Digest }}
-    plainHTTP: true
-{{- if .AllowUnsigned }}
-    allowUnsigned: true
-{{- end }}
+    registryCA:
+      configMap: {{ .CAConfigMap }}
 {{- end }}
   persistence:
     create: true

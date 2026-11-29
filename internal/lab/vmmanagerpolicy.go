@@ -17,7 +17,7 @@ import (
 // it admits on its API port only the pods its values name and lets out only
 // DNS, the peers its values name and every public address (its guests' NAT
 // shares the pod's egress): never the cluster's networks, where the lab's
-// Dex, the proofs' probe pods and the lab registry live. Its values name
+// Dex, the proofs' probe pods and the guest image registry live. Its values name
 // them (vmManagerNetworkPolicyFor); a chart from before has a policy switched
 // off by default and refuses the keys, so the chart decides, not a version
 // (vmManagerTakesPolicyPeers).
@@ -54,15 +54,15 @@ type vmManagerNetworkPolicy struct {
 	// EgressPeers holds the lab Dex, which validates people's tokens inside
 	// the cluster.
 	EgressPeers []vmManagerEgressPeer
-	// PrivateCIDRs holds the lab registry's address on the kind network
-	// while the guest image is a local build the pod's init container pulls
-	// from it.
+	// PrivateCIDRs holds the guest image registry's address on the kind
+	// network while the guest image is a local build the pod's init
+	// container pulls from it.
 	PrivateCIDRs []string
 }
 
-// vmManagerNetworkPolicyFor is the block for this lab. registryIP is the lab
-// registry's address on the kind network, empty when the guest image is the
-// release's.
+// vmManagerNetworkPolicyFor is the block for this lab. registryIP is the
+// guest image registry's address on the kind network, empty when the guest
+// image is the release's.
 func vmManagerNetworkPolicyFor(cfg *config.Config, registryIP string) *vmManagerNetworkPolicy {
 	p := &vmManagerNetworkPolicy{
 		IngressPods: []podLabel{{Key: appNameLabel, Value: componentMuster}, vmManagerProbeLabel},
@@ -77,13 +77,13 @@ func vmManagerNetworkPolicyFor(cfg *config.Config, registryIP string) *vmManager
 	return p
 }
 
-// vmManagerRegistryIP is the lab registry's address on the kind network, the
-// one the vm-manager pod's init container reaches it at.
-func vmManagerRegistryIP(cfg *config.Config) (string, error) {
-	out, err := outputQuiet(dockerBin, "inspect", "-f", `{{with index .NetworkSettings.Networks "`+kindDockerNetwork+`"}}{{.IPAddress}}{{end}}`, devRegistryName(cfg))
+// vmManagerGuestRegistryIP is the guest image registry's address on the kind
+// network, the one the vm-manager pod's init container reaches it at.
+func vmManagerGuestRegistryIP(cfg *config.Config) (string, error) {
+	out, err := outputQuiet(dockerBin, "inspect", "-f", `{{with index .NetworkSettings.Networks "`+kindDockerNetwork+`"}}{{.IPAddress}}{{end}}`, guestRegistryName(cfg))
 	ip := firstIPv4(out)
 	if err != nil || ip == "" {
-		return "", fmt.Errorf("the lab registry %s has no address on network %s (%q): %v", devRegistryName(cfg), kindDockerNetwork, strings.TrimSpace(out), err)
+		return "", fmt.Errorf("the guest image registry %s has no address on network %s (%q): %v", guestRegistryName(cfg), kindDockerNetwork, strings.TrimSpace(out), err)
 	}
 	return ip, nil
 }

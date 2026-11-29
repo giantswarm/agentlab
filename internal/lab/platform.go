@@ -581,7 +581,7 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 			return err
 		}
 		if cfg.Platform.VMManager.ImageDir != "" {
-			step("Pushing the guest image of %s into the lab registry", cfg.Platform.VMManager.ImageDir)
+			step("Signing the guest image of %s with this machine's build key and pushing it to the guest image registry", cfg.Platform.VMManager.ImageDir)
 		}
 		if err := pushVMManagerGuestImage(context.Background(), cfg); err != nil {
 			return err
@@ -746,22 +746,9 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 			return err
 		}
 	}
-	// A local guest image build is signed by no vm-manager release: a
-	// vm-manager that verifies the signature refuses it unless its chart is
-	// told to accept it, a key an older chart's closed schema refuses
-	// (vmmanagersignature.go). Into the values below.
-	var vmAllowUnsigned bool
-	if cfg.VMManagerEnabled() && cfg.Platform.VMManager.ImageDir != "" {
-		if vmAllowUnsigned, err = vmManagerTakesAllowUnsigned(cfg, roster); err != nil {
-			return err
-		}
-		if vmAllowUnsigned {
-			note("vm-manager verifies its guest image's release signature: the local build goes in with guestImage.allowUnsigned")
-		}
-	}
 	// A vm-manager whose own NetworkPolicy is always on admits only the
 	// callers and in-cluster peers its values name: the lab's are muster,
-	// the probe pods, Dex and, for a local guest image, the lab registry
+	// the probe pods, Dex and, for a local guest image, the guest image registry
 	// (vmmanagerpolicy.go). Into the values below.
 	var vmPolicy *vmManagerNetworkPolicy
 	if cfg.VMManagerEnabled() {
@@ -772,14 +759,14 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 		if takes {
 			registryIP := ""
 			if cfg.Platform.VMManager.ImageDir != "" {
-				if registryIP, err = vmManagerRegistryIP(cfg); err != nil {
+				if registryIP, err = vmManagerGuestRegistryIP(cfg); err != nil {
 					return err
 				}
 			}
 			vmPolicy = vmManagerNetworkPolicyFor(cfg, registryIP)
 			peers := "muster, the probe pods, Dex"
 			if registryIP != "" {
-				peers += ", the lab registry"
+				peers += ", the guest image registry"
 			}
 			note("vm-manager's own network policy is always on: its values name the lab's callers and peers (%s)", peers)
 		}
@@ -852,9 +839,6 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 		clusterPins(t)
 		t.PostRenderers = postRenderers
 		t.VMManagerReleaseTimeout = vmGuestImage.timeoutValue()
-		if t.VMManagerGuestImage != nil {
-			t.VMManagerGuestImage.AllowUnsigned = vmAllowUnsigned
-		}
 		t.VMManagerNetworkPolicy = vmPolicy
 	}); err != nil {
 		return err

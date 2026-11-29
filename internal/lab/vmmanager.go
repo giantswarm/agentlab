@@ -2,16 +2,22 @@ package lab
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/giantswarm/vm-manager/pkg/guestimage"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -65,15 +71,14 @@ type guestImageRecord struct {
 }
 
 // vmManagerGuestImage is the chart's guestImage block for a local build: the
-// lab registry as pods reach it, by digest, over plain HTTP.
+// guest image registry as pods reach it, by digest, over HTTPS under its own
+// CA (CAConfigMap), the build signed with this machine's build key.
 type vmManagerGuestImage struct {
-	Registry   string
-	Repository string
-	Tag        string
-	Digest     string
-	// AllowUnsigned accepts the build, which no vm-manager release signed,
-	// where the chart takes the key (vmManagerTakesAllowUnsigned).
-	AllowUnsigned bool
+	Registry    string
+	Repository  string
+	Tag         string
+	Digest      string
+	CAConfigMap string
 }
 
 // vmManagerHostPath is the guarded capability report the proof calls; the
@@ -147,12 +152,16 @@ func preflightVMManager(cfg *config.Config) error {
 	return nil
 }
 
-// pushVMManagerGuestImage publishes platform.vmManager.imageDir into the lab
-// registry as the guest image artifact and records the digest the values
-// template pins the chart to (vmManagerGuestImageStateFile). Idempotent: the
-// registry keeps what it has, an unchanged build is the same digest and the
-// pod stays. Without a directory the record goes, and the chart's default —
-// the release's published artifact — applies.
+// pushVMManagerGuestImage publishes platform.vmManager.imageDir into the
+// guest image registry as the guest image artifact, signed with this
+// machine's build key, and records the digest the values template pins the
+// chart to (vmManagerGuestImageStateFile); the registry's CA goes into the
+// ConfigMap the pod's pull trusts. Before anything is pushed the vm-manager
+// the lab runs must trust the build key (checkGuestImageTrust): it verifies
+// the signature and there is no way to accept an unsigned image. Idempotent:
+// an unchanged build is the same digest and the pod stays. Without a
+// directory the record goes, and the chart's default — the release's
+// published artifact, signed by the release — applies.
 func pushVMManagerGuestImage(ctx context.Context, cfg *config.Config) error {
 	dir := cfg.Platform.VMManager.ImageDir
 	if dir == "" {
@@ -161,15 +170,48 @@ func pushVMManagerGuestImage(ctx context.Context, cfg *config.Config) error {
 		}
 		return nil
 	}
+	key, keyPath, err := readBuildKey()
+	if err != nil {
+		return err
+	}
+	fingerprint, err := guestimage.Fingerprint(&key.PublicKey)
+	if err != nil {
+		return err
+	}
+	if err := checkGuestImageTrust(cfg, fingerprint); err != nil {
+		return err
+	}
 	if err := ensureDevRegistry(cfg); err != nil {
 		return err
 	}
-	ref := devRegistryHost(cfg) + "/" + vmManagerGuestImageRepository + ":" + vmManagerGuestImageTag
-	desc, err := guestimage.Push(ctx, dir, ref, guestimage.Options{PlainHTTP: true, Logger: slog.New(slog.DiscardHandler)})
+	port, err := ensureGuestRegistry(cfg)
 	if err != nil {
-		return fmt.Errorf("pushing the guest image of %s to the lab registry: %w", dir, err)
+		return err
 	}
-	record := guestImageRecord{ImageDir: dir, Reference: ref, Digest: desc.Digest.String()}
+	if err := ensureNamespace(platformNamespace); err != nil {
+		return err
+	}
+	ca, err := os.ReadFile(guestRegistryCAPath())
+	if err != nil {
+		return err
+	}
+	if _, err := applyTyped(ctx, &corev1.ConfigMap{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+		ObjectMeta: metav1.ObjectMeta{Name: guestRegistryCAConfigMap, Namespace: platformNamespace},
+		Data:       map[string]string{guestRegistryCAKey: string(ca)},
+	}); err != nil {
+		return fmt.Errorf("the guest image registry's CA for the pod: %w", err)
+	}
+	ref := "127.0.0.1:" + strconv.Itoa(port) + "/" + vmManagerGuestImageRepository + ":" + vmManagerGuestImageTag
+	desc, err := guestimage.Push(ctx, dir, ref, guestimage.Options{
+		RegistryCAs: []string{guestRegistryCAPath()},
+		SigningKey:  key,
+		Logger:      slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		return fmt.Errorf("pushing the guest image of %s to the guest image registry: %w", dir, err)
+	}
+	record := guestImageRecord{ImageDir: dir, Reference: guestRegistryEndpoint(cfg) + "/" + vmManagerGuestImageRepository + ":" + vmManagerGuestImageTag, Digest: desc.Digest.String()}
 	data, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
 		return err
@@ -177,12 +219,89 @@ func pushVMManagerGuestImage(ctx context.Context, cfg *config.Config) error {
 	if err := os.WriteFile(vmManagerGuestImageStateFile, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
-	note("the guest image of %s is in the lab registry as %s (%s); the pod pulls it by digest", dir, ref, desc.Digest)
+	note("the guest image of %s is in the guest image registry as %s (%s), signed with the build key %s (%s); the pod pulls it by digest over HTTPS and verifies it", dir, record.Reference, desc.Digest, fingerprint, keyPath)
 	return nil
 }
 
+// buildKeyEnv names the build key that signs a local guest image build,
+// as `vm-manager image push --sign-key` reads it.
+const buildKeyEnv = "VM_MANAGER_GUEST_IMAGE_SIGNING_KEY"
+
+// buildKeyPath is the build key: buildKeyEnv, else where `vm-manager image
+// keygen` and the vm-manager Makefile keep it ($XDG_STATE_HOME/vm-manager,
+// ~/.local/state/vm-manager).
+func buildKeyPath() string {
+	if p := os.Getenv(buildKeyEnv); p != "" {
+		return p
+	}
+	state := os.Getenv("XDG_STATE_HOME")
+	if state == "" {
+		home, _ := os.UserHomeDir()
+		state = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(state, "vm-manager", "dev-signing.key")
+}
+
+// readBuildKey reads the build key, or says how to make one.
+func readBuildKey() (*ecdsa.PrivateKey, string, error) {
+	path := buildKeyPath()
+	raw, err := os.ReadFile(path) // #nosec G304 -- the build key the person keeps
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, path, fmt.Errorf("a local guest image is signed with this machine's build key, and there is none at %s.\n  Fix: `make dev-signing-key` in the vm-manager checkout, then `make docker-build` so the dev image (platform.devImages.vm-manager) trusts it", path)
+	}
+	if err != nil {
+		return nil, path, err
+	}
+	key, err := guestimage.ParseSigningKey(raw)
+	if err != nil {
+		return nil, path, fmt.Errorf("the build key %s: %w", path, err)
+	}
+	return key, path, nil
+}
+
+// checkGuestImageTrust refuses a lab whose vm-manager would refuse its own
+// guest image: the build key's fingerprint must be among the keys the
+// vm-manager dev image trusts (`vm-manager image trust`), a build from
+// source with this machine's key. A released vm-manager trusts no build key.
+func checkGuestImageTrust(cfg *config.Config, fingerprint string) error {
+	image := cfg.Platform.DevImages[vmManagerMCPServer]
+	if image == "" {
+		return fmt.Errorf("a local guest image is signed with this machine's build key %s, which only a vm-manager built from source trusts, and platform.devImages.vm-manager is unset.\n  Fix: `make docker-build TAG=vm-manager:dev-<sha>` in the vm-manager checkout and set platform.devImages.vm-manager to it", fingerprint)
+	}
+	keys, err := imageTrustedKeys(image)
+	if err != nil {
+		return fmt.Errorf("the vm-manager dev image %s cannot say which keys it trusts, so its pod would refuse the local guest image signed with this machine's build key %s: %w\n  Fix: rebuild it from a vm-manager checkout with `vm-manager image trust` (`make docker-build`), which compiles in the build key of %s", image, fingerprint, err, filepath.Dir(buildKeyPath()))
+	}
+	if !slices.Contains(keys, fingerprint) {
+		return fmt.Errorf("the vm-manager dev image %s does not trust this machine's build key %s (it trusts %v), so its pod would refuse the local guest image.\n  Fix: rebuild it with `make docker-build` in the vm-manager checkout, which compiles in the build key of %s", image, fingerprint, keys, filepath.Dir(buildKeyPath()))
+	}
+	return nil
+}
+
+// imageTrustedKeys runs `vm-manager image trust` in the image, offline, and
+// returns the build key fingerprints it lists; a variable so tests answer
+// for docker.
+var imageTrustedKeys = func(image string) ([]string, error) {
+	out, err := outputQuiet(dockerBin, "run", "--rm", "--network", "none", "--entrypoint", "vm-manager", image, "image", "trust", "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	return parseTrustedKeys(out)
+}
+
+// parseTrustedKeys reads `vm-manager image trust -o json`.
+func parseTrustedKeys(out string) ([]string, error) {
+	var trust struct {
+		Keys []string `json:"keys"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &trust); err != nil {
+		return nil, fmt.Errorf("`vm-manager image trust -o json` answered %q: %w (a vm-manager from before build keys trusts none)", strings.TrimSpace(out), err)
+	}
+	return trust.Keys, nil
+}
+
 // vmManagerGuestImageFor is the chart's guestImage block for this lab: the
-// lab registry's copy of the local build, by the digest the last push
+// guest image registry's copy of the local build, by the digest the last push
 // recorded, or nil for the chart default (the release's artifact) — when no
 // build is configured, and while none has been pushed yet: `agentlab up`
 // renders the templates before the cluster and its registry exist, and
@@ -200,10 +319,11 @@ func vmManagerGuestImageFor(cfg *config.Config) (*vmManagerGuestImage, error) {
 		return nil, err
 	}
 	return &vmManagerGuestImage{
-		Registry:   devRegistryEndpoint(cfg),
-		Repository: vmManagerGuestImageRepository,
-		Tag:        vmManagerGuestImageTag,
-		Digest:     record.Digest,
+		Registry:    guestRegistryEndpoint(cfg),
+		Repository:  vmManagerGuestImageRepository,
+		Tag:         vmManagerGuestImageTag,
+		Digest:      record.Digest,
+		CAConfigMap: guestRegistryCAConfigMap,
 	}, nil
 }
 
@@ -263,7 +383,7 @@ func vmManagerHint(cfg *config.Config) string {
 	if !cfg.VMManagerEnabled() {
 		return "  vm-manager is not wired (platform.vmManager in agentlab.yaml; `agentlab configure --vm-manager --vm-manager-image-dir <dir>` turns it on)."
 	}
-	images := fmt.Sprintf("booting the local guest image build of %s (pushed to the lab registry)", cfg.Platform.VMManager.ImageDir)
+	images := fmt.Sprintf("booting the local guest image build of %s (signed with this machine's build key, served over HTTPS by the guest image registry)", cfg.Platform.VMManager.ImageDir)
 	if cfg.Platform.VMManager.ImageDir == "" {
 		images = "booting the guest image its release published"
 	}

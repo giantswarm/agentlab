@@ -99,6 +99,7 @@ func destroyCluster(cfg *config.Config) error {
 	// The lab registry (the `harness` dev image, devimages.go) served this
 	// cluster's Harness; its content is a push away on the next lab.
 	removeDevRegistry(cfg)
+	removeGuestRegistry(cfg)
 	// The next `up` is a new deployment for usage data (docs/telemetry.md).
 	endTelemetryDeployment()
 	return nil
