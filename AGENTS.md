@@ -167,9 +167,10 @@ with Dex doing the logins.
   The admins are `spec.admins`; the operator alone binds them
   (`organization-admins`), the lab never does. `up` keeps the default
   `Organization` `default`, Ready, with `platform-admins` in `spec.admins`,
-  `developers` as its editors and its own model (organizations.go). It runs
-  only on the draft pull requests of giantswarm/giantswarm#39492 for now
-  (docs/agents.md "The Organization kind prototype"); `up`, `platform` and
+  `developers` as its editors and its own model (organizations.go). It needs
+  agent-platform 4.187.0-rc.5, agent-platform-operator 0.5.0-rc.1 and
+  agent-manager 4.0.0-rc.1 or newer (docs/agents.md "The Organization
+  kind"); `up`, `platform` and
   every part of `organizations-test` stop at once on a CRD, an operator or
   an agent-manager of the earlier shape (organizationkind.go). There
   agent-manager's tools take an organization by its name (`organization`),

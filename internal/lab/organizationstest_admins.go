@@ -429,7 +429,7 @@ func (p *adminsProof) switchOffRefused() (string, error) {
 	_, err = k.clientset.AdmissionregistrationV1().ValidatingAdmissionPolicies().Get(ctx, organizationSwitchOffPolicy, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
-		return "", fmt.Errorf("the installed chart has no ValidatingAdmissionPolicy %s, which refuses an organization's switch-off (decision D10): it needs the chart of %s — docs/agents.md \"The Organization kind prototype\"", organizationSwitchOffPolicy, organizationSwitchOffChart)
+		return "", fmt.Errorf("the installed chart has no ValidatingAdmissionPolicy %s, which refuses an organization's switch-off (decision D10): it needs the chart of %s — docs/agents.md \"The Organization kind\"", organizationSwitchOffPolicy, organizationSwitchOffChart)
 	case err != nil:
 		return "", fmt.Errorf("the ValidatingAdmissionPolicy %s: %w", organizationSwitchOffPolicy, err)
 	}

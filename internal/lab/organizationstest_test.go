@@ -677,11 +677,11 @@ func TestPlatformValuesOrganizations(t *testing.T) {
 		return values
 	}
 	on := config.Default()
-	on.Platform.ChartVersion = "4.175.0-rc.9"
+	on.Platform.ChartVersion = config.OrganizationKindChartFloor.String()
 	below := config.Default()
-	below.Platform.ChartVersion = "4.174.0"
+	below.Platform.ChartVersion = "4.186.0"
 	off := config.Default()
-	off.Platform.ChartVersion = "4.175.0-rc.9"
+	off.Platform.ChartVersion = config.OrganizationKindChartFloor.String()
 	off.Platform.Organizations.Enabled = false
 	musterAll := func(values map[string]any) any {
 		chart, _ := values[componentMuster].(map[string]any)[componentMuster].(map[string]any)

@@ -377,85 +377,38 @@ HelmRelease field lock among them) judge; `up` fails if it is refused. The
 summary names the namespace. The lab's values also count the operator's
 ServiceAccount quota under `count/serviceaccounts` (HACKS.md U42).
 
-### The Organization kind prototype
+### The Organization kind
 
-The lab runs organizations on the `Organization` kind only with the draft
-pull requests of giantswarm/giantswarm#39492; no released chart carries it
-yet. To run the prototype:
+The lab runs organizations on the `Organization` kind from these releases
+of giantswarm/giantswarm#39492 on:
 
-1. **The chart** from branch `organization-kind-chart` of
-   giantswarm/agent-platform (giantswarm/agent-platform#1489), at its
-   current head, which installs the `Organization` CRD in the shape of
-   giantswarm/organization-operator#673 (`spec.capabilities.agentPlatform`)
-   and the roles and admission policies of this model. Its earlier builds
-   carry the earlier shape (`spec.agentPlatform`). Either a checkout
-   (`agentlab configure --chart-path
-   /path/to/agent-platform/helm/agent-platform`, the branch checked out) or
-   its dev builds (`agentlab configure --chart-path "" --chart-branch
-   organization-kind-chart`). See [Installing an unreleased
-   chart](platform.md#installing-an-unreleased-chart) and [Dev
-   channel](platform.md#dev-channel).
-2. **agent-platform-operator and agent-manager** as dev builds, chart and
-   image together: their charts carry the RBAC on
-   `organizations.security.giantswarm.io`, which `platform.devImages` (an
-   image only) does not. A `platform.valuesFiles` overlay points the two
-   components of the meta chart at the dev charts, whose image tags are
-   their versions:
+| Component | First release | Pull request |
+|---|---|---|
+| agent-platform (the chart: the `Organization` CRD, roles and admission policies) | 4.187.0-rc.5 | giantswarm/agent-platform#1489 |
+| agent-platform-operator | 0.5.0-rc.1 | giantswarm/agent-platform-operator#69 |
+| agent-manager | 4.0.0-rc.1 | giantswarm/agent-manager#475 |
+| the portal (Backstage) | 3.52.0-rc.3 | giantswarm/backstage#3651 |
+
+Earlier releases reconcile `AgentPlatformOrganization`. To run it:
+
+1. **The chart** at 4.187.0-rc.5 or newer: `agentlab configure
+   --chart-version 4.187.0-rc.11`.
+2. **The component releases.** The chart's ranges admit the operator's,
+   agent-manager's and the portal's first releases on the kind while they
+   are release candidates only with `gitops.prereleases`. A
+   `platform.valuesFiles` overlay turns it on:
 
    ```yaml
-   # organization-kind.yaml, listed in platform.valuesFiles
-   components:
-     agent-platform-operator:
-       # giantswarm/agent-platform-operator#69 at its head dee58c4
-       versionRange: "0.4.9-r1b5e09bdt20261126140120hdee58c4"
-     agent-manager:
-       # giantswarm/agent-manager#475 at its head 6f0d54a, with main's
-       # A2A-Version fix (giantswarm/agent-manager#480)
-       versionRange: "3.5.11-r1b5e09bdt20261126135049h6f0d54a"
+   # prereleases.yaml, listed in platform.valuesFiles
+   gitops:
+     prereleases: true
    ```
 
-   These are the first builds of the shape of
-   giantswarm/organization-operator#673, from the branch
-   `organization-kind-prototype` of both repositories. The branch's earlier
-   builds read `spec.agentPlatform` and `status.agentPlatform`, also those
-   on the same release line (`0.4.9-r1b5e09bdt20261126115358h34fb3f4`), and
-   no release of either component serves the shape yet.
-
-   This agent-manager build takes every organization by its name: each
-   tool of an organization's contents takes one argument `organization`,
-   the name of the `Organization`, and never its namespace (see [The
-   tools take the organization's name](#the-tools-take-the-organizations-name)).
-   The lab's proofs call it so; an earlier build of the pull request, which
-   took the namespace, fails them.
-
-   Both charts are in `oci://gsoci.azurecr.io/charts/giantswarm` (the
-   repository the meta chart already names; the catalog metadata of these
-   builds is in giantswarm-test-catalog). Their images are
-   `gsoci.azurecr.io/giantswarm/agent-platform-operator` and
-   `gsoci.azurecr.io/giantswarm/agent-manager` at the same tags. A newer
-   build of either pull request has a newer tag: put it in the overlay.
-3. **The portal** from branch `organization-kind-portal` of
-   giantswarm/backstage (giantswarm/backstage#3651), which lists
-   organizations from `Organization` objects. Its dev image is
-   `gsoci.azurecr.io/giantswarm/backstage:3.50.2-r19abaa42t20261124225820h1ac3271`.
-   The lab takes it as a local tag: pull it, tag it, and put the local tag
-   under `platform.devImages.backstage`:
-
-   ```sh
-   docker pull gsoci.azurecr.io/giantswarm/backstage:3.50.2-r19abaa42t20261124225820h1ac3271
-   docker tag gsoci.azurecr.io/giantswarm/backstage:3.50.2-r19abaa42t20261124225820h1ac3271 backstage:organization-kind-3651
-   ```
-
-   ```yaml
-   platform:
-     devImages:
-       backstage: backstage:organization-kind-3651
-   ```
-4. **A certificate.** agent-manager from v3.5.0 refuses a Dex issuer on
-   loopback, which a lab made with `agentlab configure --defaults` has. Until
-   giantswarm/agentlab#1347 is fixed, such a lab needs `platform.tls`: see
-   [Bring your own certificate](tls.md#bring-your-own-certificate).
-5. `agentlab platform`, then `agentlab organizations-test`.
+   agent-manager takes every organization by its name: each tool of an
+   organization's contents takes one argument `organization`, the name of
+   the `Organization`, and never its namespace (see [The tools take the
+   organization's name](#the-tools-take-the-organizations-name)).
+3. `agentlab platform`, then `agentlab organizations-test`.
 
 The lab checks the first two steps and stops at once when one is missing:
 
@@ -463,14 +416,14 @@ The lab checks the first two steps and stops at once when one is missing:
   `agentlab up` and `agentlab platform` read the values schema of the chart
   they install. When it has no
   `agentPlatformOrganizations.organizationCRD`, they stop before the
-  install, in place of Helm's schema error, and name this section and
-  `agentlab configure --organizations=false`. A chart that cannot be read,
+  install, in place of Helm's schema error, and name this section, the
+  chart floor and `agentlab configure --organizations=false`. A chart that cannot be read,
   or that has no schema, is left to the install.
 - **A CRD of the earlier shape.** Before the default organization, `up`
   and `platform` read the served `Organization` CRD. When the schema of
   `v1alpha1` names the fields of `spec` and `spec.capabilities.agentPlatform`
   is not among them (the chart's earlier builds have `spec.agentPlatform`),
-  the run stops and names the chart branch of step 1. A schema that does not
+  the run stops and names the chart floor of step 1. A schema that does not
   name the fields of `spec` is left to the run. Every part of
   `organizations-test` reads it at its start too.
 - **An operator or agent-manager without the `Organization` kind, or of the
@@ -478,13 +431,12 @@ The lab checks the first two steps and stops at once when one is missing:
   the API server whether the ServiceAccounts of the Deployments
   `agent-platform-operator` and `agent-manager` may list
   `organizations.security.giantswarm.io` (a `SelfSubjectAccessReview` as
-  each), and read their images' tags: a dev build of
-  `organization-kind-prototype` before the build of step 2 reads the earlier
-  shape, and so does a release (a release candidate too), since no release
-  serves the shape yet. A tag that is no semantic version (a local build)
-  and another branch's dev build are left to the run. Every part of
+  each), and read their images' tags: a release (a release candidate too)
+  before the component's first release in the table reconciles
+  `AgentPlatformOrganization`. A tag that is no semantic version (a local
+  build) and a dev build are left to the run. Every part of
   `organizations-test` asks the same at its start. When a component may not
-  read the Organizations or is no build of the shape, the run stops and
+  read the Organizations or is a release before its floor, the run stops and
   names the component, its image and the overlay of step 2, in place of an
   organization that is not `AgentPlatformReady` after three minutes.
 
@@ -548,7 +500,7 @@ gateway does not wait for its first list of the namespaces before it
 serves, so a roster asked right at its start can also name the namespace.
 
 A lab that ran the earlier `AgentPlatformOrganization` model has no
-migration: start the prototype on a new lab (`agentlab down`, then `agentlab
+migration: start the `Organization` kind on a new lab (`agentlab down`, then `agentlab
 up`).
 
 ## The organizations proof
@@ -858,8 +810,8 @@ giantswarm/giantswarm#39501). agent-platform-operator binds them to
 `organization-admins`), the chart's admission policy refuses every other
 writer of a binding to that role, and agent-manager's member tools refuse
 the admin role. The right to create an `Organization` is one RBAC rule on
-the kind, which the lab's admin holds. It needs the prototype ([The
-Organization kind prototype](#the-organization-kind-prototype)).
+the kind, which the lab's admin holds. It needs the releases of [The
+Organization kind](#the-organization-kind).
 
 The lab's admin creates two organizations through `create_organization`:
 `agentlab-admins-a`, whose admin is the group of `alice@lab.local`, and

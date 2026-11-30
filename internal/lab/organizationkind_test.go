@@ -14,13 +14,13 @@ import (
 )
 
 // A chart whose schema has no agentPlatformOrganizations.organizationCRD is
-// refused with organizations on, naming the prototype's docs and the switch
-// that turns organizations off; the prototype's chart, organizations off, and
-// a chart the lab cannot read pass to the render.
+// refused with organizations on, naming the docs, the chart floor and the
+// switch that turns organizations off; a chart from the floor, organizations
+// off, and a chart the lab cannot read pass to the render.
 func TestCheckOrganizationsChart(t *testing.T) {
-	// The released charts' block: closed, with no CRD switch.
-	released := []byte(`{"properties":{"agentPlatformOrganizations":{"type":"object","additionalProperties":false,"properties":{"enabled":{"type":"boolean"}}}}}`)
-	prototype := []byte(`{"properties":{"agentPlatformOrganizations":{"type":"object","additionalProperties":false,"properties":{"enabled":{"type":"boolean"},"organizationCRD":{"type":"object"}}}}}`)
+	// The block of the charts before the floor: closed, with no CRD switch.
+	earlier := []byte(`{"properties":{"agentPlatformOrganizations":{"type":"object","additionalProperties":false,"properties":{"enabled":{"type":"boolean"}}}}}`)
+	current := []byte(`{"properties":{"agentPlatformOrganizations":{"type":"object","additionalProperties":false,"properties":{"enabled":{"type":"boolean"},"organizationCRD":{"type":"object"}}}}}`)
 	for _, tc := range []struct {
 		name          string
 		schema        []byte
@@ -28,14 +28,15 @@ func TestCheckOrganizationsChart(t *testing.T) {
 		organizations bool
 		refused       bool
 	}{
-		{name: "a released chart", schema: released, organizations: true, refused: true},
-		{name: "the prototype's chart", schema: prototype, organizations: true},
-		{name: "organizations off", schema: released},
+		{name: "a chart before the floor", schema: earlier, organizations: true, refused: true},
+		{name: "a chart from the floor", schema: current, organizations: true},
+		{name: "organizations off", schema: earlier},
 		{name: "a chart that cannot be read", loadErr: errors.New("registry unreachable"), organizations: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stubPlatformChartValues(t, platformChartValues{schema: tc.schema}, tc.loadErr)
 			cfg := config.Default()
+			cfg.Platform.ChartVersion = config.OrganizationKindChartFloor.String()
 			cfg.Platform.Organizations.Enabled = tc.organizations
 			err := checkOrganizationsChart(cfg)
 			if !tc.refused {
@@ -47,7 +48,7 @@ func TestCheckOrganizationsChart(t *testing.T) {
 			if err == nil {
 				t.Fatal("not refused")
 			}
-			for _, want := range []string{`docs/agents.md "The Organization kind prototype"`, "agentlab configure --organizations=false"} {
+			for _, want := range []string{`docs/agents.md "The Organization kind"`, "agentlab configure --organizations=false", config.OrganizationKindChartFloor.String()} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the refusal does not name %q:\n%s", want, err)
 				}
@@ -58,11 +59,11 @@ func TestCheckOrganizationsChart(t *testing.T) {
 
 // The check reads each component's Deployment for the ServiceAccount it
 // reviews and the image it names, and the problem names each component whose
-// ServiceAccount may not read the Organizations, or whose image is no build
-// of the shape of giantswarm/organization-operator#673 (an earlier build of
-// the prototype's branch, on the same release line too, or a release), its
-// image, and the overlay of the prototype's docs; nothing when both may read
-// and serve the shape, and nothing for a tag that cannot tell.
+// ServiceAccount may not read the Organizations, or whose image is a release
+// before its first release of the shape of
+// giantswarm/organization-operator#673, its image, and the overlay of the
+// docs; nothing when both may read and serve the shape, and nothing for a tag
+// that cannot tell (a dev build, a local build).
 func TestOrganizationKindProblem(t *testing.T) {
 	deployment := func(name, serviceAccount, image string) *appsv1.Deployment {
 		return &appsv1.Deployment{
@@ -74,13 +75,11 @@ func TestOrganizationKindProblem(t *testing.T) {
 		}
 	}
 	const (
-		// The first dev builds of the shape, and builds of the prototype's
-		// branch before them: the operator's on the same release line.
-		operatorImage        = "gsoci.azurecr.io/giantswarm/agent-platform-operator:0.4.9-r1b5e09bdt20261126140120hdee58c4"
-		managerImage         = "gsoci.azurecr.io/giantswarm/agent-manager:3.5.11-r1b5e09bdt20261126135049h6f0d54a"
-		earlierOperatorImage = "gsoci.azurecr.io/giantswarm/agent-platform-operator:0.4.9-r1b5e09bdt20261126115358h34fb3f4"
-		earlierManagerImage  = "gsoci.azurecr.io/giantswarm/agent-manager:3.5.9-r1b5e09bdt20261125120439h31a58c6"
-		releasedManagerImage = "gsoci.azurecr.io/giantswarm/agent-manager:3.5.12"
+		// Releases of the shape, and the releases before the floors.
+		operatorImage        = "gsoci.azurecr.io/giantswarm/agent-platform-operator:0.5.0"
+		managerImage         = "gsoci.azurecr.io/giantswarm/agent-manager:4.0.0-rc.9"
+		earlierOperatorImage = "gsoci.azurecr.io/giantswarm/agent-platform-operator:0.4.8"
+		earlierManagerImage  = "gsoci.azurecr.io/giantswarm/agent-manager:3.5.12"
 	)
 	operator := componentAccessOf(deployment(agentPlatformOperator, agentPlatformOperator, operatorImage))
 	manager := componentAccessOf(deployment(agentManagerMCPServer, "", managerImage))
@@ -101,16 +100,15 @@ func TestOrganizationKindProblem(t *testing.T) {
 		{name: "agent-manager may not", operator: true,
 			named:    []string{platformNamespace + "/default", managerImage},
 			notNamed: []string{platformNamespace + "/" + agentPlatformOperator, operatorImage}},
-		{name: "an earlier build of the operator", operator: true, manager: true, operatorImage: earlierOperatorImage,
-			named:    []string{earlierOperatorImage, "before 0.4.9-r1b5e09bdt20261126140120hdee58c4", earlierSpecPath},
+		{name: "an earlier release of the operator", operator: true, manager: true, operatorImage: earlierOperatorImage,
+			named:    []string{earlierOperatorImage, "before 0.5.0-rc.1", "AgentPlatformOrganization"},
 			notNamed: []string{managerImage}},
-		{name: "an earlier build of agent-manager", operator: true, manager: true, managerImage: earlierManagerImage,
-			named:    []string{earlierManagerImage, "before 3.5.11-r1b5e09bdt20261126135049h6f0d54a", earlierSpecPath},
+		{name: "an earlier release of agent-manager", operator: true, manager: true, managerImage: earlierManagerImage,
+			named:    []string{earlierManagerImage, "before 4.0.0-rc.1", "AgentPlatformOrganization"},
 			notNamed: []string{operatorImage}},
-		{name: "a release of agent-manager, which may read", operator: true, manager: true, managerImage: releasedManagerImage,
-			named:    []string{releasedManagerImage, "no release serves the shape"},
-			notNamed: []string{operatorImage}},
-		{name: "another branch's build and a local build are left to the run", operator: true, manager: true, wantNoProblemAtAll: true,
+		{name: "a release candidate from the floor", operator: true, manager: true, wantNoProblemAtAll: true,
+			operatorImage: "gsoci.azurecr.io/giantswarm/agent-platform-operator:0.5.0-rc.1", managerImage: "gsoci.azurecr.io/giantswarm/agent-manager:4.0.0-rc.1"},
+		{name: "a dev build and a local build are left to the run", operator: true, manager: true, wantNoProblemAtAll: true,
 			operatorImage: "gsoci.azurecr.io/giantswarm/agent-platform-operator:0.4.9-r89373ccct20261126135429h3109993", managerImage: "localhost/agent-manager:dev-1a2b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,7 +127,7 @@ func TestOrganizationKindProblem(t *testing.T) {
 				}
 				return
 			}
-			for _, want := range append([]string{"platform.valuesFiles", `docs/agents.md "The Organization kind prototype"`}, tc.named...) {
+			for _, want := range append([]string{"platform.valuesFiles", `docs/agents.md "The Organization kind"`}, tc.named...) {
 				if !strings.Contains(problem, want) {
 					t.Errorf("the problem does not name %q:\n%s", want, problem)
 				}
@@ -171,8 +169,8 @@ func TestOrganizationCRDShapeProblem(t *testing.T) {
 	}{
 		"the current shape": {crd: crd(map[string]any{organizationSpecCapabilitiesKey: properties(map[string]any{organizationCapabilityAgentPlatform: block})})},
 		"the earlier shape": {crd: crd(map[string]any{organizationCapabilityAgentPlatform: block}),
-			named: []string{earlierSpecPath, "giantswarm/organization-operator#673", "organization-kind-chart", "giantswarm/agent-platform#1489", organizationKindDocs}},
-		"no Agent Platform at all":         {crd: crd(map[string]any{}), named: []string{"no spec.capabilities.agentPlatform", "organization-kind-chart"}},
+			named: []string{earlierSpecPath, "giantswarm/organization-operator#673", config.OrganizationKindChartFloor.String(), "giantswarm/agent-platform#1489", organizationKindDocs}},
+		"no Agent Platform at all":         {crd: crd(map[string]any{}), named: []string{"no spec.capabilities.agentPlatform", config.OrganizationKindChartFloor.String()}},
 		"a schema without spec properties": {crd: crd(nil)},
 	} {
 		t.Run(name, func(t *testing.T) {
