@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -124,9 +125,9 @@ func (i vmImage) ref() string { return i.ID + "_" + i.Version }
 func (i vmImage) signed() bool { return i.Certificate != "" }
 
 // hasGolden reports whether the image's PCR policy carries golden firmware
-// values: without them vm-manager's verifier rejects every quote, so a VM
-// with require_attestation fails its boot by design until `vm-manager image
-// golden` recorded them (the README's Attestation section).
+// values: without them vm-manager's verifier rejects every quote and kills
+// every VM of the image at its first one; a released guest image carries the
+// values its release pipeline recorded (vm-manager's README, Attestation).
 func (i vmImage) hasGolden() bool {
 	if len(i.Policy) == 0 {
 		return false
@@ -260,7 +261,7 @@ func VMManagerTest(cfg *config.Config, email string, opts VMManagerTestOptions) 
 		return err
 	}
 	for _, img := range images {
-		golden := "no golden PCR values yet (`vm-manager image golden`)"
+		golden := "no golden PCR values: vm-manager refuses its VMs (hack/guest-image-golden.sh records them)"
 		if img.hasGolden() {
 			golden = "golden PCR values recorded"
 		}
@@ -480,17 +481,15 @@ func proveVMLifecycle(session *musterSession, prefix string, img vmImage, host *
 	if err := removeStaleTestVMs(session, prefix); err != nil {
 		return err
 	}
-	attest := img.hasGolden()
-	name := fmt.Sprintf("%s-%s", vmManagerTestVMPrefix, randHex(3))
-	how := "attestation required (the policy has golden PCR values)"
-	if !attest {
-		how = "attestation NOT required: the image's policy has no golden values yet (`vm-manager image golden` records them)"
+	if !img.hasGolden() {
+		return fmt.Errorf("image %s has no golden PCR values in its policy: vm-manager attests every VM and refuses each of this image at its first quote; record them for the pod's firmware with vm-manager's hack/guest-image-golden.sh before the push (docs/vm-manager.md)", img.ref())
 	}
-	step("%s %s on image %s (1 CPU, 1 GiB, 8 GiB disk) — %s", vmToolCreateVM, name, img.ref(), how)
+	name := fmt.Sprintf("%s-%s", vmManagerTestVMPrefix, randHex(3))
+	step("%s %s on image %s (1 CPU, 1 GiB, 8 GiB disk), attested against its golden PCR values", vmToolCreateVM, name, img.ref())
 	var created vmRecord
 	if err := callVMTool(session, prefix+vmToolCreateVM, map[string]any{
 		"name": name, "image": img.ref(), "cpus": 1, "memory_mib": 1024, "disk_gib": 8,
-		"require_attestation": attest, "wait_for": "none",
+		"wait_for": "none",
 		"metadata": map[string]string{"agentlab-proof": "vm-manager-test"}, // keys take no slashes
 	}, &created); err != nil {
 		return err
@@ -509,7 +508,7 @@ func proveVMLifecycle(session *musterSession, prefix string, img vmImage, host *
 	step("Following the boot with %s (installer boot -> installed boot -> READY=1 over vsock; up to %s)", vmToolGetVM, timeout)
 	vm, err := followVMBoot(session, prefix, created.ID, timeout)
 	if err != nil {
-		return err
+		return errors.New(explainQuoteVerdict(err.Error(), img.ref(), host.firmware()))
 	}
 	install, boot := "?", "?"
 	if vm.InstalledAt != nil {
@@ -520,11 +519,9 @@ func proveVMLifecycle(session *musterSession, prefix string, img vmImage, host *
 	}
 	note("ready: ip %s — install %s, installed boot to READY=1 %s", vm.IP, install, boot)
 
-	if attest {
-		step("%s: both stages verified", vmToolGetAttestation)
-		if err := proveVMAttestation(session, prefix, created.ID, img, host); err != nil {
-			return err
-		}
+	step("%s: both stages verified", vmToolGetAttestation)
+	if err := proveVMAttestation(session, prefix, created.ID, img, host); err != nil {
+		return err
 	}
 
 	if img.signed() {
@@ -651,7 +648,6 @@ func followVMBoot(session *musterSession, prefix, id string, timeout time.Durati
 // stage with PCR 13.
 func proveVMAttestation(session *musterSession, prefix, id string, img vmImage, host *vmHostInfo) error {
 	var att struct {
-		Required         bool     `json:"required"`
 		UserDataReleased bool     `json:"userDataReleased"`
 		Initrd           *vmQuote `json:"initrd"`
 		Ready            *vmQuote `json:"ready"`
@@ -702,7 +698,7 @@ func explainQuoteVerdict(message, image, firmware string) string {
 	default:
 		changed = "PCR " + m[1] + " differs from the recorded value"
 	}
-	return message + "\n  " + changed + ".\n  The image policy's golden values were recorded for another build: record them again on this pod — `vm-manager image golden " + image + " --clear`, one learn-mode boot, `vm-manager image golden " + image + " --from-vm <id>` (docs/vm-manager.md \"Recording the image's golden PCR values\")."
+	return message + "\n  " + changed + ".\n  The image policy's golden values were recorded for another build: follow the release's guest image, or record a local build's values again for this pod's vm-manager image with vm-manager's `hack/guest-image-golden.sh <vm-manager image> <image dir>` before the push of " + image + " (docs/vm-manager.md \"Recording the image's golden PCR values\")."
 }
 
 // removeStaleTestVMs deletes VMs an interrupted run left behind.

@@ -182,7 +182,7 @@ func TestStripANSI(t *testing.T) {
 func TestExplainQuoteVerdict(t *testing.T) {
 	host := &vmHostInfo{OVMFCode: "/usr/share/OVMF/OVMF_CODE_4M.fd", Firmware: &vmFirmware{SHA256: "50a48d30e35dd0bbba8e78838313ea5b8c9201408ce7fc50495f2f61bc5f12bf", Package: "ovmf-generic", Version: "2025.11-3ubuntu7.2"}}
 	firmware := explainQuoteVerdict("golden mismatch: pcr 0 expected c9894ac4…, got 306be437…", "giantswarm-vm-base_0.1.0", host.firmware())
-	for _, want := range []string{"golden mismatch: pcr 0 expected c9894ac4…, got 306be437…", "OVMF of the vm-manager pod image", "ovmf-generic 2025.11-3ubuntu7.2 (/usr/share/OVMF/OVMF_CODE_4M.fd, sha256 50a48d30e35d…)", "re-record golden PCRs", "vm-manager image golden giantswarm-vm-base_0.1.0 --clear", "docs/vm-manager.md"} {
+	for _, want := range []string{"golden mismatch: pcr 0 expected c9894ac4…, got 306be437…", "OVMF of the vm-manager pod image", "ovmf-generic 2025.11-3ubuntu7.2 (/usr/share/OVMF/OVMF_CODE_4M.fd, sha256 50a48d30e35d…)", "re-record golden PCRs", "hack/guest-image-golden.sh <vm-manager image> <image dir>", "giantswarm-vm-base_0.1.0", "docs/vm-manager.md"} {
 		if !strings.Contains(firmware, want) {
 			t.Fatalf("the PCR 0 verdict lacks %q:\n%s", want, firmware)
 		}
