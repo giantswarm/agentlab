@@ -148,9 +148,6 @@ Claude Code: claude mcp add --transport http muster https://muster.127.0.0.1.nip
 		inGroup(groupTesting, a2aTestCmd()),
 		inGroup(groupTesting, klausGatewayTestCmd()),
 		inGroup(groupTesting, decisionsTestCmd()),
-		inGroup(groupTesting, beekeeperDecisionsTestCmd()),
-		inGroup(groupTesting, beekeeperCentralTestCmd()),
-		inGroup(groupTesting, beekeeperSubscriptionsTestCmd()),
 		inGroup(groupTesting, backstageTestCmd()),
 		inGroup(groupTesting, roadmapTestCmd()),
 		inGroup(groupTesting, shaperTestCmd()),
@@ -2615,76 +2612,6 @@ func decisionsTestCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.GatewayBinary, "gateway-binary", "", "a local klaus-gateway build to run instead of the image — the proof of a branch")
 	cmd.Flags().IntVar(&opts.Port, "gateway-port", 0, "host port of the gateway's endpoints; the admin endpoints take the next port, the fake Slack Web API the one after (default: the lab's own, 18090 plus ten per port its apiServerPort sits above 6443, so two labs never share one)")
 	cmd.Flags().StringVar(&opts.RunDir, "run-dir", "", "directory for the gateway's stores, keys and log, kept afterwards (default: a temporary directory, removed)")
-	return cmd
-}
-
-func beekeeperDecisionsTestCmd() *cobra.Command {
-	var opts lab.BeekeeperDecisionsTestOptions
-	cmd := &cobra.Command{
-		Use:   "beekeeper-decisions-test",
-		Short: "Headless proof of beekeeper's decisions in Slack: beekeeper serve on the host over the lab's beekeeper resources, behind muster with the person's token forwarded, klaus-gateway and the fake Slack Web API; a decision for a person answered by their Choose click after another user's click was refused, a team's answered by a thread reply, one closed with its default at its due time refusing a late click, one withdrawn, each outcome an Event",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			return lab.BeekeeperDecisionsTest(cfg, opts)
-		},
-	}
-	cmd.Flags().StringVar(&opts.Version, "beekeeper-version", lab.BeekeeperDecisionsVersionDefault, "the beekeeper release whose binary and CRDs run")
-	cmd.Flags().StringVar(&opts.Binary, "beekeeper-binary", "", "a local linux beekeeper build to run instead of the release's binary — the proof of a branch")
-	cmd.Flags().StringVar(&opts.GatewayImage, "gateway-image", "", "the klaus-gateway image to run on the host network (default: the release the lab's meta chart runs as its klaus-gateway component)")
-	cmd.Flags().BoolVar(&opts.GuideOnly, "guide-only", false, "run the guide's conversation steps (6 to 9) without the decisions (1 to 5)")
-	cmd.Flags().BoolVar(&opts.TeamGroup, "team-group", false, "make the team's Slack user group, the asker alone, who answers its decisions (serve.groups; beekeeper with serve.groups, a klaus-gateway with GET /groups/{group}/members/{email})")
-	cmd.Flags().StringVar(&opts.LocalBeekeeper, "local-beekeeper", "", "a host beekeeper build for step 9: the person's own machine, its standby watch delivering the Slack reply into a background Claude Code guide session (claude on PATH)")
-	cmd.Flags().StringVar(&opts.GatewayBinary, "gateway-binary", "", "a local klaus-gateway build to run instead of the image")
-	cmd.Flags().IntVar(&opts.Port, "gateway-port", 0, "host port of the gateway's endpoints; the next four take its admin endpoints, the fake Slack Web API, beekeeper serve and its Postgres (default: the lab's own, 18090 plus ten per port its apiServerPort sits above 6443, so two labs never share one)")
-	cmd.Flags().StringVar(&opts.RunDir, "run-dir", "", "directory for the stores, keys, serve's configuration and the logs, kept afterwards (default: a temporary directory, removed)")
-	return cmd
-}
-
-func beekeeperCentralTestCmd() *cobra.Command {
-	var opts lab.BeekeeperCentralTestOptions
-	cmd := &cobra.Command{
-		Use:   "beekeeper-central-test",
-		Short: "Headless proof of beekeeper's central resources: beekeeper serve behind muster (on the host, or in the lab cluster from its chart with --chart), two local beekeepers as two lab users through it; a lease one claims refused to the other with its holder, a central lane hold stopping the other's merges, two merges into one lane taking turns, a machine's agent on the central roster, an unreachable central instance refused with exit 69, a team note answered by the other, a decision one person's CLI files for the other answered on the other's machine and printed once by the filer's watch across a restart",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			return lab.BeekeeperCentralTest(cfg, opts)
-		},
-	}
-	cmd.Flags().StringVar(&opts.Version, "beekeeper-version", lab.BeekeeperCentralVersionDefault, "the beekeeper release whose binary and CRDs run")
-	cmd.Flags().StringVar(&opts.Binary, "beekeeper-binary", "", "a local static linux beekeeper build for serve and both machines instead of the release's binary — the proof of a branch")
-	cmd.Flags().IntVar(&opts.Port, "port", 18093, "beekeeper serve's port in the node's network; the next one takes its Postgres")
-	cmd.Flags().StringVar(&opts.Chart, "chart", "", "a beekeeper chart directory or oci:// reference (at --beekeeper-version): serve runs in the lab cluster from the chart, as an installation runs it, its Environment and lane from the chart's values and its mailboxes in a CloudNativePG database, instead of on the host")
-	cmd.Flags().StringVar(&opts.RunDir, "run-dir", "", "directory for serve's configuration, the two machines and the logs, kept afterwards (default: a temporary directory, removed)")
-	cmd.Flags().StringVar(&opts.Part, "part", "", "run one step instead of the proof: "+lab.CentralPartNotes+" (a decision the admin's CLI files with note add --for the other user is listed and queued as <context>#<n> on the other's machine, refused to its filer's answer and answered there with note answer; the filer's standby watch, down while it was answered, prints its answer.recorded line from the central feed exactly once across two restarts; a second decision is refused to its addressee's note done and withdrawn by its filer; the admin's agent folds a decision into an open central one and parks on it, and once it is answered the watch says AGENT RESUMABLE once with the answer)")
-	return cmd
-}
-
-func beekeeperSubscriptionsTestCmd() *cobra.Command {
-	var opts lab.BeekeeperSubscriptionsTestOptions
-	cmd := &cobra.Command{
-		Use:   "beekeeper-subscriptions-test",
-		Short: "Headless proof of resource subscriptions relayed per user by muster: beekeeper serve on the host behind muster, two lab users subscribed with subscriptions/listen (MCP 2026-07-28) to their own mailboxes; each message reaches its person's stream only, a subscription to the other's mailbox is refused",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			return lab.BeekeeperSubscriptionsTest(cfg, opts)
-		},
-	}
-	cmd.Flags().StringVar(&opts.Version, "beekeeper-version", lab.BeekeeperSubscriptionsVersionDefault, "the beekeeper release whose serve and CRDs run")
-	cmd.Flags().StringVar(&opts.Binary, "beekeeper-binary", "", "a local static linux beekeeper build for serve instead of the release's binary")
-	cmd.Flags().IntVar(&opts.Port, "port", 18095, "beekeeper serve's port in the node's network; the next one takes its Postgres")
-	cmd.Flags().StringVar(&opts.RunDir, "run-dir", "", "directory for serve's configuration and log, kept afterwards (default: a temporary directory, removed)")
 	return cmd
 }
 

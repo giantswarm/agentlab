@@ -152,7 +152,7 @@ type sourcedKey struct{ key, field, source string }
 func ensureWorkspaceSecrets(cfg *config.Config) error {
 	if cfg.WorkspaceGitHubProvider() {
 		gh := cfg.Platform.Workspaces.GitHub
-		if err := placeWorkspaceSecret(cfg, config.WorkspaceProviderGitHub, config.WorkspaceGitHubSecretName, []sourcedKey{
+		if err := placeWorkspaceSecret(config.WorkspaceProviderGitHub, config.WorkspaceGitHubSecretName, []sourcedKey{
 			{config.WorkspaceGitHubPrivateKeyKey, "privateKeySource", gh.PrivateKeySource},
 			{config.GitHubClientSecretKey, "clientSecretSource", gh.ClientSecretSource},
 		}); err != nil {
@@ -161,7 +161,7 @@ func ensureWorkspaceSecrets(cfg *config.Config) error {
 	}
 	if cfg.WorkspaceGitLabProvider() {
 		gl := cfg.Platform.Workspaces.GitLab
-		if err := placeWorkspaceSecret(cfg, config.WorkspaceProviderGitLab, config.WorkspaceGitLabSecretName, []sourcedKey{
+		if err := placeWorkspaceSecret(config.WorkspaceProviderGitLab, config.WorkspaceGitLabSecretName, []sourcedKey{
 			{config.WorkspaceGitLabTokenKey, "tokenSource", gl.TokenSource},
 			{config.GitHubClientSecretKey, "clientSecretSource", gl.ClientSecretSource},
 			{config.WorkspaceGitLabPasswordKey, "passwordSource", gl.PasswordSource},
@@ -172,12 +172,12 @@ func ensureWorkspaceSecrets(cfg *config.Config) error {
 	return nil
 }
 
-func placeWorkspaceSecret(cfg *config.Config, instance, secret string, keys []sourcedKey) error {
+func placeWorkspaceSecret(instance, secret string, keys []sourcedKey) error {
 	for _, k := range keys {
 		if k.source == "" {
 			continue
 		}
-		if _, err := ensureSourcedKey(cfg, sourcedSecretKey{ns: platformNamespace, name: secret, key: k.key,
+		if _, err := ensureSourcedKey(sourcedSecretKey{ns: platformNamespace, name: secret, key: k.key,
 			field: "platform.workspaces." + instance + "." + k.field, source: k.source,
 			consumer: "the workspace-manager's provider instance " + instance}); err != nil {
 			return err

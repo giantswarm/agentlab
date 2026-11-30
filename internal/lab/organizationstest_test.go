@@ -173,7 +173,7 @@ func TestOrganizationManifest(t *testing.T) {
 		t.Errorf("spec.capabilities.agentPlatform enabled %v harnesses %v workers %v", enabled, harnesses, replicas)
 	}
 	got, _, _ := unstructured.NestedSlice(obj, "spec", "admins")
-	want := []any{map[string]any{beekeeperKeyKind: "Group", nameKey: testPlatformAdminsSubject}, map[string]any{beekeeperKeyKind: "User", nameKey: testAliceSubject}}
+	want := []any{map[string]any{fieldKind: "Group", nameKey: testPlatformAdminsSubject}, map[string]any{fieldKind: "User", nameKey: testAliceSubject}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("spec.admins %v, want %v", got, want)
 	}

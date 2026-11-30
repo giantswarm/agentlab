@@ -746,6 +746,19 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 			return err
 		}
 	}
+	// A local guest image build is signed by no vm-manager release: a
+	// vm-manager that verifies the signature refuses it unless its chart is
+	// told to accept it, a key an older chart's closed schema refuses
+	// (vmmanagersignature.go). Into the values below.
+	var vmAllowUnsigned bool
+	if cfg.VMManagerEnabled() && cfg.Platform.VMManager.ImageDir != "" {
+		if vmAllowUnsigned, err = vmManagerTakesAllowUnsigned(cfg, roster); err != nil {
+			return err
+		}
+		if vmAllowUnsigned {
+			note("vm-manager verifies its guest image's release signature: the local build goes in with guestImage.allowUnsigned")
+		}
+	}
 	// A chart whose render carries the workspace driver's CSIDriverConfig
 	// registers it with Substrate: the lab's own from an earlier install goes
 	// first, since Helm adopts no object another manager created. One that
@@ -814,6 +827,9 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 		clusterPins(t)
 		t.PostRenderers = postRenderers
 		t.VMManagerReleaseTimeout = vmGuestImage.timeoutValue()
+		if t.VMManagerGuestImage != nil {
+			t.VMManagerGuestImage.AllowUnsigned = vmAllowUnsigned
+		}
 	}); err != nil {
 		return err
 	}

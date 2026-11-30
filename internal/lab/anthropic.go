@@ -46,31 +46,6 @@ var (
 	portalAnthropicKey = anthropicKeySecret{platformNamespace, portalAnthropicSecret, "Backstage's AI chat"}
 )
 
-// secretTool is beekeeper (github.com/giantswarm/beekeeper), which places a
-// recorded source where it is on PATH (secretsource.go): its `secret copy
-// <ref> --to-secret kind-<cluster>/<ns>/<name>/<key>` reads the value in its
-// own process and writes it into the lab's Secret through the kind admin
-// kubeconfig it holds — the one key, the Secret created when absent. It
-// answers the value's length, never the value; agentlab prints that answer.
-// Without it agentlab reads the source itself (readSecretSource).
-const secretTool = "beekeeper" // #nosec G101 -- a tool's NAME, not a credential
-
-// runSecretTool runs the tooling and answers its stdout; the seam the tests
-// replace with a fake that records the call.
-var runSecretTool = func(args ...string) (string, error) { return outputQuiet(secretTool, args...) }
-
-// secretCopyArgs is the placement of one value: `secret copy <source>
-// --to-secret <target>`.
-func secretCopyArgs(source, target string) []string {
-	return []string{"secret", "copy", source, "--to-secret", target}
-}
-
-// secretTarget is the --to-secret form of a key: the kind context, the
-// namespace, the Secret and the key.
-func secretTarget(cfg *config.Config, ns, name, key string) string {
-	return fmt.Sprintf("kind-%s/%s/%s/%s", cfg.ClusterName, ns, name, key)
-}
-
 // ensureAnthropicSecret makes sure kagent/kagent-anthropic carries the key
 // the default ModelConfig references, so the ModelConfig resolves on every
 // lab — a fresh one included — and reports whether it wrote it (so callers
@@ -104,7 +79,7 @@ func ensurePortalAnthropicSecret(cfg *config.Config) (wrote bool, err error) {
 
 func ensureAnthropicKey(cfg *config.Config, s anthropicKeySecret) (wrote bool, err error) {
 	if source := cfg.AIKey.Source; source != "" {
-		return ensureSourcedKey(cfg, sourcedSecretKey{ns: s.ns, name: s.name, key: anthropicSecretKey, field: "aiKey.source", source: source, consumer: s.consumer})
+		return ensureSourcedKey(sourcedSecretKey{ns: s.ns, name: s.name, key: anthropicSecretKey, field: "aiKey.source", source: source, consumer: s.consumer})
 	}
 	state, err := anthropicSecretState(context.Background(), s.ns, s.name)
 	if err != nil {
