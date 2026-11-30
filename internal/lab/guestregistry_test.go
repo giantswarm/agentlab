@@ -77,7 +77,7 @@ func TestGuestRegistryCerts(t *testing.T) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
 		SerialNumber: randomSerial(), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{"gsoci.azurecr.io"},
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{mirrorUpstream},
 	}, caCert, &key.PublicKey, caKey)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestGuestRegistryCerts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := forged.Verify(x509.VerifyOptions{Roots: pool, DNSName: "gsoci.azurecr.io"}); err == nil {
+	if _, err := forged.Verify(x509.VerifyOptions{Roots: pool, DNSName: mirrorUpstream}); err == nil {
 		t.Error("a certificate the CA signed for another name verifies")
 	}
 	again, err := ensureGuestRegistryCerts(cfg)
