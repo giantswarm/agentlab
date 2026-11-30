@@ -716,10 +716,11 @@ type Platform struct {
 	// Agent Platform organizations: the chart's
 	// agentPlatformOrganizations.enabled, which installs
 	// agent-platform-operator and renders the organizations' roles and
-	// admission policies; `agentlab up` then keeps one default
-	// AgentPlatformOrganization in the root namespace
+	// admission policies, and organizationCRD.enabled, which installs the
+	// Organization CRD (the lab has no KaaS); `agentlab up` then keeps one
+	// default Organization with the Agent Platform enabled
 	// (organizations.go). On by default; it takes effect with the agents
-	// runtime on a chart from OrganizationsChartFloor on
+	// runtime on a chart from OrganizationKindChartFloor on
 	// (OrganizationsEnabled). `agentlab organizations-test` is the proof.
 	Organizations Organizations `yaml:"organizations"`
 	// Retired: the tenants mode (tenants.organizations, agent-manager's
@@ -785,6 +786,12 @@ type Organizations struct {
 // first that refuses tenants.organizations, the tenants mode
 // (giantswarm/agent-platform#1270, #1272).
 var OrganizationsChartFloor = semver.MustParse("4.175.0-rc.4")
+
+// OrganizationKindChartFloor is the first agent-platform release that runs
+// the organizations on the Organization kind (security.giantswarm.io), with
+// agentPlatformOrganizations.organizationCRD (giantswarm/agent-platform#1489).
+// The lab's organizations are Organizations, so they take effect from it on.
+var OrganizationKindChartFloor = semver.MustParse("4.187.0-rc.5")
 
 // Workspaces configures the workspace storage in the lab.
 type Workspaces struct {
@@ -2810,13 +2817,13 @@ func (c *Config) VMManagerEnabled() bool {
 
 // OrganizationsEnabled reports whether the platform runs Agent Platform
 // organizations: the platform with its agents runtime, the key on, and a
-// chart that carries the switch (OrganizationsChartFloor; a dev build or a
-// chart directory of the current line is taken to carry it).
+// chart that runs them on the Organization kind (OrganizationKindChartFloor;
+// a dev build or a chart directory of the current line is taken to).
 func (c *Config) OrganizationsEnabled() bool {
 	if !c.Platform.Enabled || !c.Platform.Agents || !c.Platform.Organizations.Enabled || c.LegacyChart() {
 		return false
 	}
-	_, below := c.chartBelow(OrganizationsChartFloor)
+	_, below := c.chartBelow(OrganizationKindChartFloor)
 	return !below
 }
 
@@ -2829,8 +2836,8 @@ func (c *Config) OrganizationsInactive() string {
 	case !c.Platform.Enabled || !c.Platform.Agents:
 		return "platform.organizations needs the platform with its agents runtime (platform.agents)"
 	}
-	chart, _ := c.chartBelow(OrganizationsChartFloor)
-	return fmt.Sprintf("platform.organizations needs agent-platform %s or newer (agentPlatformOrganizations); %s — `agentlab configure --chart-version <version>`, then `agentlab platform`", OrganizationsChartFloor, chart)
+	chart, _ := c.chartBelow(OrganizationKindChartFloor)
+	return fmt.Sprintf("platform.organizations needs agent-platform %s or newer (the Organization kind); %s — `agentlab configure --chart-version <version>`, then `agentlab platform`", OrganizationKindChartFloor, chart)
 }
 
 // AlertmanagerEnabled reports whether the lab runs the Alertmanager: the
