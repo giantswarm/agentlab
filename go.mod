@@ -14,7 +14,7 @@ require (
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/aws/aws-sdk-go-v2 v1.48.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.5
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.116.2
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/fluxcd/cli-utils v1.5.0
 	github.com/giantswarm/go-selfupdate v1.7.7
