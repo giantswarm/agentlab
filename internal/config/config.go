@@ -618,7 +618,8 @@ type Platform struct {
 	// agent-platform, forward-token auth against the lab Dex). The node is a
 	// privileged container, so the host's /dev/kvm and /dev/vhost-vsock are
 	// in it for the pod. The guest image is the artifact the chart's release
-	// published, or a local build pushed into the lab registry (imageDir).
+	// published, or a local build signed with this machine's build key and
+	// pushed to the guest image registry over HTTPS (imageDir).
 	// `agentlab configure` turns it off on a machine without the devices;
 	// --vm-manager turns it on. A build of the checkout swaps in through
 	// devImages.

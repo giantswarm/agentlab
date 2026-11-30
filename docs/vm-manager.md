@@ -37,35 +37,49 @@ platform:
   `--vm-manager-image-dir <dir>` names a local build.
 - **`agentlab up`** / **`agentlab platform`** refuse the key on a node without
   the devices, with the fix. With `imageDir` set, `platform` pushes the build
-  into the lab registry (`<cluster>-registry:5000`, the one the Harness dev
-  image uses; created when missing) as `vm-manager-guest-image:dev` with
-  `vm-manager image push` — the same code the release pipeline runs — and
-  records the manifest digest in `state/vm-manager-guest-image.json`. A
-  rebuilt image is a new digest: the next `platform` rolls the pod, whose init
-  container replaces the directory. Nothing is fixed at `kind create` any more.
+  into the **guest image registry** as `vm-manager-guest-image:dev` with
+  `vm-manager image push` — the same code the release pipeline runs — signed
+  with this machine's **build key**, and records the manifest digest in
+  `state/vm-manager-guest-image.json`. A rebuilt image is a new digest: the
+  next `platform` rolls the pod, whose init container replaces the directory.
+  - vm-manager reaches no registry over plain HTTP and accepts no unsigned
+    guest image, so a local build is signed and served over TLS. The guest
+    image registry is a zot container of its own,
+    `<cluster>-guest-registry:5000` on the kind network, at the release the lab
+    registry runs (nothing new to pull). It serves HTTPS only, under a CA of
+    its own in `state/guest-registry/`: the lab CA's name constraints admit the
+    platform domain alone. The CA goes to the pod as the ConfigMap
+    `vm-manager-guest-registry-ca`. The lab registry keeps everything else
+    (charts, the Harness dev image).
+  - The build key is the one `make dev-signing-key` makes in the vm-manager
+    checkout (`$XDG_STATE_HOME/vm-manager/dev-signing.key`, or
+    `VM_MANAGER_GUEST_IMAGE_SIGNING_KEY`). Only a vm-manager built from source
+    with it (`make docker-build`) trusts it; a released one trusts its
+    release's signature alone. So a local build needs
+    `platform.devImages.vm-manager`, and `platform` checks with `vm-manager
+    image trust` that the dev image trusts the key before it pushes, and
+    refuses with the fix otherwise.
+  - The chart that takes `guestImage.registryCA` is vm-manager 0.30 or newer:
+    an older chart's closed `guestImage` block refuses the values, and the
+    render says so.
 - **`agentlab platform`** turns `components.vm-manager` on in the chart's
   values: the meta chart's own `vm-manager:` block brings the pinned Service
   name, OAuth against `global.identity` (the lab Dex, private URLs and IPs)
   and the muster `MCPServer` with the `agent-platform` tool group and
-  forward-token auth; the lab adds `guestImage` (the lab registry, by digest,
-  plain HTTP) when a local build is configured and a state claim
-  (`persistence.create: true`, the node's local-path storage) so the fetched
-  image, its golden PCR values and the lab's VM records survive a pod restart.
-  A local build is signed by no vm-manager release, and a vm-manager that
-  verifies the guest image's release signature (its `image pull`) refuses it
-  unless the chart is told to accept it: the lab adds
-  `guestImage.allowUnsigned: true` when the chart takes the key, which it
-  finds out by rendering the vm-manager release once more with the key set
-  (an older chart's closed `guestImage` block refuses it, and the lab leaves
-  it out). The release's own guest image is always verified.
+  forward-token auth; the lab adds `guestImage` (the guest image registry, by
+  digest, its CA as `registryCA`) when a local build is configured and a state
+  claim (`persistence.create: true`, the node's local-path storage) so the
+  fetched image, its golden PCR values and the lab's VM records survive a pod
+  restart. The pull always verifies the signature: the release's on the
+  release's own guest image, the build key's on a local build.
   A vm-manager whose own NetworkPolicy is always on admits on its API port
   only the callers its values name and lets out only DNS, the in-cluster
   peers its values name and every public address (its guests share the pod's
   egress), never the cluster's networks. The lab names its own
   (`networkPolicy` in the values): muster and the probe pods of
   `vm-manager-test` as callers, the lab Prometheus's namespace while it
-  scrapes, the lab Dex as a peer and, for a local guest image, the lab
-  registry's address on the kind network. It sets them when the chart takes
+  scrapes, the lab Dex as a peer and, for a local guest image, the guest
+  image registry's address on the kind network. It sets them when the chart takes
   them, which it finds out by rendering the vm-manager release once more with
   the probe pods as a caller (an older chart, whose policy is off by default,
   refuses the key).
@@ -85,7 +99,7 @@ platform:
   samples the link on the artifact's largest file (8 MiB or 8 s) and refuses
   a link too slow for that bound before anything is installed, with the
   measured rate, the estimate and the fixes. A local build (`imageDir`) comes
-  from the lab registry and is not sized.
+  from the guest image registry and is not sized.
 - **`agentlab vm-manager-test`** is the proof (below).
 
 An agentlab before 0.44 registered a vm-manager running on the host
