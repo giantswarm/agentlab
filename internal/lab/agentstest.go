@@ -408,7 +408,7 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 		}
 	}
 
-	step("The agent-manager ServiceAccount holds no RBAC of its own beyond what the lab's switches grant — skills.mintGitAuthSecret the skills-Secret Role, agentPlatformOrganizations.enabled namespace and organization discovery (read-only), tenants.organizations.enabled the legacy tenant reconciler's ClusterRole, the chart-source Role on the agent chart's OCIRepository always (auth can-i --list --as=%s, against a ServiceAccount no binding names)", agentManagerServiceAccount)
+	step("The agent-manager ServiceAccount holds no RBAC of its own beyond what the lab's switches grant — skills.mintGitAuthSecret the skills-Secret Role, agentPlatformOrganizations.enabled namespace and organization discovery (read-only), defaultAgentModel.agent that Agent and the ModelConfigs' list, tenants.organizations.enabled the legacy tenant reconciler's ClusterRole, the chart-source Role on the agent chart's OCIRepository always (auth can-i --list --as=%s, against a ServiceAccount no binding names)", agentManagerServiceAccount)
 	rules, err := serviceAccountRules(agentManagerServiceAccount, kagentNamespace)
 	if err != nil {
 		return err
@@ -421,14 +421,15 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 	if err != nil {
 		return err
 	}
-	multiTenant, err := agentManagerMultiTenant()
+	args, err := agentManagerArgs()
 	if err != nil {
 		return err
 	}
+	multiTenant := multiTenantArg(args)
 	if switchedOn, _ := nestedValue(values, "tenants", "organizations", valuesEnabled).(bool); switchedOn && !multiTenant {
 		note("tenants.organizations.enabled is on, but agent-manager runs without --multi-tenant=true: the installed chart does not turn the tenant reconciler on, so its ClusterRole is not allowed")
 	}
-	grants := agentManagerGrants(values, multiTenant)
+	grants := append(agentManagerGrants(values, multiTenant), defaultModelAgentGrants(defaultModelAgentArg(args))...)
 	granted, err := rulesBeyondGrants(rulesBeyond(rules, baseline), grants)
 	if err != nil {
 		return err
@@ -750,16 +751,15 @@ func agentManagerUpdate(s *musterSession, args map[string]any) (*agentManagerUpd
 	return &updated, nil
 }
 
-// agentManagerMultiTenant reads off agent-manager's Deployment whether it
-// runs --multi-tenant: before agent-platform 4.175.0 the tenant reconciler
-// of the tenants mode, and on the current line organization namespace
-// discovery. agentManagerGrants distinguishes their grants by the values.
-func agentManagerMultiTenant() (bool, error) {
+// agentManagerArgs reads the arguments of agent-manager's Deployment, from
+// which multiTenantArg and defaultModelAgentArg read the switches the chart
+// passes.
+func agentManagerArgs() ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	deploy, err := getObject(ctx, gvrDeployments, platformNamespace, agentManagerMCPServer)
 	if err != nil {
-		return false, fmt.Errorf("the agent-manager Deployment in %s: %w", platformNamespace, err)
+		return nil, fmt.Errorf("the agent-manager Deployment in %s: %w", platformNamespace, err)
 	}
 	containers, _, _ := unstructured.NestedSlice(deploy.Object, "spec", "template", "spec", "containers")
 	var args []string
@@ -768,8 +768,43 @@ func agentManagerMultiTenant() (bool, error) {
 		a, _, _ := unstructured.NestedStringSlice(container, "args")
 		args = append(args, a...)
 	}
-	return multiTenantArg(args), nil
+	return args, nil
 }
+
+// defaultModelAgentArg reads --default-model-agent off the arguments: the
+// Agent whose empty modelConfig agent-manager fills with the namespace's
+// default model (the chart's defaultAgentModel.agent); "" without it.
+func defaultModelAgentArg(args []string) string {
+	agent := ""
+	for _, arg := range args {
+		if name, value, ok := strings.Cut(strings.TrimPrefix(arg, "--"), "="); ok && name == "default-model-agent" {
+			agent = value
+		}
+	}
+	return agent
+}
+
+// defaultModelAgentGrants are the rows of agent-manager's Role
+// <fullname>-default-agent-model (templates/default-agent-model-rbac.yaml),
+// which the chart renders with defaultAgentModel.agent: get and patch that
+// one Agent, list the ModelConfigs for their default mark. None without an
+// agent.
+func defaultModelAgentGrants(agent string) []saGrant {
+	if agent == "" {
+		return nil
+	}
+	by := "defaultAgentModel.agent: fill " + agent + "'s empty modelConfig with the default model"
+	return []saGrant{
+		{resource: kagentAgentsResource, names: []string{agent}, verbs: []string{verbGet, verbPatch}, by: by},
+		{resource: kagentModelConfigsResource, verbs: []string{verbList}, by: by},
+	}
+}
+
+// The kagent resources of defaultModelAgentGrants, as ruleRows words them.
+const (
+	kagentAgentsResource       = "agents.api.kagent.dev"
+	kagentModelConfigsResource = "modelconfigs.api.kagent.dev"
+)
 
 // multiTenantArg reads --multi-tenant off the arguments as the chart writes
 // them (--name=value; a bare boolean flag is true).
@@ -898,8 +933,9 @@ var mintGrantVerbs = []string{"get", "update"}
 
 // Read verbs shared by the namespace discovery grant and RBAC assertions.
 const (
-	verbGet  = "get"
-	verbList = "list"
+	verbGet   = "get"
+	verbList  = "list"
+	verbPatch = "patch"
 )
 
 // chartSourceGrant is the chart-source Role's row: the agent chart's shared
