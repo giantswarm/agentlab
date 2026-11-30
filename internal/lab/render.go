@@ -108,9 +108,12 @@ type tmplData struct {
 	// published artifact. VMManagerReleaseTimeout is the component release's
 	// spec.timeout, sized from the guest image the pod downloads
 	// (vmmanagerguestimage.go); empty keeps Flux's default.
+	// VMManagerNetworkPolicy is the chart's networkPolicy block where the
+	// chart takes it (vmmanagerpolicy.go), nil otherwise.
 	VMManagerEnabled        bool
 	VMManagerGuestImage     *vmManagerGuestImage
 	VMManagerReleaseTimeout string
+	VMManagerNetworkPolicy  *vmManagerNetworkPolicy
 	// KlausGatewayEnabled turns the chart's klaus-gateway component on
 	// (klausgateway.go); KlausGateway carries the names and URLs its
 	// `klausGateway:` block needs.

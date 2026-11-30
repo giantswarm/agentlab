@@ -759,6 +759,31 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 			note("vm-manager verifies its guest image's release signature: the local build goes in with guestImage.allowUnsigned")
 		}
 	}
+	// A vm-manager whose own NetworkPolicy is always on admits only the
+	// callers and in-cluster peers its values name: the lab's are muster,
+	// the probe pods, Dex and, for a local guest image, the lab registry
+	// (vmmanagerpolicy.go). Into the values below.
+	var vmPolicy *vmManagerNetworkPolicy
+	if cfg.VMManagerEnabled() {
+		takes, err := vmManagerTakesPolicyPeers(cfg, roster)
+		if err != nil {
+			return err
+		}
+		if takes {
+			registryIP := ""
+			if cfg.Platform.VMManager.ImageDir != "" {
+				if registryIP, err = vmManagerRegistryIP(cfg); err != nil {
+					return err
+				}
+			}
+			vmPolicy = vmManagerNetworkPolicyFor(cfg, registryIP)
+			peers := "muster, the probe pods, Dex"
+			if registryIP != "" {
+				peers += ", the lab registry"
+			}
+			note("vm-manager's own network policy is always on: its values name the lab's callers and peers (%s)", peers)
+		}
+	}
 	// A chart whose render carries the workspace driver's CSIDriverConfig
 	// registers it with Substrate: the lab's own from an earlier install goes
 	// first, since Helm adopts no object another manager created. One that
@@ -830,6 +855,7 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 		if t.VMManagerGuestImage != nil {
 			t.VMManagerGuestImage.AllowUnsigned = vmAllowUnsigned
 		}
+		t.VMManagerNetworkPolicy = vmPolicy
 	}); err != nil {
 		return err
 	}

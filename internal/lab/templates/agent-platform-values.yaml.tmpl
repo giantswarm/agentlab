@@ -1400,6 +1400,41 @@ vm-manager:
 {{- end }}
   persistence:
     create: true
+{{- with .VMManagerNetworkPolicy }}
+  # The chart's own NetworkPolicy, always on where the chart takes these
+  # keys (vmmanagerpolicy.go): the API's callers in this namespace (muster,
+  # the proofs' probe pods) and, while it scrapes, the lab Prometheus; the
+  # lab Dex inside the cluster; for a local guest image, the lab registry's
+  # address on the kind network. Everything else private stays out, the
+  # guests' destinations included.
+  networkPolicy:
+    ingressPods:
+{{- range .IngressPods }}
+      - {{ .Key }}: {{ .Value }}
+{{- end }}
+{{- with .IngressNamespaces }}
+    ingressNamespaces:
+{{- range . }}
+      - {{ . }}
+{{- end }}
+{{- end }}
+    egressPeers:
+{{- range .EgressPeers }}
+      - namespace: {{ .Namespace }}
+        matchLabels:
+          {{ .Label.Key }}: {{ .Label.Value }}
+        ports:
+{{- range .Ports }}
+          - {{ . }}
+{{- end }}
+{{- end }}
+{{- with .PrivateCIDRs }}
+    privateCIDRs:
+{{- range . }}
+      - {{ . }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{- if .KlausGatewayEnabled }}
