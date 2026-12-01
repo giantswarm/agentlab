@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 
@@ -511,5 +512,34 @@ func TestCheckClusterIssuerRefusesAPairTheAPIServerCannotVerify(t *testing.T) {
 	fakeNodeDocker(t, "", apiserverManifest(cfg.Issuer(), "/etc/kubernetes/pki/dex/trust-bundle.crt"))
 	if err := checkClusterIssuer(cfg); err != nil {
 		t.Errorf("an apiserver on the trust bundle with platform.tls: %v", err)
+	}
+}
+
+// The API server's audience reaches global.identity.kubernetes.audiences from
+// the first release whose schema takes it; an older release gets no key.
+func TestKubernetesAudiencesValues(t *testing.T) {
+	for _, tc := range []struct {
+		chart string
+		want  []string
+	}{
+		{chart: "4.188.0-rc.9", want: []string{config.KubernetesClientID}},
+		{chart: "4.186.0-rc.1", want: []string{config.KubernetesClientID}},
+		{chart: "4.185.1"},
+	} {
+		cfg := config.Default()
+		cfg.Platform.ChartVersion = tc.chart
+		out, err := renderTemplate(cfg, platformValuesTemplate, nil)
+		require.NoError(t, err, tc.chart)
+		var values struct {
+			Global struct {
+				Identity struct {
+					Kubernetes struct {
+						Audiences []string `yaml:"audiences"`
+					} `yaml:"kubernetes"`
+				} `yaml:"identity"`
+			} `yaml:"global"`
+		}
+		require.NoError(t, yaml.Unmarshal(out, &values), tc.chart)
+		require.Equal(t, tc.want, values.Global.Identity.Kubernetes.Audiences, tc.chart)
 	}
 }
