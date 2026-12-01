@@ -337,6 +337,19 @@ func (c *Config) RefusalNoticesChart() bool {
 	return !below
 }
 
+// kubernetesAudiencesChartFloor is the first agent-platform release whose
+// schema takes global.identity.kubernetes.audiences, the audiences the
+// Kubernetes API server accepts; an older release refuses the key.
+var kubernetesAudiencesChartFloor = semver.MustParse("4.186.0-rc.1")
+
+// KubernetesAudiencesChart reports whether the lab's meta chart takes
+// global.identity.kubernetes.audiences: a released chart from
+// kubernetesAudiencesChartFloor on, a chart directory, a branch build.
+func (c *Config) KubernetesAudiencesChart() bool {
+	_, below := c.chartBelow(kubernetesAudiencesChartFloor)
+	return !below
+}
+
 // familiesChartFloor is the first agent-platform release whose connectivity
 // chart registers the bundled mcp-kubernetes as a kubernetes family member
 // (mcp-kubernetes.mcpServer.managementCluster, giantswarm/agent-platform#403).

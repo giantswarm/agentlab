@@ -126,6 +126,9 @@ type tmplData struct {
 	// RefusalNotices mirrors cfg.RefusalNoticesChart(): the chart takes the
 	// `klausGateway.refusals` block, whose interval the lab shortens.
 	RefusalNotices bool
+	// KubernetesAudiences mirrors cfg.KubernetesAudiencesChart(): the chart
+	// takes global.identity.kubernetes.audiences.
+	KubernetesAudiences bool
 	// ClusterManagerEnabled mirrors cfg.ClusterManagerEnabled(): the chart's
 	// cluster-manager component on, because platform.devImages names its
 	// image — the roster block renders then, with its patches.
@@ -373,6 +376,7 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		KlausGatewayEnabled:          cfg.KlausGatewayEnabled(),
 		DevctlEnabled:                cfg.DevctlEnabled(),
 		RefusalNotices:               cfg.RefusalNoticesChart(),
+		KubernetesAudiences:          cfg.KubernetesAudiencesChart(),
 		KlausGateway:                 klausGatewayValuesFor(cfg),
 		ClusterManagerEnabled:        cfg.ClusterManagerEnabled() || cfg.Platform.ManagerGitHubProof,
 		AgentgatewayDevImage:         agentgatewayDevImage(cfg),

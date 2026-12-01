@@ -61,6 +61,14 @@ global:
     ca:
       secretName: dex-ca
       key: ca.crt
+{{- if .KubernetesAudiences }}
+    # The lab's API server checks the client id `{{ .KubernetesClientID }}`
+    # (--oidc-client-id), not the chart's default dex-k8s-authenticator: the
+    # chart's checks of the audiences muster needs read this list.
+    kubernetes:
+      audiences:
+        - {{ .KubernetesClientID }}
+{{- end }}
   observability:
     metrics:
       # Gates every monitor object the connectivity chart renders — the kagent

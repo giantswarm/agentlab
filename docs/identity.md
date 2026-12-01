@@ -116,6 +116,10 @@ which an organization namespace's admission does not let the lab set up
   (`writesAsCaller.kubernetesAudience`): the lab sets `kubernetes`, the client
   id the lab's API server trusts, which every lab token for muster carries
   (the fleet's API servers trust `dex-k8s-authenticator`, muster's default).
+  From agent-platform 4.186.0-rc.1 the lab also sets
+  `global.identity.kubernetes.audiences` to `kubernetes`, the list the
+  chart's own audience checks read (an A2A entry's exchange audiences among
+  them); an older chart's schema refuses the key, so the lab leaves it out.
 - **A server a person may not see does not exist for them**: not in
   `core_mcpserver_list` or `list_tools`, and a call of its tools,
   `core_service_start` and `core_auth_login` for it are answered as for a
