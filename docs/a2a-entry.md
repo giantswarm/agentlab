@@ -2,7 +2,7 @@
 
 `platform.klausGateway.a2aEntry: true` turns on the A2A server's entry for an
 application's backend (`klausGateway.agentgatewayRoute.a2aServer`, agent-platform
-4.187.0-rc.12 or newer, with `platform.klausGateway` and `platform.organizations`
+4.188.0-rc.1 or newer (the stable 4.187.0 renders nothing for the entry), with `platform.klausGateway` and `platform.organizations`
 on; the configuration refuses the key on an earlier chart). The application sends a token to `https://agentgateway.<domain>/a2a`;
 agentgateway checks it against one of two issuers, exchanges it at the lab Dex
 (RFC 8693) for a platform token, and klaus-gateway's A2A server starts the Session

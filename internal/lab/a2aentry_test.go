@@ -13,6 +13,7 @@ import (
 
 func a2aEntryConfig() *config.Config {
 	cfg := config.Default()
+	cfg.Platform.ChartVersion = config.A2AEntryChartFloor.String()
 	cfg.Platform.KlausGateway.Enabled = true
 	cfg.Platform.KlausGateway.A2AEntry = true
 	return cfg

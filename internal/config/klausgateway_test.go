@@ -57,6 +57,11 @@ func TestA2AEntryNeedsTheChartFloor(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("the floor itself: %v", err)
 	}
+	// The stable 4.187.0 was promoted from a candidate before the entry.
+	cfg.Platform.ChartVersion = "4.187.0"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), A2AEntryChartFloor.String()) {
+		t.Fatalf("4.187.0: want the refusal naming the floor, got %v", err)
+	}
 	cfg.Platform.ChartVersion = "4.186.0"
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "platform.klausGateway.a2aEntry requires agent-platform "+A2AEntryChartFloor.String()) {
 		t.Fatalf("want the refusal naming the floor, got %v", err)

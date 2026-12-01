@@ -2884,10 +2884,12 @@ func (c *Config) KlausGatewayEnabled() bool {
 	return c.Platform.Enabled && c.Platform.Agents && c.Platform.KlausGateway.Enabled
 }
 
-// A2AEntryChartFloor is the first agent-platform release that renders the
-// A2A server's entry on the edge (giantswarm/agent-platform#1511) and derives
-// klaus-gateway's a2aServer block from it.
-var A2AEntryChartFloor = semver.MustParse("4.187.0-rc.12")
+// A2AEntryChartFloor is the first agent-platform line that renders the A2A
+// server's entry on the edge (giantswarm/agent-platform#1511) and derives
+// klaus-gateway's a2aServer block from it. 4.187.0-rc.12 to rc.16 carry it,
+// but the stable 4.187.0 was promoted from an earlier candidate and renders
+// nothing for the entry, so the floor is the next line.
+var A2AEntryChartFloor = semver.MustParse("4.188.0-rc.1")
 
 // A2AEntryEnabled reports whether the lab runs the A2A server's entry for
 // outside applications: klaus-gateway and organizations on, and a chart from
