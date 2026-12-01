@@ -46,6 +46,7 @@ type tmplData struct {
 	KubernetesClientSecret,
 	AgentPlatformClientID,
 	AgentPlatformClientSecret string
+	BackstageClientID, BackstageClientSecret string
 	// ModelManagerEnabled mirrors cfg.ModelManagerEnabled(); Backends is
 	// platform.modelManager.backends (the first is model-manager's default
 	// backend) and Endpoints the URL model-manager dials for each of them
@@ -413,6 +414,8 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		KubernetesClientSecret:       config.KubernetesClientSecret,
 		AgentPlatformClientID:        config.AgentPlatformClientID,
 		AgentPlatformClientSecret:    config.AgentPlatformClientSecret,
+		BackstageClientID:            config.BackstageClientID,
+		BackstageClientSecret:        config.BackstageClientSecret,
 	}, nil
 }
 

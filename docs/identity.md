@@ -295,15 +295,22 @@ next version lands.
 
 ## Wiring another app to this Dex
 
-The rendered Dex config carries the shared `agent-platform` static client:
+The rendered Dex config carries the `agent-platform` client for Muster and
+the dedicated `backstage` client for the portal:
 
 ```
 issuer:        https://dex.127.0.0.1.nip.io:32000/dex
 client id:     agent-platform
 client secret: agent-platform-lab-secret
 redirect URIs: https://muster.127.0.0.1.nip.io/oauth/callback
-               https://portal.127.0.0.1.nip.io/api/auth/oidc-agent-platform/handler/frame
 ```
+
+The `backstage` client registers the portal's
+`/api/auth/oidc-agent-platform/handler/frame` callback and its local development
+callback when configured. Only that dedicated client, together with the portal
+workload identity, is trusted for inline approval decisions.
+This profile needs agent-platform 4.188.0-rc.2 or later; earlier charts keep
+the portal callback on the shared platform client.
 
 The Backstage redirect path carries the **provider name** from the app-config,
 not the literal word `oidc` — Backstage serves each provider at
@@ -334,11 +341,11 @@ $ curl -u backstage:... -d 'scope=...audience:server:client_id:kubernetes' .../t
  "error_description":"Client can't request scope(s) [\"audience:server:client_id:kubernetes\"]"}
 ```
 
-The lab uses one token for three audiences. `gs.auth.extraScopes` in the
-Backstage template asks for both cross-client scopes, so a single Dex id_token
-comes back with `aud: ["kubernetes", "muster", "backstage"]` and is accepted by
-the apiserver (`--oidc-client-id=kubernetes`), by muster
-(`trustedAudiences: [muster]`) and by Backstage itself.
+The portal requests the `agent-platform`, `kubernetes` and
+`dex-k8s-authenticator` audiences alongside its own `backstage` audience.
+Dex identifies the requesting client with `azp: backstage`. These remain
+OIDC ID tokens under the compatibility profile; resource-bound MCP access
+tokens require the platform's access-token migration.
 
 ## Signing-key rotation and the apiserver's JWKS cache
 

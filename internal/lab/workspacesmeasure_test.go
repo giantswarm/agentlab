@@ -332,6 +332,7 @@ func runMeasureBuild(t *testing.T, goproxy string, files map[string]string) (str
 			t.Fatal(err)
 		}
 	}
+	gitIn(t, mod, "init", "--quiet")
 	script := "ms() { date +%s%3N; }\n" + measureBuildFunction(goproxy) + "cd " + mod + " && build volume " + filepath.Join(root, "build") + "\n"
 	// #nosec G204 -- the test's own script
 	cmd := exec.Command(sh, shExitOnError, "-c", script)
