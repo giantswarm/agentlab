@@ -55,8 +55,11 @@ const (
 	// kagent's decision cache holds a SubjectAccessReview for 10s.
 	a2aEntryRevocation = 45 * time.Second
 
-	a2aEntryUnauthorized  = -31403
-	a2aEntryInvalidParam  = -32602
+	a2aEntryUnauthorized = -31403
+	a2aEntryInvalidParam = -32602
+	// a2aEntryUnsupported is A2A's UnsupportedOperationError, the answer to
+	// a message for a task in a terminal state.
+	a2aEntryUnsupported   = -32004
 	a2aEntryTokenExchange = "urn:ietf:params:oauth:grant-type:token-exchange" // #nosec G101 -- a grant type's name
 	a2aEntryIDTokenType   = "urn:ietf:params:oauth:token-type:id_token"       // #nosec G101 -- a token type's name
 	// a2aTenantParam is the A2A request parameter that names the agent.
@@ -801,7 +804,8 @@ func (p *a2aEntryProof) metadata() {
 }
 
 // followUps: the same messageId is one conversation; a follow-up by
-// contextId and one by taskId continue the conversation; a contextId that
+// contextId continues it; a message for the completed task by its taskId
+// alone is refused, as for every task in a terminal state; a contextId that
 // is not the task's is refused.
 func (p *a2aEntryProof) followUps() {
 	token, err := p.labApp(a2aEntryAppID)
@@ -823,8 +827,8 @@ func (p *a2aEntryProof) followUps() {
 	m := a2aEntryMessage("Say hi once more.", "")
 	m["taskId"] = task
 	byTask := p.rpc(token, "/a2a/"+relay, "SendMessage", map[string]any{a2aMessageParam: m})
-	p.check(byTask.Error == nil && byTask.Result.Task != nil && byTask.Result.Task.ContextID == ctx,
-		"a follow-up by taskId alone: %s, want the task's conversation (giantswarm/klaus-gateway#636)", byTask)
+	p.check(byTask.code() == a2aEntryUnsupported,
+		"a message for the completed task by taskId alone: %s, want %d, a task in a terminal state takes no message", byTask, a2aEntryUnsupported)
 	other := p.send(token, relay, "Start another conversation.", "", nil)
 	if p.check(other.Result.Task != nil, "a second conversation: %s", other); other.Result.Task != nil {
 		m = a2aEntryMessage("Mix them.", other.Result.Task.ContextID)
