@@ -91,9 +91,13 @@ func backstageLogin(cfg *config.Config, user *config.User) (*portalSession, erro
 	//    BROWSER app applies plugins/gs/src/apis/auth/scopes.ts (BASE_SCOPES +
 	//    gs.auth.extraScopes); hitting /start directly would otherwise get a
 	//    bare token with no groups and aud=["agent-platform"] alone.
-	scope := "openid profile email groups offline_access" +
+	scope := "openid profile email groups offline_access"
+	if cfg.DedicatedPortalClientChart() {
+		scope += " audience:server:client_id:" + config.AgentPlatformClientID
+	}
+	scope +=
 		" audience:server:client_id:" + config.KubernetesClientID +
-		" audience:server:client_id:dex-k8s-authenticator"
+			" audience:server:client_id:dex-k8s-authenticator"
 	startURL := cfg.BackstageBaseURL() + "/api/auth/oidc-agent-platform/start?env=production&scope=" +
 		url.QueryEscape(scope)
 	resp, err := noFollow.Get(startURL)

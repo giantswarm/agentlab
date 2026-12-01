@@ -131,6 +131,7 @@ func TestToolchainsCheckCommandBuildsTheFixture(t *testing.T) {
 	}
 	cmd := exec.Command("sh", "-c", strings.ReplaceAll(toolchainsCheckCommand(), toolchainsMountRoot, root)) // #nosec G204 -- the proof's own constant script
 	cmd.Dir = t.TempDir()
+	gitIn(t, cmd.Dir, "init", "--quiet")
 	cmd.Env = append(os.Environ(), "PATH=/usr/bin:/bin:"+bin)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

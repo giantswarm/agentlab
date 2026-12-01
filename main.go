@@ -132,6 +132,7 @@ Claude Code: claude mcp add --transport http muster https://muster.127.0.0.1.nip
 		inGroup(groupTesting, organizationsTestCmd()),
 		inGroup(groupTesting, toolsetsTestCmd()),
 		inGroup(groupTesting, signInTestCmd()),
+		inGroup(groupTesting, approvalTestCmd()),
 		inGroup(groupTesting, modelsTestCmd()),
 		inGroup(groupTesting, servingTestCmd()),
 		inGroup(groupTesting, vmManagerTestCmd()),
@@ -168,6 +169,7 @@ Claude Code: claude mcp add --transport http muster https://muster.127.0.0.1.nip
 		browserCmd(),
 		slackFakeCmd(),
 		proFakeCmd(),
+		approvalFixtureCmd(),
 		mockLLMCmd(),
 		a2aEntryMCPCmd(),
 		skillHostCmd(),
@@ -2463,6 +2465,34 @@ func signInTestCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.ModelConfig, "model-config", "", "the ModelConfig of the kagent and claude agents (default: the kagent namespace's default, as agent-manager reports it); codex runs on the lab's Responses model, else the mockllm")
 	cmd.Flags().StringVar(&opts.MockLLMBinary, "mockllm-binary", "", "the static linux agentlab binary the mockllm's container runs (default: this one)")
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 5*time.Minute, "how long an agent may take to become Ready")
+	return cmd
+}
+
+func approvalTestCmd() *cobra.Command {
+	var followUp bool
+	cmd := &cobra.Command{
+		Use:   "approval-test",
+		Short: "Prove Muster approvals through the live portal and kagent, including ownership, digest, one-use, decline and browser fallback",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := loadProofLab()
+			if err != nil {
+				return err
+			}
+			return lab.ApprovalTest(cfg, followUp)
+		},
+	}
+	cmd.Flags().BoolVar(&followUp, "follow-up", false, "request approval on a follow-up turn after a tool-free initial message")
+	return cmd
+}
+
+func approvalFixtureCmd() *cobra.Command {
+	var listen string
+	cmd := &cobra.Command{
+		Use: "approval-fixture", Hidden: true,
+		RunE: func(cmd *cobra.Command, args []string) error { return lab.ServeApprovalFixture(listen) },
+	}
+	cmd.Flags().StringVar(&listen, "listen", "0.0.0.0:8080", "HTTP listen address")
 	return cmd
 }
 

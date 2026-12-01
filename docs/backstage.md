@@ -48,10 +48,14 @@ What the lab adds on top of the chart's own app-config
   platform run, so a hand edit of it (or of the chart's app-config) is put
   back and the portal rolled once (docs/platform.md, "Backstage's app-config
   is put back on every run").
-- **The shared `agent-platform` Dex client** carries Backstage's callback
+- **The dedicated `backstage` Dex client**, on agent-platform 4.188.0-rc.2
+  and later, carries Backstage's callback
   (`/api/auth/oidc-agent-platform/handler/frame` — the chart's provider name),
-  and the `kubernetes` client trusts it as a peer so the Kubernetes plugin can
-  mint apiserver-audience tokens (`components.backstage.extraScopes`).
+  and the platform and Kubernetes audience clients trust it as a peer.
+  The chart trusts this client for inline approval only with the portal's
+  projected ServiceAccount token and approval-decider binding. The installation's
+  `publicUrl` carries the lab gateway port for approval and sign-in links.
+  Earlier charts keep the shared platform client and browser approvals.
 
 ## Portal mode
 

@@ -1485,6 +1485,9 @@ backstage:
   # chart app-config's baseUrl/CORS; it must match BackstageBaseURL, which
   # the Dex redirect URI and the lab overlay use.
   hostname: {{ .PortalHostname }}
+{{- if .DedicatedPortalClientChart }}
+  oidcClientId: {{ .BackstageClientID }}
+{{- end }}
   # The chart default requests the dex-k8s-authenticator cross-client
   # audience (Giant Swarm apiservers trust that client id). This lab's apiserver trusts client id `kubernetes`, so
   # that audience is added on top for the Kubernetes plugin's token minting;

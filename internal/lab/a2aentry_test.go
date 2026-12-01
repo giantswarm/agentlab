@@ -140,6 +140,26 @@ func TestA2AEntryDexConfig(t *testing.T) {
 	require.Contains(t, clients, kagentNamespace)
 }
 
+// On a chart with the portal's own client, the platform client keeps one
+// trustedPeers list carrying the portal and the entry's peers, and the
+// portal's client is limited to the staff connector like the lab's others.
+func TestA2AEntryDexConfigWithPortalClient(t *testing.T) {
+	cfg := a2aEntryConfig()
+	cfg.Platform.ChartVersion = "4.188.0"
+	require.True(t, cfg.DedicatedPortalClientChart())
+	rendered, err := renderTemplate(cfg, "dex.yaml.tmpl", nil)
+	require.NoError(t, err)
+	dex := configOf(t, rendered, "dex-config")
+	clients := clientsByID(dex)
+	platform := dex.StaticClients[clients[config.AgentPlatformClientID]]
+	require.Contains(t, platform.TrustedPeers, config.BackstageClientID)
+	require.Equal(t, []string{gpmStaffConnector}, platform.AllowedConnectors)
+	require.Contains(t, clients, config.BackstageClientID)
+	require.Equal(t, []string{gpmStaffConnector}, dex.StaticClients[clients[config.BackstageClientID]].AllowedConnectors)
+	require.Contains(t, dex.StaticClients[clients[config.KubernetesClientID]].TrustedPeers, config.BackstageClientID)
+	require.Contains(t, dex.StaticClients[clients[config.KubernetesClientID]].TrustedPeers, a2aEntryExchangeClient)
+}
+
 // The outside issuer issues its users' tokens through the password grant.
 func TestA2AEntryOutsideIssuer(t *testing.T) {
 	cfg := a2aEntryConfig()

@@ -136,34 +136,27 @@ stringData:
           - http://localhost:{{ .BrowserCallbackPort }}/callback
         trustedPeers:
           - agent-platform
+{{- if .DedicatedPortalClientChart }}
+          - {{ .BackstageClientID }}
+{{- end }}
 {{- with .A2AEntry }}
 {{- range .Dex.APIServer.TrustedPeers }}
           - {{ . }}
 {{- end }}
         allowedConnectors: [{{ join .Dex.APIServer.AllowedConnectors ", " }}]
 {{- end }}
-      # The ONE platform client, the chart's global.identity convention:
-      # muster (an OAuth *client* of Dex and an OAuth *server* towards MCP
-      # clients like Claude Code) and Backstage both authenticate with it, so
-      # a Backstage-forwarded token natively carries an audience muster
-      # trusts. The muster redirectURI must equal
-      # <muster.oauth.server.baseUrl>/oauth/callback — the public URL through
-      # the agentgateway edge. The Backstage callback path carries the
-      # provider name the chart's app-config registers (oidc-agent-platform;
-      # auth-backend-module-gs only registers providers with the oidc- prefix).
       - id: agent-platform
         name: Agent Platform
         secret: {{ .AgentPlatformClientSecret }}
         redirectURIs:
           - {{ .MusterBaseURL }}/oauth/callback
           - {{ .GatewayURL "mcp-kubernetes" }}/oauth/callback
+{{- if not .DedicatedPortalClientChart }}
           - {{ .BackstageBaseURL }}/api/auth/oidc-agent-platform/handler/frame
           {{- with .BackstageLocalDevURL }}
-          # A Backstage run with hot reload from a checkout on this machine
-          # (`agentlab portal dev`, backstage.localDevPort;
-          # docs/dev-environment.md "Hot reload: `agentlab portal dev`").
           - {{ . }}/api/auth/oidc-agent-platform/handler/frame
           {{- end }}
+{{- end }}
           # muster's OAuth *proxy* callback (its client role): the sign-in
           # fixture pins Dex as its authorization server with this very
           # client (oauth-fixture.yaml.tmpl), so a per-server sign-in can
@@ -171,11 +164,32 @@ stringData:
           # exactly, no DNS lookups -- unlike muster's own authorization
           # server, whose SSRF guards reject every lab hostname.
           - {{ .MusterBaseURL }}/oauth/proxy/callback
-{{- with .A2AEntry }}
-{{- with .Dex.Muster.TrustedPeers }}
-        trustedPeers: [{{ join . ", " }}]
+{{- if or .DedicatedPortalClientChart (and .A2AEntry .A2AEntry.Dex.Muster.TrustedPeers) }}
+        trustedPeers:
+{{- if .DedicatedPortalClientChart }}
+          - {{ .BackstageClientID }}
 {{- end }}
+{{- with .A2AEntry }}
+{{- range .Dex.Muster.TrustedPeers }}
+          - {{ . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with .A2AEntry }}
         allowedConnectors: [{{ join .Dex.Muster.AllowedConnectors ", " }}]
+{{- end }}
+{{- if .DedicatedPortalClientChart }}
+      - id: {{ .BackstageClientID }}
+        name: Backstage
+        secret: {{ .BackstageClientSecret }}
+        redirectURIs:
+          - {{ .BackstageBaseURL }}/api/auth/oidc-agent-platform/handler/frame
+          {{- with .BackstageLocalDevURL }}
+          - {{ . }}/api/auth/oidc-agent-platform/handler/frame
+          {{- end }}
+{{- with .A2AEntry }}
+        allowedConnectors: [{{ join .Dex.Muster.AllowedConnectors ", " }}]
+{{- end }}
 {{- end }}
       # Cross-client audience target. Backstage's GS auth provider requests
       # the scope audience:server:client_id:dex-k8s-authenticator by default
@@ -187,6 +201,9 @@ stringData:
         secret: {{ .KubernetesClientSecret }}
         trustedPeers:
           - agent-platform
+{{- if .DedicatedPortalClientChart }}
+          - {{ .BackstageClientID }}
+{{- end }}
 {{- with .A2AEntry }}
       # The A2A entry's clients as giantswarm-platform-manager renders them
       # (a2aentrygpm.go), then a client the entry does not accept, the

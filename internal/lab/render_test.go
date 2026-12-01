@@ -922,6 +922,7 @@ func TestPlatformValuesLegacyChartShape(t *testing.T) {
 	delete(expected["components"].(map[string]any), "cloudnative-pg")
 	delete(expected["mcp-kubernetes"].(map[string]any), "mcpServer")
 	delete(expected["global"].(map[string]any)["identity"].(map[string]any), "kubernetes")
+	delete(expected["backstage"].(map[string]any), "oidcClientId")
 	expectedKagent := expected["kagent"].(map[string]any)
 	delete(expectedKagent, fieldHarness)
 	delete(expectedKagent, "database")
@@ -948,7 +949,7 @@ func TestPlatformValuesLegacyChartShape(t *testing.T) {
 		mutate func(*config.Config)
 		want   string
 	}{
-		"4.x release": {func(c *config.Config) { c.Platform.ChartVersion = "4.186.0" }, currentOut},
+		"4.x release": {func(c *config.Config) { c.Platform.ChartVersion = "4.188.0" }, currentOut},
 		"5.x release": {func(c *config.Config) { c.Platform.ChartVersion = "5.0.0" }, currentOut},
 		"dev build of main": {func(c *config.Config) {
 			c.Platform.ChartVersion, c.Platform.ChartBranch = "4.106.1-rbf28cd64t20261001120000h7f841be", testRefMain
@@ -973,6 +974,7 @@ func TestPlatformValuesLegacyChartShape(t *testing.T) {
 	seedExpected, _ := render(current)
 	delete(seedExpected["mcp-kubernetes"].(map[string]any), "mcpServer")
 	delete(seedExpected["global"].(map[string]any)["identity"].(map[string]any), "kubernetes")
+	delete(seedExpected["backstage"].(map[string]any), "oidcClientId")
 	withKagentChartDefault(t, seedExpected, seed.AIModel)
 	dropOverlayChecksum(t, seedExpected)
 	if !reflect.DeepEqual(seedExpected, seedValues) {
