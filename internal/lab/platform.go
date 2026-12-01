@@ -23,6 +23,8 @@ import (
 
 const platformNamespace = "agent-platform"
 
+const backstageOIDCKey = "portal-dex-client-secret"
+
 // platformRelease is the platform's Helm release name. Also the name of the
 // muster installation Backstage surfaces: the chart's app-config registers
 // `gs.installations.<release name>` (backstage.installationName defaults to
@@ -1262,6 +1264,7 @@ func ensurePlatformSecrets(ctx context.Context) error {
 	if !exists {
 		if err := ensureSecret(platformNamespace, platformSecretsName, corev1.SecretTypeOpaque, map[string][]byte{
 			"dex-client-secret":       []byte(config.AgentPlatformClientSecret),
+			backstageOIDCKey:          []byte(config.BackstageClientSecret),
 			"registration-token":      []byte(randHex(32)),
 			"oauth-encryption-key":    []byte(randBase64(32)),
 			"valkey-password":         []byte(randHex(16)),
@@ -1273,6 +1276,12 @@ func ensurePlatformSecrets(ctx context.Context) error {
 		return nil
 	}
 	note("%s already exists, leaving it alone", platformSecretsName)
+	if !secretHasKey(platformNamespace, platformSecretsName, backstageOIDCKey) {
+		patch := fmt.Sprintf(`{"stringData":{%q:%q}}`, backstageOIDCKey, config.BackstageClientSecret)
+		if err := patchObject(ctx, gvrSecrets, platformNamespace, platformSecretsName, types.MergePatchType, []byte(patch)); err != nil {
+			return err
+		}
+	}
 	if !secretHasKey(platformNamespace, platformSecretsName, backstageSessionSecretKey) {
 		patch := fmt.Sprintf(`{"stringData":{%q:%q}}`, backstageSessionSecretKey, randBase64(32))
 		if err := patchObject(ctx, gvrSecrets, platformNamespace, platformSecretsName, types.MergePatchType, []byte(patch)); err != nil {

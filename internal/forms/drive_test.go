@@ -57,7 +57,7 @@ func newDriver(keys ...string) *driver {
 // renders. Its method value is the shape of testHook, so the real form is
 // driven the same way as a form built in a test.
 func (d *driver) attach(form *huh.Form) *huh.Form {
-	return form.WithInput(d).WithOutput(io.Discard).WithViewHook(func(v tea.View) tea.View {
+	return form.WithAccessible(false).WithInput(d).WithOutput(io.Discard).WithViewHook(func(v tea.View) tea.View {
 		focused := form.GetFocusedField()
 		d.mu.Lock()
 		d.focused, d.title, d.state = focused, fieldTitle(focused), form.State

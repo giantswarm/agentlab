@@ -83,12 +83,11 @@ const defaultPassword = "password"
 // must agree with these. The lab's identity is self-contained and throwaway
 // by design; nothing here guards anything real.
 const (
-	KubernetesClientID     = "kubernetes"
-	KubernetesClientSecret = "kubernetes-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
-	// The ONE platform client, following the chart's global.identity
-	// convention: muster and Backstage authenticate with the same Dex client,
-	// so a token minted for either carries an audience the other trusts.
+	KubernetesClientID        = "kubernetes"
+	KubernetesClientSecret    = "kubernetes-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
 	AgentPlatformClientID     = "agent-platform"
+	BackstageClientID         = "backstage"
+	BackstageClientSecret     = "backstage-lab-secret"      // #nosec G101 -- static throwaway lab credential, by design
 	AgentPlatformClientSecret = "agent-platform-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
 	// An audience-only client: Giant Swarm apiservers trust its id, and it
 	// trusts agent-platform to request its audience. It never runs a flow.
@@ -155,7 +154,7 @@ const DefaultAPIServerPort = 6443
 // image is the major.minor components.substrate installs) — a chart that
 // leaves the kagent range open across a Substrate release boots no golden
 // actor (agentlab#187).
-const DefaultChartVersion = "4.187.0"
+const DefaultChartVersion = "4.188.0"
 
 // ChartRepository is where the agent-platform chart releases live.
 const ChartRepository = "oci://gsoci.azurecr.io/charts/giantswarm/agent-platform"
@@ -341,6 +340,13 @@ func (c *Config) RefusalNoticesChart() bool {
 // schema takes global.identity.kubernetes.audiences, the audiences the
 // Kubernetes API server accepts; an older release refuses the key.
 var kubernetesAudiencesChartFloor = semver.MustParse("4.186.0-rc.1")
+
+var dedicatedPortalClientChartFloor = semver.MustParse("4.188.0-rc.2")
+
+func (c *Config) DedicatedPortalClientChart() bool {
+	_, below := c.chartBelow(dedicatedPortalClientChartFloor)
+	return !below
+}
 
 // KubernetesAudiencesChart reports whether the lab's meta chart takes
 // global.identity.kubernetes.audiences: a released chart from

@@ -107,6 +107,12 @@ data:
       database:
         client: better-sqlite3
         connection: ':memory:'
+    muster:
+      installations:
+        - name: agent-platform
+          url: https://muster.{{ .Platform.Domain }}/mcp
+          publicUrl: {{ .MusterBaseURL }}/mcp
+          authProvider: oidc-agent-platform
     catalog:
       locations:
         - type: file
