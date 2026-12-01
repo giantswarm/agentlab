@@ -53,16 +53,32 @@ stringData:
       # Enables the Resource Owner Password grant against the local connector.
       # This is what makes headless/CI testing a single token request. Lab only.
       passwordConnector: local
+{{- with .A2AEntry }}
+      # The A2A entry's exchange (a2aentry.go): RFC 8693 token exchange for
+      # agentgateway and client_credentials for the proof applications, next
+      # to every grant the lab's logins use. Dex enables client_credentials
+      # only when listed.
+      grantTypes:
+        - authorization_code
+        - refresh_token
+        - password
+        - urn:ietf:params:oauth:grant-type:device_code
+        - urn:ietf:params:oauth:grant-type:token-exchange
+        - client_credentials
+{{- end }}
 
     frontend:
       issuer: Dex Lab
+{{- if or .GitHubSignIn .A2AEntry }}
+
+    connectors:
+{{- end }}
 {{- with .GitHubSignIn }}
 
     # GitHub as a second identity source (docs/github-signin.md): the person
     # signs in as their GitHub self, next to the local users below. The client
     # secret is the pod's environment variable, expanded by Dex — never a
     # literal here (githubsignin.go).
-    connectors:
       - type: github
         id: {{ .ConnectorID }}
         name: GitHub
@@ -79,6 +95,44 @@ stringData:
             - name: {{ . }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- with .A2AEntry }}
+
+      # The A2A entry's exchange connectors (a2aentry.go): token exchange
+      # only, never a login. One per issuer an application's token comes
+      # from; the outside issuer's groups get a prefix, so they never match
+      # a group of the lab's own people.
+      - type: oidc
+        id: {{ .LabConnector }}
+        name: A2A entry, lab issuer
+        grantTypes: [urn:ietf:params:oauth:grant-type:token-exchange]
+        config:
+          issuer: {{ .LabIssuer }}
+          clientID: {{ .Audience }}
+          clientSecret: {{ .AudienceSecret }}
+          redirectURI: {{ .LabIssuer }}/callback
+          rootCAs: [{{ .DexCAMountDir }}/ca.crt]
+          scopes: [openid, profile, groups]
+          insecureSkipEmailVerified: true
+          insecureEnableGroups: true
+          allowedGroups: [{{ join .LabGroups ", " }}]
+          claimMapping: { email: preferred_username }
+      - type: oidc
+        id: {{ .OutsideConnector }}
+        name: A2A entry, outside issuer
+        grantTypes: [urn:ietf:params:oauth:grant-type:token-exchange]
+        config:
+          issuer: {{ .OutsideIssuer }}
+          clientID: {{ .Audience }}
+          clientSecret: {{ .AudienceSecret }}
+          redirectURI: {{ .LabIssuer }}/callback
+          rootCAs: [{{ .DexCAMountDir }}/ca.crt]
+          scopes: [openid, profile, groups]
+          insecureSkipEmailVerified: true
+          insecureEnableGroups: true
+          allowedGroups: [{{ join .OutsideGroups ", " }}]
+          claimMapping: { email: preferred_username }
+          claimModifications: { modifyGroupNames: { prefix: "{{ .OutsidePrefix }}" } }
 {{- end }}
 
     # ---------------------------------------------------------------------
@@ -118,6 +172,9 @@ stringData:
           - http://localhost:{{ .BrowserCallbackPort }}/callback
         trustedPeers:
           - agent-platform
+{{- with .A2AEntry }}
+          - {{ .ExchangeClient }}
+{{- end }}
       # The ONE platform client, the chart's global.identity convention:
       # muster (an OAuth *client* of Dex and an OAuth *server* towards MCP
       # clients like Claude Code) and Backstage both authenticate with it, so
@@ -147,6 +204,10 @@ stringData:
           # exactly, no DNS lookups -- unlike muster's own authorization
           # server, whose SSRF guards reject every lab hostname.
           - {{ .MusterBaseURL }}/oauth/proxy/callback
+{{- with .A2AEntry }}
+        trustedPeers:
+          - {{ .ExchangeClient }}
+{{- end }}
       # Cross-client audience target. Backstage's GS auth provider requests
       # the scope audience:server:client_id:dex-k8s-authenticator by default
       # (components.backstage.extraScopes); Dex only honors that when the
@@ -157,6 +218,31 @@ stringData:
         secret: {{ .KubernetesClientSecret }}
         trustedPeers:
           - agent-platform
+{{- with .A2AEntry }}
+          - {{ .ExchangeClient }}
+      # The A2A entry's clients (a2aentry.go). The audience an application's
+      # token is issued for, the exchange client agentgateway swaps as, the
+      # platform audience klaus-gateway checks, and the proof applications
+      # with client_credentials.
+      - id: {{ .Audience }}
+        name: A2A entry audience (lab)
+        secret: {{ .AudienceSecret }}
+        trustedPeers: [{{ .LabPeers }}]
+      - id: {{ .ExchangeClient }}
+        name: A2A entry exchange (agentgateway, lab)
+        secret: {{ .ExchangeSecret }}
+        allowedConnectors: [{{ .LabConnector }}, {{ .OutsideConnector }}]
+      - id: {{ .PlatformAudience }}
+        name: A2A entry platform audience (lab)
+        secret: {{ .PlatformAudienceSecret }}
+        trustedPeers: [{{ .ExchangeClient }}]
+{{- range .LabApps }}
+      - id: {{ .ID }}
+        name: {{ .ID }}
+        secret: {{ .Secret }}
+        clientCredentialsClaims: { groups: [{{ join .Groups ", " }}] }
+{{- end }}
+{{- end }}
 ---
 # Kubernetes storage needs its own identity: Dex creates its CRDs on first
 # boot and then CRUDs its resources (keys, auth codes, sessions) through the
@@ -238,6 +324,9 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /etc/dex/cfg, readOnly: true }
             - { name: tls, mountPath: /etc/dex/tls, readOnly: true }
+{{- with .A2AEntry }}
+            - { name: a2a-entry-ca, mountPath: {{ .DexCAMountDir }}, readOnly: true }
+{{- end }}
             # Dex expands its config through a temp file, so /tmp must be
             # writable even with a read-only root filesystem.
             - { name: tmp, mountPath: /tmp }
@@ -259,6 +348,10 @@ spec:
           secret: { secretName: dex-config }
         - name: tls
           secret: { secretName: dex-tls }
+{{- with .A2AEntry }}
+        - name: a2a-entry-ca
+          secret: { secretName: {{ .DexCASecret }} }
+{{- end }}
         - name: tmp
           emptyDir: {}
 ---

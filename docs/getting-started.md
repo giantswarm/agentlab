@@ -158,6 +158,7 @@ agentlab serving-test    # with platform.serving: the lab preset on llm-d -> Rea
 agentlab agents-test     # agent-manager as the signed-in user: create -> ready -> update -> plugins -> delete via muster; a viewer's create is Forbidden; the ServiceAccount holds no RBAC beyond its switches' (minting: the skills-Secret Role; organizations: read-only namespace and organization discovery; tenants: the reconciler's ClusterRole); a golden whose skill comes from a private repository boots with the credential
 agentlab toolsets-test   # declared toolsets end to end: agent-manager requires one, the Agent carries the header, muster resolves and refuses per request, agents see their toolset, a per-server sign-in scopes tools to the token, the portal's Tools step and apply path
 agentlab a2a-test        # turns over native gRPC through the edge as the surfaces drive them: the route and its JWT policy, no token refused, a forged x-user-id replaced, discovery with annotations, a streamed turn, HITL approve/reject, CancelTask server-side
+agentlab a2a-entry-test  # platform.klausGateway.a2aEntry: an outside application's token from two issuers through the edge, cards, refusals, metadata, the organizations permission matrix
 ```
 
 In an empty directory `up` runs the same discovery as `configure` (below),

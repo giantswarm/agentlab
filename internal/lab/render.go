@@ -119,6 +119,9 @@ type tmplData struct {
 	// `klausGateway:` block needs.
 	KlausGatewayEnabled bool
 	KlausGateway        klausGatewayValues
+	// A2AEntry is the A2A server's entry for outside applications
+	// (a2aentry.go), nil while platform.klausGateway.a2aEntry is off.
+	A2AEntry *a2aEntryValues
 	// DevctlEnabled adds the github instance's App to the workspace-manager
 	// registration's providerApps beside its pin, the grant devctl's MCP
 	// server takes (devctl.go).
@@ -378,6 +381,7 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		RefusalNotices:               cfg.RefusalNoticesChart(),
 		KubernetesAudiences:          cfg.KubernetesAudiencesChart(),
 		KlausGateway:                 klausGatewayValuesFor(cfg),
+		A2AEntry:                     a2aEntryValuesFor(cfg),
 		ClusterManagerEnabled:        cfg.ClusterManagerEnabled() || cfg.Platform.ManagerGitHubProof,
 		AgentgatewayDevImage:         agentgatewayDevImage(cfg),
 		ServingEnabled:               cfg.ServingEnabled(),
@@ -578,6 +582,7 @@ var manifests = map[string]struct {
 	"observability-route.yaml.tmpl":          {out: "observability-route.yaml"},
 	"demo-workflow.yaml.tmpl":                {out: "demo-workflow.yaml"},
 	"oauth-fixture.yaml.tmpl":                {out: "oauth-fixture.yaml"},
+	a2aEntryTemplate:                         {out: "a2a-entry.yaml"},
 	"github-mcp.yaml.tmpl":                   {out: "github-mcp.yaml"},
 	"extra-models.yaml.tmpl":                 {out: "extra-models.yaml"},
 	platformModelsTemplate:                   {out: "platform-models.yaml"},

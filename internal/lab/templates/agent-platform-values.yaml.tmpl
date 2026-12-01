@@ -1469,6 +1469,44 @@ klausGateway:
     existingSecret: {{ .KlausGateway.KeysSecret }}
   serviceMonitor:
     enabled: {{ .Platform.Observability }}
+{{- with .A2AEntry }}
+  # The A2A server's entry for outside applications
+  # (platform.klausGateway.a2aEntry, a2aentry.go): the lab issuer (the lab
+  # Dex) and the outside issuer (the second Dex on the edge), each exchanged
+  # at the lab Dex through its own connector. The keys are fetched in the
+  # cluster; the exchange asks for the platform audience, muster's and the
+  # API server's.
+  agentgatewayRoute:
+    a2aServer:
+      enabled: true
+      hostname: {{ .Hostname }}
+      issuers:
+        - name: lab
+          issuer: {{ .LabIssuer }}
+          audience: {{ .Audience }}
+          allowedClients: [{{ join .LabAllowed ", " }}]
+          connectorId: {{ .LabConnector }}
+          jwks: { host: dex.dex.svc.cluster.local, port: 5556, path: /dex/keys, tls: { enabled: true, caSecretName: {{ .LabCASecret }} } }
+          card: { tokenUrl: {{ .LabIssuer }}/token }
+        - name: outside
+          issuer: {{ .OutsideIssuer }}
+          audience: {{ .Audience }}
+          allowedClients: [{{ join .OutsideAllowed ", " }}]
+          connectorId: {{ .OutsideConnector }}
+          jwks: { host: {{ .IdPName }}.agent-platform.svc.cluster.local, port: {{ .IdPPort }}, path: /keys, tls: { enabled: false } }
+          card: { tokenUrl: {{ .OutsideIssuer }}/token }
+      exchange:
+        endpoint: { host: dex.dex.svc.cluster.local, port: 5556, path: /dex/token, tls: { enabled: true, caSecretName: {{ .LabCASecret }} } }
+        clientId: {{ .ExchangeClient }}
+        secretName: {{ .ExchangeSecretName }}
+        secretKey: {{ .ExchangeSecretKey }}
+        audiences: [{{ .PlatformAudience }}, agent-platform, {{ .KubernetesAudience }}]
+  # klaus-gateway verifies the exchanged token against the lab Dex's keys,
+  # whose host resolves to a cluster address in the lab.
+  a2aServer:
+    token:
+      allowPrivateIpJwksHosts: [{{ .DexKeysHost }}]
+{{- end }}
 {{- if .RefusalNotices }}
   # The egress refusal notices run where Slack, kagent and Substrate are (the
   # chart derives the rest): the egress read every 10s instead of every

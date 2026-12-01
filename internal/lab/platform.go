@@ -407,6 +407,15 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 	if err := ensurePlatformSecrets(ctx); err != nil {
 		return err
 	}
+	// The A2A entry's outside issuer and exchange client Secret
+	// (a2aentry.go) — before the install: the chart's exchange policy reads
+	// the Secret, and the lab Dex's outside connector the issuer.
+	if err := ensureA2AEntry(ctx, cfg); err != nil {
+		return err
+	}
+	if err := waitA2AEntryIdP(ctx, cfg); err != nil {
+		return err
+	}
 	// The GitHub token (githubtoken.go) — before the install: the portal's
 	// envFrom and agent-manager's env reference the Secret without
 	// `optional`, and the values just rendered name it whenever a token is
