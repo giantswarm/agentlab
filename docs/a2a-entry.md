@@ -3,7 +3,7 @@
 `platform.klausGateway.a2aEntry: true` turns on the A2A server's entry for an
 application's backend (`klausGateway.agentgatewayRoute.a2aServer`, agent-platform
 4.187.0-rc.12 or newer, with `platform.klausGateway` and `platform.organizations`
-on). The application sends a token to `https://agentgateway.<domain>/a2a`;
+on; the configuration refuses the key on an earlier chart). The application sends a token to `https://agentgateway.<domain>/a2a`;
 agentgateway checks it against one of two issuers, exchanges it at the lab Dex
 (RFC 8693) for a platform token, and klaus-gateway's A2A server starts the Session
 as that identity.
@@ -39,23 +39,26 @@ A change to gpm's render reaches the lab with the next gpm version in `go.mod`.
 | Exchange client | Secret `agentlab-a2a-entry-exchange` | `klaus-gateway-exchange`'s secret, which gpm references |
 
 Every secret is the lab's own (`a2aentry.go`) and guards nothing real. Turning the
-key off removes the outside issuer and the Secret on the next `agentlab platform`,
-and the clients and connectors on the next Dex render.
+key off removes the outside issuer, the Secret and the lab CA's copy in the Dex
+namespace (`dex-a2a-entry-ca`) on the next `agentlab platform`, and the clients and
+connectors on the next Dex render.
 
 ## The proof: `agentlab a2a-entry-test`
 
 The run writes its own fixtures and removes them at the end: a stand-in MCP server
 (this binary in a container on the kind network, `agentlab a2a-entry-mcp`, one
 `observe` tool that records each request's `_meta` and arguments) registered with
-muster, a relay agent in the default organization that calls it through muster, and
-two organizations `a2a-entry-a` and `a2a-entry-b` with one agent each. The
-organizations stay between runs, since the lab skips an organization's erasure
-(HACKS.md U41).
+muster, a relay agent in the default organization that calls it through muster, an
+agent in the `kagent` namespace (outside any organization), and two organizations
+`a2a-entry-a` and `a2a-entry-b` with one agent each. Every Session the run starts is
+deleted at the end as its owner. The organizations stay between runs, since the lab
+skips an organization's erasure (HACKS.md U41); a run first removes the RoleBindings
+an interrupted earlier run left in them, the share included.
 
 | Stage | What it proves |
 |---|---|
 | render refusals | gpm refuses an application named like an email (`admin@lab.local`) |
-| cards | the root card answers without a token and names both issuers; an agent's card is 200 with a token, 401 without, 404 for an unknown agent, an unknown organization and an agent outside an organization |
+| cards | the root card answers without a token and names both issuers; an agent's card is 200 with a token, 401 without, 404 for an unknown agent, an unknown organization and the run's agent outside an organization, which exists |
 | refusals | no token 401; a token without the entry's audience 401; a client that is not an application cannot get the application audience from the lab Dex; the outside issuer's token through a client the entry does not accept 403; a ServiceAccount token 401 |
 | turns | an application's own token and an outside user's token: `SendMessage`, `GetTask` and `SendStreamingMessage`, each with exactly one tool call through muster |
 | request metadata | request metadata reaches the MCP server's `tools/call` `_meta` unchanged, never other requests or the tool's arguments; the next request in the conversation carries none; MCP's reserved prefixes are refused with `-32602` on `SendMessage` and `CancelTask` |

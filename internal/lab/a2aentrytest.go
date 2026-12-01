@@ -88,6 +88,9 @@ type a2aEntryProof struct {
 	ns map[string]string
 	// values is gpm's agent-platform values for the entry.
 	values map[string]any
+	// sessions is every Session the run started, each with the muster
+	// session of the caller that owns it.
+	sessions []*sessionSet
 }
 
 // A2AEntryTest is the proof described at the top of this file.
@@ -173,10 +176,11 @@ func (p *a2aEntryProof) fixtures() error {
 		fmt.Sprintf("http://%s.%s.svc%s", a2aEntryMCPService, platformNamespace, a2aEntryMCPHealth)); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
-	defer cancel()
-	if _, err := applyManifests(ctx, []byte(p.a2aEntryRelayManifest())); err != nil {
+	if err := applyFixture(p.a2aEntryRelayManifest()); err != nil {
 		return fmt.Errorf("the relay fixture: %w", err)
+	}
+	if err := applyFixture(a2aEntryPongManifest(kagentNamespace, kagentNamespace)); err != nil {
+		return fmt.Errorf("the agent outside an organization: %w", err)
 	}
 	if err := bindOrganizationRole(p.nsOf(defaultOrganization), a2aEntryAppsBinding, organizationUserRole,
 		[]rbacv1.Subject{appSubject(a2aEntryAppID), groupSubject(a2aEntryOutsidePrefix + a2aEntryAppsGroup)}); err != nil {
@@ -189,13 +193,16 @@ func (p *a2aEntryProof) fixtures() error {
 			return err
 		}
 		p.ns[org] = ns
+		if err := removeLeftoverFixtures(ns); err != nil {
+			return err
+		}
 		if err := ensureOrganizationModel(p.cfg, ns); err != nil {
 			return err
 		}
 		if err := bindOrganizationRole(ns, a2aEntryAppsBinding, organizationUserRole, []rbacv1.Subject{appSubject(app)}); err != nil {
 			return err
 		}
-		if _, err := applyManifests(ctx, []byte(a2aEntryPongManifest(ns, org))); err != nil {
+		if err := applyFixture(a2aEntryPongManifest(ns, org)); err != nil {
 			return fmt.Errorf("the agent of %s: %w", org, err)
 		}
 	}
@@ -209,11 +216,33 @@ func (p *a2aEntryProof) fixtures() error {
 	return nil
 }
 
-// cleanup removes what the run wrote; the organizations stay.
-func (p *a2aEntryProof) cleanup() {
+// applyFixture applies one fixture manifest under its own deadline.
+func applyFixture(manifest string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
-	for _, ns := range []string{p.nsOf(defaultOrganization), p.nsOf(a2aEntryOrgA), p.nsOf(a2aEntryOrgB), platformNamespace} {
+	_, err := applyManifests(ctx, []byte(manifest))
+	return err
+}
+
+// removeLeftoverFixtures deletes the run-labelled RoleBindings an
+// interrupted run left in an organization, the share among them: the
+// organizations persist between runs, and a leftover share grants app A
+// what the matrix expects refused.
+func removeLeftoverFixtures(ns string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+	defer cancel()
+	if _, err := deleteLabelled(ctx, ns, a2aEntryLabel+"="+a2aEntryTestLabelValue, "rolebindings.rbac.authorization.k8s.io"); err != nil {
+		return fmt.Errorf("removing an earlier run's RoleBindings in %s: %w", ns, err)
+	}
+	return nil
+}
+
+// cleanup removes what the run wrote; the organizations stay.
+func (p *a2aEntryProof) cleanup() {
+	p.deleteSessions()
+	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+	defer cancel()
+	for _, ns := range []string{p.nsOf(defaultOrganization), p.nsOf(a2aEntryOrgA), p.nsOf(a2aEntryOrgB), platformNamespace, kagentNamespace} {
 		if ns == "" {
 			continue
 		}
@@ -653,6 +682,14 @@ func (p *a2aEntryProof) cards() {
 		return
 	}
 	relay := tenantOf(defaultOrganization, a2aEntryRelayAgent)
+	gvr, err := gvrFor(agentResource)
+	exists := false
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+		exists, err = objectExists(ctx, gvr, kagentNamespace, a2aEntryPongAgent)
+		cancel()
+	}
+	p.check(exists, "the agent outside an organization, %s/%s, exists: %v", kagentNamespace, a2aEntryPongAgent, err)
 	for issuer, token := range tokens {
 		status, _ := p.card(token, agentCardPath(relay))
 		p.check(status == http.StatusOK, "%s issuer: the relay agent's card with a token: HTTP %d, want 200", issuer, status)
@@ -665,7 +702,7 @@ func (p *a2aEntryProof) cards() {
 		{"without a token", agentCardPath(relay), "", http.StatusUnauthorized},
 		{"for an unknown agent", agentCardPath(tenantOf(defaultOrganization, "no-such-agent")), tokens[a2aEntryLabIssuerName], http.StatusNotFound},
 		{"for an unknown organization", agentCardPath(tenantOf("no-such-organization", a2aEntryRelayAgent)), tokens[a2aEntryLabIssuerName], http.StatusNotFound},
-		{"for an agent outside an organization", agentCardPath(tenantOf(kagentNamespace, "default-agent")), tokens[a2aEntryLabIssuerName], http.StatusNotFound},
+		{"for an agent outside an organization", agentCardPath(tenantOf(kagentNamespace, a2aEntryPongAgent)), tokens[a2aEntryLabIssuerName], http.StatusNotFound},
 	} {
 		status, _ := p.card(c.token, c.path)
 		p.check(status == c.want, "an agent card %s: HTTP %d, want %d", c.what, status, c.want)
@@ -910,12 +947,44 @@ func (p *a2aEntryProof) access(c a2aEntryCaller, org string) a2aEntryAccess {
 			a.listed = a.listed || ag.Name == a2aEntryPongAgent
 		}
 	}
-	if _, err := ms.callServerTool(agentManagerToolPrefix+"start_session", map[string]any{organizationArg: org, nameKey: a2aEntryPongAgent, startSessionRequestIDArg: uuid.NewString()}); err != nil {
+	if text, err := ms.callServerTool(agentManagerToolPrefix+"start_session", map[string]any{organizationArg: org, nameKey: a2aEntryPongAgent, startSessionRequestIDArg: uuid.NewString()}); err != nil {
 		a.startErr = err.Error()
 	} else {
 		a.started = true
+		p.track(ms, startedSessionID(text))
 	}
 	return a
+}
+
+// startedSessionID is the Session id in start_session's answer.
+func startedSessionID(text string) string {
+	var started struct {
+		Session struct {
+			ID string `json:"id"`
+		} `json:"session"`
+	}
+	_ = json.Unmarshal([]byte(text), &started)
+	return started.Session.ID
+}
+
+// track records a Session the run started, deleted at cleanup as its owner.
+func (p *a2aEntryProof) track(ms *musterSession, id string) {
+	if id == "" {
+		return
+	}
+	set := &sessionSet{manager: ms}
+	set.add(id)
+	p.sessions = append(p.sessions, set)
+}
+
+// deleteSessions deletes every Session the run started.
+func (p *a2aEntryProof) deleteSessions() {
+	for _, set := range p.sessions {
+		if err := set.removeAllNow(); err != nil {
+			note("cleanup: %v", err)
+		}
+	}
+	p.sessions = nil
 }
 
 func (p *a2aEntryProof) matrix() {
@@ -979,13 +1048,8 @@ func (p *a2aEntryProof) guessedSession(appA, appB a2aEntryCaller) {
 	if !p.checkErr(err, "app B's start_session") {
 		return
 	}
-	var started struct {
-		Session struct {
-			ID string `json:"id"`
-		} `json:"session"`
-	}
-	_ = json.Unmarshal([]byte(text), &started)
-	id := started.Session.ID
+	id := startedSessionID(text)
+	p.track(msB, id)
 	if !p.check0(id != "", "app B's Session id in %.160s", text) {
 		return
 	}

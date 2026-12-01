@@ -180,21 +180,35 @@ func TestA2AEntryValues(t *testing.T) {
 	require.True(t, ok, "the lab's own kagent values stay")
 }
 
-// The rewrite replaces whole scalars only.
+// The rewrite replaces whole scalar values in every style, never keys or
+// other names.
 func TestGPMRewriter(t *testing.T) {
 	cfg := a2aEntryConfig()
-	rewrite := gpmRewriter(cfg)
-	in := "issuer: https://dex." + cfg.Platform.Domain + "\n" +
-		"redirectURI: https://dex." + cfg.Platform.Domain + "/callback\n" +
+	own := "https://dex." + cfg.Platform.Domain
+	in := "ownIssuer: " + own + "\n" +
+		"quoted: \"" + own + "\"\n" +
+		"redirectURI: " + own + "/callback\n" +
 		"audiences:\n  - dex-k8s-authenticator\n  - kagent\n" +
+		"flow: [dex-k8s-authenticator, kagent]\n" +
+		"commented: dex-k8s-authenticator # the API server\n" +
 		"dexK8SAuthenticator:\n  trustedPeers: [dex-k8s-authenticator-x]\n" +
-		"other: dex-k8s-authenticator\n"
-	want := "issuer: " + cfg.Issuer() + "\n" +
-		"redirectURI: " + cfg.Issuer() + "/callback\n" +
-		"audiences:\n  - kubernetes\n  - kagent\n" +
-		"dexK8SAuthenticator:\n  trustedPeers: [dex-k8s-authenticator-x]\n" +
-		"other: kubernetes\n"
-	require.Equal(t, want, string(rewrite([]byte(in))))
+		"dex-k8s-authenticator: key\n" +
+		"apiServer: dex-k8s-authenticator\n"
+	out, err := gpmRewriter(cfg)([]byte(in))
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, yaml.Unmarshal(out, &got))
+	require.Equal(t, map[string]any{
+		"ownIssuer":             cfg.Issuer(),
+		"quoted":                cfg.Issuer(),
+		"redirectURI":           cfg.Issuer() + "/callback",
+		"audiences":             []any{config.KubernetesClientID, kagentNamespace},
+		"flow":                  []any{config.KubernetesClientID, kagentNamespace},
+		"commented":             config.KubernetesClientID,
+		"dexK8SAuthenticator":   map[string]any{"trustedPeers": []any{"dex-k8s-authenticator-x"}},
+		"dex-k8s-authenticator": "key",
+		"apiServer":             config.KubernetesClientID,
+	}, got)
 }
 
 // Off, nothing of the entry renders.
@@ -221,4 +235,9 @@ func TestA2AEntryRecorderKeepsApplicationMeta(t *testing.T) {
 		{Method: mcpToolsCall, Meta: map[string]any{a2aEntryMetaKey: "v"}, Arguments: map[string]any{"a": "b"}},
 		{Method: "tools/list"},
 	}, rec.list())
+}
+
+func TestStartedSessionID(t *testing.T) {
+	require.Equal(t, "s-1", startedSessionID(`{"session":{"id":"s-1","state":"running"}}`))
+	require.Empty(t, startedSessionID(`not json`))
 }

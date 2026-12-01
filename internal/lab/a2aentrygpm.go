@@ -168,6 +168,7 @@ func a2aEntryGPMInput(cfg *config.Config, staff []string, apps []a2aEntryApp) gp
 		MusterMCPServerViewers: []gpmSubject{{Kind: rbacv1.GroupKind, Name: "developers"}},
 	}
 	in.Tenants.Platform.Users = []gpmSubject{}
+	labDex := &tmplData{Config: cfg}
 	entry := gpm.A2AEntry{
 		Enabled:           true,
 		StaffConnectors:   staff,
@@ -176,7 +177,7 @@ func a2aEntryGPMInput(cfg *config.Config, staff []string, apps []a2aEntryApp) gp
 			{
 				Name: a2aEntryLabIssuerName, Issuer: gpmOwnIssuer(cfg), Audience: gpmA2AApplicationAudience,
 				ConnectorID: a2aEntryLabConnector, AllowedClients: a2aEntryAllowedClients(apps),
-				JWKS: gpmJWKS("dex.dex.svc.cluster.local", 5556, "/dex/keys"),
+				JWKS: gpmJWKS(labDex.DexJWKSHost(), labDex.DexJWKSPort(), "/dex/keys"),
 				Card: map[string]string{"tokenUrl": cfg.Issuer() + "/token"},
 			},
 			{
@@ -242,7 +243,12 @@ func gpmRender(cfg *config.Config, staff []string, apps []a2aEntryApp) (*gpmDexP
 		return nil, nil, fmt.Errorf("giantswarm-platform-manager rendered no dex-app or agent-platform patch for the lab")
 	}
 	rewrite := gpmRewriter(cfg)
-	dexRaw, valuesRaw = rewrite(dexRaw), rewrite(valuesRaw)
+	if dexRaw, err = rewrite(dexRaw); err != nil {
+		return nil, nil, fmt.Errorf("rewriting giantswarm-platform-manager's dex-app patch: %w", err)
+	}
+	if valuesRaw, err = rewrite(valuesRaw); err != nil {
+		return nil, nil, fmt.Errorf("rewriting giantswarm-platform-manager's agent-platform patch: %w", err)
+	}
 	var dex gpmDexPatch
 	if err := yaml.Unmarshal(dexRaw, &dex); err != nil {
 		return nil, nil, fmt.Errorf("decoding giantswarm-platform-manager's dex-app patch: %w", err)
@@ -255,33 +261,51 @@ func gpmRender(cfg *config.Config, staff []string, apps []a2aEntryApp) (*gpmDexP
 }
 
 // gpmRewriter replaces the two values the lab cannot share with an
-// installation: the own issuer and the API server audience.
-func gpmRewriter(cfg *config.Config) func([]byte) []byte {
+// installation in every scalar value of a rendered document, whatever its
+// style: the own issuer (alone or as a URL's prefix) and the API server
+// audience. Mapping keys stay.
+func gpmRewriter(cfg *config.Config) func([]byte) ([]byte, error) {
 	own := gpmOwnIssuer(cfg)
-	return func(raw []byte) []byte {
-		var out bytes.Buffer
-		for _, line := range strings.SplitAfter(string(raw), "\n") {
-			line = strings.ReplaceAll(line, own+"/", cfg.Issuer()+"/")
-			if strings.HasSuffix(strings.TrimRight(line, "\r\n"), own) {
-				line = strings.Replace(line, own, cfg.Issuer(), 1)
+	rewrite := func(v string) string {
+		switch {
+		case v == own:
+			return cfg.Issuer()
+		case strings.HasPrefix(v, own+"/"):
+			return cfg.Issuer() + strings.TrimPrefix(v, own)
+		case v == gpmAPIServerAudience:
+			return config.KubernetesClientID
+		}
+		return v
+	}
+	var walk func(*yaml.Node)
+	walk = func(n *yaml.Node) {
+		switch n.Kind {
+		case yaml.ScalarNode:
+			n.Value = rewrite(n.Value)
+		case yaml.MappingNode:
+			for i := 1; i < len(n.Content); i += 2 {
+				walk(n.Content[i])
 			}
-			line = replaceWord(line, gpmAPIServerAudience, config.KubernetesClientID)
-			out.WriteString(line)
-		}
-		return out.Bytes()
-	}
-}
-
-// replaceWord replaces old where it stands as a whole YAML scalar or list
-// item, never inside another name.
-func replaceWord(line, old, next string) string {
-	trimmed := strings.TrimSpace(line)
-	for _, form := range []string{"- " + old, ": " + old} {
-		if strings.HasSuffix(trimmed, form) {
-			return strings.TrimSuffix(strings.TrimRight(line, "\r\n"), old) + next + line[len(strings.TrimRight(line, "\r\n")):]
+		default:
+			for _, c := range n.Content {
+				walk(c)
+			}
 		}
 	}
-	return line
+	return func(raw []byte) ([]byte, error) {
+		var doc yaml.Node
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			return nil, err
+		}
+		walk(&doc)
+		var buf bytes.Buffer
+		enc := yaml.NewEncoder(&buf)
+		enc.SetIndent(2)
+		if err := enc.Encode(&doc); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	}
 }
 
 // a2aEntryDexFor is the Dex side of gpm's render as the lab Dex runs it.

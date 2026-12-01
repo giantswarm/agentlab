@@ -2578,14 +2578,19 @@ func (c *Config) Validate() error {
 	if ref, ok := c.Platform.DevImages[DevImageAgentgateway]; ok && strings.Contains(ref, "@") {
 		return fmt.Errorf("platform.devImages.%s %q: the agentgateway controller names its proxies' image by registry, repository and tag (the chart's proxy.image values), so a digest ref cannot be forwarded — name a tag", DevImageAgentgateway, ref)
 	}
-	// Swarmgeist is a client of the kagent controller: without the agents
-	// runtime the component has nothing to talk to.
 	if c.Platform.KlausGateway.A2AEntry && !c.Platform.KlausGateway.Enabled {
 		return fmt.Errorf("platform.klausGateway.a2aEntry requires platform.klausGateway.enabled (the entry is klaus-gateway's A2A server)")
 	}
 	if c.Platform.KlausGateway.A2AEntry && !c.Platform.Organizations.Enabled {
 		return fmt.Errorf("platform.klausGateway.a2aEntry requires platform.organizations (the entry serves organization agents only)")
 	}
+	if c.Platform.KlausGateway.A2AEntry && c.Platform.Enabled {
+		if why, below := c.chartBelow(A2AEntryChartFloor); below {
+			return fmt.Errorf("platform.klausGateway.a2aEntry requires agent-platform %s or newer: %s", A2AEntryChartFloor, why)
+		}
+	}
+	// Swarmgeist is a client of the kagent controller: without the agents
+	// runtime the component has nothing to talk to.
 	if c.Platform.KlausGateway.Enabled && c.Platform.Enabled && !c.Platform.Agents {
 		return fmt.Errorf("platform.klausGateway requires platform.agents (klaus-gateway runs its conversations on the kagent controller)")
 	}

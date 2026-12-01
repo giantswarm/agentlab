@@ -9,6 +9,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	"github.com/giantswarm/agentlab/internal/config"
 )
 
@@ -212,10 +214,13 @@ func a2aEntryHost(cfg *config.Config) string { return "agentgateway." + cfg.Plat
 
 // ensureA2AEntryDexCA places the lab CA where the lab Dex's exchange
 // connectors read it: both issuers serve a lab-CA leaf, and Dex mounts its
-// serving pair only. Called before the Dex render that mounts it.
+// serving pair only. Called before the Dex render that mounts it; with the
+// entry off it removes the Secret.
 func ensureA2AEntryDexCA(cfg *config.Config) error {
 	if !cfg.A2AEntryEnabled() {
-		return nil
+		ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+		defer cancel()
+		return deleteObject(ctx, schema.GroupVersionResource{Version: "v1", Resource: resourceSecrets}, componentDex, a2aEntryDexCASecret, 0)
 	}
 	return ensureSecretFromFiles(componentDex, a2aEntryDexCASecret, map[string]string{caCertKey: trustBundleFile(cfg)})
 }
