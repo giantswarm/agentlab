@@ -147,6 +147,7 @@ Claude Code: claude mcp add --transport http muster https://muster.127.0.0.1.nip
 		inGroup(groupTesting, harnessMatrixTestCmd()),
 		inGroup(groupTesting, substrateTunnelTestCmd()),
 		inGroup(groupTesting, a2aTestCmd()),
+		inGroup(groupTesting, a2aEntryTestCmd()),
 		inGroup(groupTesting, klausGatewayTestCmd()),
 		inGroup(groupTesting, decisionsTestCmd()),
 		inGroup(groupTesting, backstageTestCmd()),
@@ -170,6 +171,7 @@ Claude Code: claude mcp add --transport http muster https://muster.127.0.0.1.nip
 		proFakeCmd(),
 		approvalFixtureCmd(),
 		mockLLMCmd(),
+		a2aEntryMCPCmd(),
 		skillHostCmd(),
 	)
 	return root
@@ -2376,6 +2378,44 @@ func a2aTestCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().DurationVar(&readyTimeout, "ready-timeout", 4*time.Minute, "how long the fixture agent's golden boot may take before the proof gives up")
+	return cmd
+}
+
+func a2aEntryTestCmd() *cobra.Command {
+	var opts lab.A2AEntryTestOptions
+	cmd := &cobra.Command{
+		Use:   "a2a-entry-test",
+		Short: "Headless proof of the A2A entry for outside applications (platform.klausGateway.a2aEntry): both issuers' tokens checked and exchanged at the edge, cards, refusals, turns with a tool call through muster, request metadata reaching tools/call only, and the permission matrix of two organizations through the entry and agent-manager (own, other, guessed, shared, revoked)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := loadProofLab()
+			if err != nil {
+				return err
+			}
+			return lab.A2AEntryTest(cfg, opts)
+		},
+	}
+	cmd.Flags().DurationVar(&opts.ReadyTimeout, "ready-timeout", 4*time.Minute, "how long each fixture agent's boot may take before the proof gives up")
+	cmd.Flags().StringVar(&opts.MCPBinary, "mcp-binary", "", "a static linux agentlab binary for the stand-in MCP server's container (default: this one)")
+	return cmd
+}
+
+// a2aEntryMCPCmd is the stand-in MCP server a2a-entry-test runs in a
+// container on the kind network: plumbing, hidden, never typed by a person.
+func a2aEntryMCPCmd() *cobra.Command {
+	var listen string
+	cmd := &cobra.Command{
+		Use:    "a2a-entry-mcp",
+		Short:  "Serve a2a-entry-test's stand-in MCP server (run by the proof, in a container)",
+		Args:   cobra.NoArgs,
+		Hidden: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return lab.ServeA2AEntryMCP(ctx, listen)
+		},
+	}
+	cmd.Flags().StringVar(&listen, "listen", "0.0.0.0:8080", "address to serve the MCP server on")
 	return cmd
 }
 

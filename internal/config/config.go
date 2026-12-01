@@ -1073,6 +1073,13 @@ type KlausGateway struct {
 	// the two Secrets the component reads: the placeholder Slack
 	// credentials and the OBO keys.
 	Enabled bool `yaml:"enabled"`
+	// A2AEntry turns on the A2A server's entry for outside applications
+	// (klausGateway.agentgatewayRoute.a2aServer) as giantswarm-platform-manager
+	// renders it, with the lab's two issuers: the lab Dex, whose applications
+	// act as themselves, and a second, in-cluster Dex standing in for a
+	// customer's identity provider, both exchanged at the lab Dex (RFC 8693).
+	// `agentlab a2a-entry-test` is its proof (docs/a2a-entry.md).
+	A2AEntry bool `yaml:"a2aEntry,omitempty"`
 }
 
 // DefaultDevctlVersion is the devctl release whose chart the lab installs
@@ -2577,6 +2584,17 @@ func (c *Config) Validate() error {
 	if ref, ok := c.Platform.DevImages[DevImageAgentgateway]; ok && strings.Contains(ref, "@") {
 		return fmt.Errorf("platform.devImages.%s %q: the agentgateway controller names its proxies' image by registry, repository and tag (the chart's proxy.image values), so a digest ref cannot be forwarded — name a tag", DevImageAgentgateway, ref)
 	}
+	if c.Platform.KlausGateway.A2AEntry && !c.Platform.KlausGateway.Enabled {
+		return fmt.Errorf("platform.klausGateway.a2aEntry requires platform.klausGateway.enabled (the entry is klaus-gateway's A2A server)")
+	}
+	if c.Platform.KlausGateway.A2AEntry && !c.Platform.Organizations.Enabled {
+		return fmt.Errorf("platform.klausGateway.a2aEntry requires platform.organizations (the entry serves organization agents only)")
+	}
+	if c.Platform.KlausGateway.A2AEntry && c.Platform.Enabled {
+		if why, below := c.chartBelow(A2AEntryChartFloor); below {
+			return fmt.Errorf("platform.klausGateway.a2aEntry requires agent-platform %s or newer: %s", A2AEntryChartFloor, why)
+		}
+	}
 	// Swarmgeist is a client of the kagent controller: without the agents
 	// runtime the component has nothing to talk to.
 	if c.Platform.KlausGateway.Enabled && c.Platform.Enabled && !c.Platform.Agents {
@@ -2870,6 +2888,24 @@ func (c *Config) AlertmanagerEnabled() bool {
 // component: the platform with its agents runtime, and the key on.
 func (c *Config) KlausGatewayEnabled() bool {
 	return c.Platform.Enabled && c.Platform.Agents && c.Platform.KlausGateway.Enabled
+}
+
+// A2AEntryChartFloor is the first agent-platform line that renders the A2A
+// server's entry on the edge (giantswarm/agent-platform#1511) and derives
+// klaus-gateway's a2aServer block from it. 4.187.0-rc.12 to rc.16 carry it,
+// but the stable 4.187.0 was promoted from an earlier candidate and renders
+// nothing for the entry, so the floor is the next line.
+var A2AEntryChartFloor = semver.MustParse("4.188.0-rc.1")
+
+// A2AEntryEnabled reports whether the lab runs the A2A server's entry for
+// outside applications: klaus-gateway and organizations on, and a chart from
+// A2AEntryChartFloor on.
+func (c *Config) A2AEntryEnabled() bool {
+	if !c.KlausGatewayEnabled() || !c.Platform.KlausGateway.A2AEntry || !c.OrganizationsEnabled() {
+		return false
+	}
+	_, below := c.chartBelow(A2AEntryChartFloor)
+	return !below
 }
 
 // MusterReplicas is the number of muster pods the lab runs: two on the pod

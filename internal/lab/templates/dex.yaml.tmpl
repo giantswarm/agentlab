@@ -53,16 +53,28 @@ stringData:
       # Enables the Resource Owner Password grant against the local connector.
       # This is what makes headless/CI testing a single token request. Lab only.
       passwordConnector: local
+{{- with .A2AEntry }}
+      # The A2A entry's grant types as giantswarm-platform-manager renders
+      # them (a2aentrygpm.go): the staff grants, token exchange and, with
+      # applications, client_credentials.
+      grantTypes:
+{{- range .Dex.GrantTypes }}
+        - {{ . }}
+{{- end }}
+{{- end }}
 
     frontend:
       issuer: Dex Lab
+{{- if or .GitHubSignIn .A2AEntry }}
+
+    connectors:
+{{- end }}
 {{- with .GitHubSignIn }}
 
     # GitHub as a second identity source (docs/github-signin.md): the person
     # signs in as their GitHub self, next to the local users below. The client
     # secret is the pod's environment variable, expanded by Dex — never a
     # literal here (githubsignin.go).
-    connectors:
       - type: github
         id: {{ .ConnectorID }}
         name: GitHub
@@ -79,6 +91,12 @@ stringData:
             - name: {{ . }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- with .A2AEntry }}
+
+      # The A2A entry's exchange connectors, as giantswarm-platform-manager
+      # renders them (a2aentrygpm.go), with the lab CA.
+{{ indent 6 .Dex.Connectors }}
 {{- end }}
 
     # ---------------------------------------------------------------------
@@ -121,6 +139,12 @@ stringData:
 {{- if .DedicatedPortalClientChart }}
           - {{ .BackstageClientID }}
 {{- end }}
+{{- with .A2AEntry }}
+{{- range .Dex.APIServer.TrustedPeers }}
+          - {{ . }}
+{{- end }}
+        allowedConnectors: [{{ join .Dex.APIServer.AllowedConnectors ", " }}]
+{{- end }}
       - id: agent-platform
         name: Agent Platform
         secret: {{ .AgentPlatformClientSecret }}
@@ -140,9 +164,21 @@ stringData:
           # exactly, no DNS lookups -- unlike muster's own authorization
           # server, whose SSRF guards reject every lab hostname.
           - {{ .MusterBaseURL }}/oauth/proxy/callback
-{{- if .DedicatedPortalClientChart }}
+{{- if or .DedicatedPortalClientChart (and .A2AEntry .A2AEntry.Dex.Muster.TrustedPeers) }}
         trustedPeers:
+{{- if .DedicatedPortalClientChart }}
           - {{ .BackstageClientID }}
+{{- end }}
+{{- with .A2AEntry }}
+{{- range .Dex.Muster.TrustedPeers }}
+          - {{ . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with .A2AEntry }}
+        allowedConnectors: [{{ join .Dex.Muster.AllowedConnectors ", " }}]
+{{- end }}
+{{- if .DedicatedPortalClientChart }}
       - id: {{ .BackstageClientID }}
         name: Backstage
         secret: {{ .BackstageClientSecret }}
@@ -151,6 +187,9 @@ stringData:
           {{- with .BackstageLocalDevURL }}
           - {{ . }}/api/auth/oidc-agent-platform/handler/frame
           {{- end }}
+{{- with .A2AEntry }}
+        allowedConnectors: [{{ join .Dex.Muster.AllowedConnectors ", " }}]
+{{- end }}
 {{- end }}
       # Cross-client audience target. Backstage's GS auth provider requests
       # the scope audience:server:client_id:dex-k8s-authenticator by default
@@ -164,6 +203,15 @@ stringData:
           - agent-platform
 {{- if .DedicatedPortalClientChart }}
           - {{ .BackstageClientID }}
+{{- end }}
+{{- with .A2AEntry }}
+      # The A2A entry's clients as giantswarm-platform-manager renders them
+      # (a2aentrygpm.go), then a client the entry does not accept, the
+      # proof's own.
+{{ indent 6 .Dex.Clients }}
+      - id: {{ .OtherApp.ID }}
+        name: {{ .OtherApp.Name }}
+        secret: {{ .OtherApp.Secret }}
 {{- end }}
 ---
 # Kubernetes storage needs its own identity: Dex creates its CRDs on first
@@ -246,6 +294,9 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /etc/dex/cfg, readOnly: true }
             - { name: tls, mountPath: /etc/dex/tls, readOnly: true }
+{{- with .A2AEntry }}
+            - { name: a2a-entry-ca, mountPath: {{ .DexCAMountDir }}, readOnly: true }
+{{- end }}
             # Dex expands its config through a temp file, so /tmp must be
             # writable even with a read-only root filesystem.
             - { name: tmp, mountPath: /tmp }
@@ -267,6 +318,10 @@ spec:
           secret: { secretName: dex-config }
         - name: tls
           secret: { secretName: dex-tls }
+{{- with .A2AEntry }}
+        - name: a2a-entry-ca
+          secret: { secretName: {{ .DexCASecret }} }
+{{- end }}
         - name: tmp
           emptyDir: {}
 ---
