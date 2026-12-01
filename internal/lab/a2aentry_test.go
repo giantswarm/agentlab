@@ -2,6 +2,7 @@ package lab
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -27,16 +28,21 @@ type dexConfigDoc struct {
 		GrantTypes []string `yaml:"grantTypes"`
 		Config     struct {
 			Issuer             string            `yaml:"issuer"`
-			AllowedGroups      []string          `yaml:"allowedGroups"`
+			RedirectURI        string            `yaml:"redirectURI"`
+			RootCAs            []string          `yaml:"rootCAs"`
 			ClaimModifications map[string]any    `yaml:"claimModifications"`
 			ClaimMapping       map[string]string `yaml:"claimMapping"`
 		} `yaml:"config"`
 	} `yaml:"connectors"`
+	StaticPasswords []struct {
+		Email string `yaml:"email"`
+	} `yaml:"staticPasswords"`
 	StaticClients []struct {
-		ID                      string              `yaml:"id"`
-		TrustedPeers            []string            `yaml:"trustedPeers"`
-		AllowedConnectors       []string            `yaml:"allowedConnectors"`
-		ClientCredentialsClaims map[string][]string `yaml:"clientCredentialsClaims"`
+		ID                string   `yaml:"id"`
+		Public            bool     `yaml:"public"`
+		Secret            string   `yaml:"secret"`
+		TrustedPeers      []string `yaml:"trustedPeers"`
+		AllowedConnectors []string `yaml:"allowedConnectors"`
 	} `yaml:"staticClients"`
 }
 
@@ -79,9 +85,19 @@ func splitYAMLDocs(t *testing.T, rendered []byte) [][]byte {
 	return docs
 }
 
-// The lab Dex exchanges both issuers' tokens through its own connector,
-// token exchange only, and lets only the exchange client use them; the
-// outside issuer's groups are prefixed.
+func clientsByID(dex dexConfigDoc) map[string]int {
+	clients := map[string]int{}
+	for i, c := range dex.StaticClients {
+		clients[c.ID] = i
+	}
+	return clients
+}
+
+// The lab Dex runs giantswarm-platform-manager's connectors and clients:
+// the own issuer at the lab's issuer URL with the application's name as its
+// email, the outside issuer's groups prefixed, both with the lab CA; the
+// exchange client limited to the two connectors, the lab's own clients to
+// the staff connector.
 func TestA2AEntryDexConfig(t *testing.T) {
 	cfg := a2aEntryConfig()
 	require.True(t, cfg.A2AEntryEnabled())
@@ -97,79 +113,88 @@ func TestA2AEntryDexConfig(t *testing.T) {
 	for i, c := range dex.Connectors {
 		connectors[c.ID] = i
 		require.Equal(t, []string{"urn:ietf:params:oauth:grant-type:token-exchange"}, c.GrantTypes, c.ID)
+		require.Equal(t, []string{a2aEntryDexCAMountDir + "/" + caCertKey}, c.Config.RootCAs, c.ID)
+		require.Equal(t, cfg.Issuer()+"/callback", c.Config.RedirectURI, c.ID)
 	}
 	lab := dex.Connectors[connectors[a2aEntryLabConnector]]
 	outside := dex.Connectors[connectors[a2aEntryOutsideConnector]]
 	require.Equal(t, cfg.Issuer(), lab.Config.Issuer)
+	require.Equal(t, map[string]string{emailClaim: "preferred_username"}, lab.Config.ClaimMapping)
 	require.Equal(t, cfg.GatewayURL(a2aEntryIdPPrefix), outside.Config.Issuer)
-	require.Nil(t, lab.Config.ClaimModifications)
+	require.Nil(t, outside.Config.ClaimMapping)
 	require.Equal(t, map[string]any{"modifyGroupNames": map[string]any{"prefix": a2aEntryOutsidePrefix}}, outside.Config.ClaimModifications)
-	require.ElementsMatch(t, []string{a2aEntryAppsGroup, a2aEntryOrgAGroup, a2aEntryOrgBGroup}, lab.Config.AllowedGroups)
 
-	clients := map[string]int{}
-	for i, c := range dex.StaticClients {
-		clients[c.ID] = i
-	}
+	clients := clientsByID(dex)
 	exchange := dex.StaticClients[clients[a2aEntryExchangeClient]]
 	require.Equal(t, []string{a2aEntryLabConnector, a2aEntryOutsideConnector}, exchange.AllowedConnectors)
-	for _, audience := range []string{config.KubernetesClientID, config.AgentPlatformClientID, config.DexK8sAuthenticatorClientID, a2aEntryPlatformAudience} {
-		require.Contains(t, dex.StaticClients[clients[audience]].TrustedPeers, a2aEntryExchangeClient, audience)
+	require.Equal(t, a2aEntryExchangeSecret, exchange.Secret)
+	audience := dex.StaticClients[clients[gpmA2AApplicationAudience]]
+	require.True(t, audience.Public)
+	require.Equal(t, []string{a2aEntryAppID, a2aEntryAppAID, a2aEntryAppBID}, audience.TrustedPeers)
+	require.Contains(t, dex.StaticClients[clients[config.KubernetesClientID]].TrustedPeers, a2aEntryExchangeClient)
+	for _, id := range []string{config.KubernetesClientID, config.AgentPlatformClientID} {
+		require.Equal(t, []string{gpmStaffConnector}, dex.StaticClients[clients[id]].AllowedConnectors, id)
 	}
-	require.Equal(t, []string{a2aEntryOrgBGroup}, dex.StaticClients[clients[a2aEntryAppBID]].ClientCredentialsClaims["groups"])
+	require.Contains(t, clients, a2aEntryAppOtherID)
+	require.Contains(t, clients, kagentNamespace)
 }
 
-// The outside issuer is a Dex of its own with client_credentials only.
+// The outside issuer issues its users' tokens through the password grant.
 func TestA2AEntryOutsideIssuer(t *testing.T) {
 	cfg := a2aEntryConfig()
 	rendered, err := renderTemplate(cfg, a2aEntryTemplate, nil)
 	require.NoError(t, err)
 	idp := configOf(t, rendered, a2aEntryIdPName)
-	require.Equal(t, []string{"client_credentials"}, idp.OAuth2.GrantTypes)
+	require.Equal(t, []string{"password"}, idp.OAuth2.GrantTypes)
 	require.True(t, idp.EnablePasswordDB, "Dex refuses to start without a connector")
+	require.Len(t, idp.StaticPasswords, len(a2aEntryOutsideUsers))
 	var ids []string
 	for _, c := range idp.StaticClients {
 		ids = append(ids, c.ID)
 	}
-	require.ElementsMatch(t, []string{a2aEntryAppID, a2aEntryAppAID, a2aEntryAppOtherID, a2aEntryAudience}, ids)
+	require.ElementsMatch(t, []string{a2aEntryAppID, a2aEntryAppOtherID, a2aEntryAudience}, ids)
 }
 
-// The values turn the entry on with both issuers, the exchange's audiences
-// muster and the API server need, and only the accepted clients.
+// The platform values carry gpm's entry, with the lab's issuer and API
+// server audience, and the audiences kagent and muster accept added to the
+// lab's.
 func TestA2AEntryValues(t *testing.T) {
 	cfg := a2aEntryConfig()
 	out, err := renderTemplate(cfg, platformValuesTemplate, nil)
 	require.NoError(t, err)
-	var values struct {
-		KlausGateway struct {
-			AgentgatewayRoute struct {
-				A2AServer struct {
-					Enabled  bool   `yaml:"enabled"`
-					Hostname string `yaml:"hostname"`
-					Issuers  []struct {
-						Name           string   `yaml:"name"`
-						Issuer         string   `yaml:"issuer"`
-						AllowedClients []string `yaml:"allowedClients"`
-						ConnectorID    string   `yaml:"connectorId"`
-					} `yaml:"issuers"`
-					Exchange struct {
-						ClientID   string   `yaml:"clientId"`
-						SecretName string   `yaml:"secretName"`
-						Audiences  []string `yaml:"audiences"`
-					} `yaml:"exchange"`
-				} `yaml:"a2aServer"`
-			} `yaml:"agentgatewayRoute"`
-		} `yaml:"klausGateway"`
-	}
+	var values map[string]any
 	require.NoError(t, yaml.Unmarshal(out, &values))
-	entry := values.KlausGateway.AgentgatewayRoute.A2AServer
-	require.True(t, entry.Enabled)
-	require.Equal(t, "a2a."+cfg.Platform.Domain, entry.Hostname)
-	require.Len(t, entry.Issuers, 2)
-	require.Equal(t, []string{a2aEntryAppID, a2aEntryAppAID, a2aEntryAppBID}, entry.Issuers[0].AllowedClients)
-	require.Equal(t, []string{a2aEntryAppID, a2aEntryAppAID}, entry.Issuers[1].AllowedClients)
-	require.Equal(t, a2aEntryOutsideConnector, entry.Issuers[1].ConnectorID)
-	require.Equal(t, []string{a2aEntryPlatformAudience, config.AgentPlatformClientID, config.KubernetesClientID}, entry.Exchange.Audiences)
-	require.Equal(t, a2aEntryExchangeSecretName, entry.Exchange.SecretName)
+	issuers, ok := lookupPath(values, append(slices.Clone(a2aEntryRoutePath), "a2aServer", "issuers"))
+	require.True(t, ok)
+	require.Len(t, issuers, 2)
+	lab := issuers.([]any)[0].(map[string]any)
+	require.Equal(t, cfg.Issuer(), lab["issuer"])
+	require.Equal(t, gpmA2AApplicationAudience, lab["audience"])
+	audiences, _ := lookupPath(values, a2aEntryExchangeAudiencesPath)
+	require.Equal(t, []any{"klaus-gateway", config.KubernetesClientID, kagentNamespace}, audiences)
+	trusted, _ := lookupPath(values, a2aEntryMusterAudiencesPath)
+	require.Subset(t, trusted, []any{config.AgentPlatformClientID, config.DexK8sAuthenticatorClientID, config.KubernetesClientID, kagentNamespace})
+	kagent, _ := lookupPath(values, a2aEntryKagentAudiencesPath)
+	require.Equal(t, []any{config.AgentPlatformClientID, config.KubernetesClientID}, kagent)
+	_, ok = lookupPath(values, append(slices.Clone(a2aEntryKagentAudiencesPath[:3]), "jwksURL"))
+	require.True(t, ok, "the lab's own kagent values stay")
+}
+
+// The rewrite replaces whole scalars only.
+func TestGPMRewriter(t *testing.T) {
+	cfg := a2aEntryConfig()
+	rewrite := gpmRewriter(cfg)
+	in := "issuer: https://dex." + cfg.Platform.Domain + "\n" +
+		"redirectURI: https://dex." + cfg.Platform.Domain + "/callback\n" +
+		"audiences:\n  - dex-k8s-authenticator\n  - kagent\n" +
+		"dexK8SAuthenticator:\n  trustedPeers: [dex-k8s-authenticator-x]\n" +
+		"other: dex-k8s-authenticator\n"
+	want := "issuer: " + cfg.Issuer() + "\n" +
+		"redirectURI: " + cfg.Issuer() + "/callback\n" +
+		"audiences:\n  - kubernetes\n  - kagent\n" +
+		"dexK8SAuthenticator:\n  trustedPeers: [dex-k8s-authenticator-x]\n" +
+		"other: kubernetes\n"
+	require.Equal(t, want, string(rewrite([]byte(in))))
 }
 
 // Off, nothing of the entry renders.
@@ -190,10 +215,10 @@ func TestA2AEntryOff(t *testing.T) {
 // The stand-in records each request's application _meta, never MCP's own.
 func TestA2AEntryRecorderKeepsApplicationMeta(t *testing.T) {
 	rec := &a2aEntryRecorder{}
-	rec.add(mcpToolsCall, map[string]any{a2aEntryMetaKey: "v", "io.modelcontextprotocol/clientInfo": "x"})
-	rec.add("tools/list", map[string]any{"IO.ModelContextProtocol/protocolVersion": "2026-07-28"})
+	rec.add(mcpToolsCall, map[string]any{a2aEntryMetaKey: "v", "io.modelcontextprotocol/clientInfo": "x"}, map[string]any{"a": "b"})
+	rec.add("tools/list", map[string]any{"IO.ModelContextProtocol/protocolVersion": "2026-07-28"}, nil)
 	require.Equal(t, []a2aEntryObservation{
-		{Method: mcpToolsCall, Meta: map[string]any{a2aEntryMetaKey: "v"}},
+		{Method: mcpToolsCall, Meta: map[string]any{a2aEntryMetaKey: "v"}, Arguments: map[string]any{"a": "b"}},
 		{Method: "tools/list"},
 	}, rec.list())
 }

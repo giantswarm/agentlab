@@ -3,7 +3,6 @@ package lab
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -15,47 +14,47 @@ import (
 
 // The A2A server's entry for outside applications
 // (platform.klausGateway.a2aEntry, docs/a2a-entry.md): an application's
-// backend sends its own token to the edge, agentgateway checks it against
-// one of two issuers and exchanges it at the lab Dex (RFC 8693) for a
-// platform token, and klaus-gateway's A2A server starts the Session as that
-// identity. The lab issuer is the lab Dex itself, its applications Dex
-// clients with client_credentials; the outside issuer is a second Dex in the
-// platform namespace on the edge, the stand-in for a customer's identity
-// provider, whose groups the exchange connector prefixes. Every name and
-// secret here is the lab's own and guards nothing real.
+// backend sends a token to the edge, agentgateway checks it against one of
+// two issuers and exchanges it at the lab Dex (RFC 8693) for a platform
+// token, and klaus-gateway's A2A server starts the Session as that identity.
+//
+// The lab issuer is the lab Dex itself: applications are Dex clients that
+// get their own token with client_credentials and act as themselves, the
+// path an installation's own applications take. The outside issuer is a
+// second Dex in the platform namespace on the edge, the stand-in for a
+// customer's identity provider: it issues its users' tokens, with their
+// email and groups. The lab Dex's clients, connectors and grant types and
+// the chart's values come from giantswarm-platform-manager's render
+// (a2aentrygpm.go). Every secret here is the lab's own and guards nothing
+// real.
 const (
 	a2aEntryLabel      = "agentlab.giantswarm.io/fixture"
 	a2aEntryLabelValue = "a2a-entry"
 
-	// a2aEntryHostPrefix is the entry's hostname under the domain;
-	// a2aEntryIdPPrefix the outside issuer's.
-	a2aEntryHostPrefix = "a2a"
-	a2aEntryIdPPrefix  = "a2a-idp"
+	// a2aEntryIdPPrefix is the outside issuer's hostname under the domain.
+	a2aEntryIdPPrefix = "a2a-idp"
 
 	// The issuers as the entry and its Agent Card name them.
 	a2aEntryLabIssuerName     = "lab"
 	a2aEntryOutsideIssuerName = "outside"
 
-	// The lab Dex's exchange connectors, one per issuer, and the prefix the
-	// outside one puts on the outside issuer's groups.
+	// The lab Dex's exchange connectors, one per issuer. gpm prefixes the
+	// outside issuer's groups with its connector id.
 	a2aEntryLabConnector     = "a2a-lab"
 	a2aEntryOutsideConnector = "a2a-outside"
-	a2aEntryOutsidePrefix    = "a2a-outside:"
+	a2aEntryOutsidePrefix    = a2aEntryOutsideConnector + ":"
 
-	// a2aEntryAudience is the client an application's token is issued for
-	// at either issuer (its audience); the exchange connectors log in as it.
+	// a2aEntryAudience is the client the outside issuer issues the entry's
+	// tokens for.
 	a2aEntryAudience       = "a2a-audience"
 	a2aEntryAudienceSecret = "a2a-audience-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
 
-	// The exchange client agentgateway exchanges as, the platform audience
-	// klaus-gateway checks, and the Secret the chart reads the exchange
-	// client's secret from.
-	a2aEntryExchangeClient       = "klaus-gateway-exchange"
-	a2aEntryExchangeSecret       = "klaus-gateway-exchange-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
-	a2aEntryExchangeSecretName   = "agentlab-a2a-entry-exchange"       // #nosec G101 -- a Secret's name
-	a2aEntryExchangeSecretKey    = "clientSecret"                      // #nosec G101 -- a key's name
-	a2aEntryPlatformAudience     = "klaus-gateway"
-	a2aEntryPlatformAudienceText = "klaus-gateway-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
+	// The exchange client agentgateway exchanges as, and the Secret the
+	// chart reads its secret from.
+	a2aEntryExchangeClient     = "klaus-gateway-exchange"
+	a2aEntryExchangeSecret     = "klaus-gateway-exchange-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
+	a2aEntryExchangeSecretName = "agentlab-a2a-entry-exchange"       // #nosec G101 -- a Secret's name
+	a2aEntryExchangeSecretKey  = "clientSecret"                      // #nosec G101 -- a key's name
 
 	// The outside issuer: a Dex Deployment, its Service and config Secret,
 	// and the lab Dex's CA Secret its exchange connectors read.
@@ -64,108 +63,152 @@ const (
 	a2aEntryDexCASecret   = "dex-a2a-entry-ca" // #nosec G101 -- a Secret's name
 	a2aEntryDexCAMountDir = "/etc/dex/a2a-entry"
 
-	// The groups the applications carry: one every proof application holds,
-	// one per organization of the permission matrix.
+	// The groups the outside issuer's users carry: one every proof user
+	// holds, one of the permission matrix's organization A.
 	a2aEntryAppsGroup = "a2a-entry-apps"
 	a2aEntryOrgAGroup = "a2a-entry-org-a"
-	a2aEntryOrgBGroup = "a2a-entry-org-b"
 
-	// The proof applications' client IDs.
+	// The proof applications' client IDs, also their names: the name is the
+	// application's identity (its email at kagent, its Kubernetes username).
 	a2aEntryAppID      = "a2a-app"
 	a2aEntryAppAID     = "a2a-app-a"
 	a2aEntryAppBID     = "a2a-app-b"
 	a2aEntryAppOtherID = "a2a-app-other"
+
+	// a2aEntryUserPassword is the outside issuer's users' password, and
+	// a2aEntryUserPasswordHash the bcrypt the issuer checks (the lab users'
+	// cached hash of the same password, so the render stays the same).
+	a2aEntryUserPassword     = "password"                                                     // #nosec G101 -- static throwaway lab credential, by design
+	a2aEntryUserPasswordHash = "$2a$10$wbVwi6elt6D7QKUoEfhyLudUhdXczwLAg4QgMlmYHJLHt7MTj5m0O" // #nosec G101 -- bcrypt of the lab password, by design
 )
 
-// a2aEntryApp is one proof application: a Dex client with
-// client_credentials, its groups, and whether the entry accepts its tokens.
+// a2aEntryApp is one proof application: a Dex client, its name and whether
+// the entry accepts its tokens.
 type a2aEntryApp struct {
-	ID, Secret string
-	Groups     []string
-	Allowed    bool
+	ID, Name, Secret string
+	Allowed          bool
 }
 
-// The proof applications of each issuer. a2a-app-other is a client the entry
-// does not accept; the outside issuer has no organization B application.
+// a2aEntryUser is one of the outside issuer's users.
+type a2aEntryUser struct {
+	Email  string
+	Groups []string
+}
+
 var (
+	// a2aEntryLabApps are the lab Dex's applications: the allowed ones are
+	// gpm's applications, a2a-app-other a client the entry does not accept.
 	a2aEntryLabApps = []a2aEntryApp{
-		{ID: a2aEntryAppID, Secret: "a2a-app-lab-secret", Groups: []string{a2aEntryAppsGroup}, Allowed: true},    // #nosec G101 -- static throwaway lab credential, by design
-		{ID: a2aEntryAppAID, Secret: "a2a-app-a-lab-secret", Groups: []string{a2aEntryOrgAGroup}, Allowed: true}, // #nosec G101 -- static throwaway lab credential, by design
-		{ID: a2aEntryAppBID, Secret: "a2a-app-b-lab-secret", Groups: []string{a2aEntryOrgBGroup}, Allowed: true}, // #nosec G101 -- static throwaway lab credential, by design
-		{ID: a2aEntryAppOtherID, Secret: "a2a-app-other-lab-secret", Groups: []string{a2aEntryAppsGroup}},        // #nosec G101 -- static throwaway lab credential, by design
+		{ID: a2aEntryAppID, Name: a2aEntryAppID, Secret: "a2a-app-lab-secret", Allowed: true},     // #nosec G101 -- static throwaway lab credential, by design
+		{ID: a2aEntryAppAID, Name: a2aEntryAppAID, Secret: "a2a-app-a-lab-secret", Allowed: true}, // #nosec G101 -- static throwaway lab credential, by design
+		{ID: a2aEntryAppBID, Name: a2aEntryAppBID, Secret: "a2a-app-b-lab-secret", Allowed: true}, // #nosec G101 -- static throwaway lab credential, by design
+		{ID: a2aEntryAppOtherID, Name: a2aEntryAppOtherID, Secret: "a2a-app-other-lab-secret"},    // #nosec G101 -- static throwaway lab credential, by design
 	}
+	// a2aEntryOutsideApps are the outside issuer's clients its users sign in
+	// through.
 	a2aEntryOutsideApps = []a2aEntryApp{
-		{ID: a2aEntryAppID, Secret: "a2a-app-outside-secret", Groups: []string{a2aEntryAppsGroup}, Allowed: true},    // #nosec G101 -- static throwaway lab credential, by design
-		{ID: a2aEntryAppAID, Secret: "a2a-app-a-outside-secret", Groups: []string{a2aEntryOrgAGroup}, Allowed: true}, // #nosec G101 -- static throwaway lab credential, by design
-		{ID: a2aEntryAppOtherID, Secret: "a2a-app-other-outside-secret", Groups: []string{a2aEntryAppsGroup}},        // #nosec G101 -- static throwaway lab credential, by design
+		{ID: a2aEntryAppID, Name: a2aEntryAppID, Secret: "a2a-app-outside-secret", Allowed: true},  // #nosec G101 -- static throwaway lab credential, by design
+		{ID: a2aEntryAppOtherID, Name: a2aEntryAppOtherID, Secret: "a2a-app-other-outside-secret"}, // #nosec G101 -- static throwaway lab credential, by design
+	}
+	// a2aEntryOutsideUsers are the outside issuer's users: one of the
+	// default organization's proof group, one of organization A's group.
+	a2aEntryOutsideUsers = []a2aEntryUser{
+		{Email: "a2a-user@outside.example", Groups: []string{a2aEntryAppsGroup}},
+		{Email: "a2a-user-a@outside.example", Groups: []string{a2aEntryOrgAGroup}},
 	}
 )
 
 // a2aEntryValues is what the templates render for the entry: dex.yaml.tmpl
-// (clients, connectors), agent-platform-values.yaml.tmpl (the chart's
-// a2aServer block) and a2a-entry.yaml.tmpl (the outside issuer).
+// (gpm's clients and connectors), a2a-entry.yaml.tmpl (the outside issuer)
+// and the platform values gpm renders, merged into the lab's.
 type a2aEntryValues struct {
-	Hostname, LabIssuer, OutsideIssuer, OutsideHost string
-	IdPName                                         string
-	IdPPort                                         int
-	DexImage                                        string
-	LabCASecret, DexCASecret, DexCAMountDir         string
-	LabConnector, OutsideConnector, OutsidePrefix   string
-	Audience, AudienceSecret                        string
-	ExchangeClient, ExchangeSecret                  string
-	ExchangeSecretName, ExchangeSecretKey           string
-	PlatformAudience, PlatformAudienceSecret        string
-	KubernetesAudience, DexKeysHost                 string
-	LabApps, OutsideApps                            []a2aEntryApp
-	LabAllowed, OutsideAllowed                      []string
-	LabGroups, OutsideGroups                        []string
-	LabPeers, OutsidePeers                          string
-	Label, LabelValue                               string
+	OutsideIssuer, OutsideHost, LabIssuer string
+	IdPName                               string
+	IdPPort                               int
+	DexImage                              string
+	DexCASecret, DexCAMountDir            string
+	Audience, AudienceSecret              string
+	ExchangeSecretName, ExchangeSecretKey string
+	ExchangeSecret                        string
+	OtherApp                              a2aEntryApp
+	OutsideApps                           []a2aEntryApp
+	OutsideUsers                          []a2aEntryUser
+	OutsidePeers                          string
+	UserPasswordHash                      string
+	Label, LabelValue                     string
+	Dex                                   *a2aEntryDex
+	// PlatformValues is gpm's agent-platform values for the entry.
+	PlatformValues map[string]any
 }
 
 // a2aEntryValuesFor is the entry's template values, nil while
 // platform.klausGateway.a2aEntry is off or the lab cannot run it.
-func a2aEntryValuesFor(cfg *config.Config) *a2aEntryValues {
+func a2aEntryValuesFor(cfg *config.Config, staff []string) (*a2aEntryValues, error) {
 	if !cfg.A2AEntryEnabled() {
-		return nil
+		return nil, nil
 	}
-	outside := cfg.GatewayURL(a2aEntryIdPPrefix)
+	var allowed []a2aEntryApp
+	var other a2aEntryApp
+	secrets := map[string]string{a2aEntryExchangeSecretName: a2aEntryExchangeSecret, gpmKagentSecretName: gpmKagentSecret}
+	for _, a := range a2aEntryLabApps {
+		if a.Allowed {
+			allowed = append(allowed, a)
+			secrets[a2aEntryAppSecretName(a.ID)] = a.Secret
+		} else {
+			other = a
+		}
+	}
+	dexPatch, values, err := gpmRender(cfg, staff, allowed)
+	if err != nil {
+		return nil, err
+	}
+	dex, err := a2aEntryDexFor(dexPatch, secrets, a2aEntryDexCAMountDir+"/"+caCertKey)
+	if err != nil {
+		return nil, err
+	}
+	peers := make([]string, 0, len(a2aEntryOutsideApps))
+	for _, a := range a2aEntryOutsideApps {
+		peers = append(peers, a.ID)
+	}
 	return &a2aEntryValues{
-		Hostname:               a2aEntryHostPrefix + "." + cfg.Platform.Domain,
-		LabIssuer:              cfg.Issuer(),
-		OutsideIssuer:          outside,
-		OutsideHost:            a2aEntryIdPPrefix + "." + cfg.Platform.Domain,
-		IdPName:                a2aEntryIdPName,
-		IdPPort:                a2aEntryIdPPort,
-		DexImage:               cfg.DexImage,
-		LabCASecret:            labCASecret,
-		DexCASecret:            a2aEntryDexCASecret,
-		DexCAMountDir:          a2aEntryDexCAMountDir,
-		LabConnector:           a2aEntryLabConnector,
-		OutsideConnector:       a2aEntryOutsideConnector,
-		OutsidePrefix:          a2aEntryOutsidePrefix,
-		Audience:               a2aEntryAudience,
-		AudienceSecret:         a2aEntryAudienceSecret,
-		ExchangeClient:         a2aEntryExchangeClient,
-		ExchangeSecret:         a2aEntryExchangeSecret,
-		ExchangeSecretName:     a2aEntryExchangeSecretName,
-		ExchangeSecretKey:      a2aEntryExchangeSecretKey,
-		PlatformAudience:       a2aEntryPlatformAudience,
-		PlatformAudienceSecret: a2aEntryPlatformAudienceText,
-		KubernetesAudience:     config.KubernetesClientID,
-		DexKeysHost:            cfg.DexHost(),
-		LabApps:                a2aEntryLabApps,
-		OutsideApps:            a2aEntryOutsideApps,
-		LabAllowed:             a2aEntryAllowedClients(a2aEntryLabApps),
-		OutsideAllowed:         a2aEntryAllowedClients(a2aEntryOutsideApps),
-		LabGroups:              a2aEntryGroups(a2aEntryLabApps),
-		OutsideGroups:          a2aEntryGroups(a2aEntryOutsideApps),
-		LabPeers:               a2aEntryPeers(a2aEntryLabApps),
-		OutsidePeers:           a2aEntryPeers(a2aEntryOutsideApps),
-		Label:                  a2aEntryLabel,
-		LabelValue:             a2aEntryLabelValue,
-	}
+		OutsideIssuer:      cfg.GatewayURL(a2aEntryIdPPrefix),
+		OutsideHost:        a2aEntryIdPPrefix + "." + cfg.Platform.Domain,
+		LabIssuer:          cfg.Issuer(),
+		IdPName:            a2aEntryIdPName,
+		IdPPort:            a2aEntryIdPPort,
+		DexImage:           cfg.DexImage,
+		DexCASecret:        a2aEntryDexCASecret,
+		DexCAMountDir:      a2aEntryDexCAMountDir,
+		Audience:           a2aEntryAudience,
+		AudienceSecret:     a2aEntryAudienceSecret,
+		ExchangeSecretName: a2aEntryExchangeSecretName,
+		ExchangeSecretKey:  a2aEntryExchangeSecretKey,
+		ExchangeSecret:     a2aEntryExchangeSecret,
+		OtherApp:           other,
+		OutsideApps:        a2aEntryOutsideApps,
+		OutsideUsers:       a2aEntryOutsideUsers,
+		OutsidePeers:       strings.Join(peers, ", "),
+		UserPasswordHash:   a2aEntryUserPasswordHash,
+		Label:              a2aEntryLabel,
+		LabelValue:         a2aEntryLabelValue,
+		Dex:                dex,
+		PlatformValues:     values,
+	}, nil
 }
+
+// a2aEntryStaffConnectors are the lab Dex's connectors for its own people,
+// the only ones the lab's own clients may use once the entry is on.
+func a2aEntryStaffConnectors(signIn *gitHubSignInValues) []string {
+	staff := []string{gpmStaffConnector}
+	if signIn != nil {
+		staff = append(staff, signIn.ConnectorID)
+	}
+	return staff
+}
+
+// a2aEntryHost is the hostname the entry is served on: gpm leaves the
+// entry's own hostname empty, so it is the agentgateway route's.
+func a2aEntryHost(cfg *config.Config) string { return "agentgateway." + cfg.Platform.Domain }
 
 // ensureA2AEntryDexCA places the lab CA where the lab Dex's exchange
 // connectors read it: both issuers serve a lab-CA leaf, and Dex mounts its
@@ -198,12 +241,12 @@ func ensureA2AEntry(ctx context.Context, cfg *config.Config) error {
 	if _, err := applyManifests(ctx, rendered); err != nil {
 		return fmt.Errorf("the A2A entry's outside issuer: %w", err)
 	}
-	note("A2A entry: https://%s, issuers %s (%s) and %s (%s, the outside issuer %s)", a2aEntryHostPrefix+"."+cfg.Platform.Domain,
-		a2aEntryLabIssuerName, cfg.Issuer(), a2aEntryOutsideIssuerName, cfg.GatewayURL(a2aEntryIdPPrefix), a2aEntryIdPName)
+	note("A2A entry: https://%s/a2a, issuers %s (%s) and %s (%s), rendered by giantswarm-platform-manager", a2aEntryHost(cfg),
+		a2aEntryLabIssuerName, cfg.Issuer(), a2aEntryOutsideIssuerName, cfg.GatewayURL(a2aEntryIdPPrefix))
 	return nil
 }
 
-// waitA2AEntryIdP waits for the outside issuer's Dex after the install.
+// waitA2AEntryIdP waits for the outside issuer's Dex.
 func waitA2AEntryIdP(ctx context.Context, cfg *config.Config) error {
 	if !cfg.A2AEntryEnabled() {
 		return nil
@@ -211,7 +254,7 @@ func waitA2AEntryIdP(ctx context.Context, cfg *config.Config) error {
 	return waitDeploymentRolledOut(ctx, platformNamespace, a2aEntryIdPName, 2*time.Minute)
 }
 
-// a2aEntryAllowedClients is the entry's allowedClients of an issuer.
+// a2aEntryAllowedClients is the client IDs of the apps the entry accepts.
 func a2aEntryAllowedClients(apps []a2aEntryApp) []string {
 	var ids []string
 	for _, a := range apps {
@@ -220,30 +263,6 @@ func a2aEntryAllowedClients(apps []a2aEntryApp) []string {
 		}
 	}
 	return ids
-}
-
-// a2aEntryGroups is every group the issuer's applications carry, the
-// connector's allowedGroups.
-func a2aEntryGroups(apps []a2aEntryApp) []string {
-	var groups []string
-	for _, a := range apps {
-		for _, g := range a.Groups {
-			if !slices.Contains(groups, g) {
-				groups = append(groups, g)
-			}
-		}
-	}
-	return groups
-}
-
-// a2aEntryPeers is the clients that may request the audience client's
-// audience: every application of the issuer.
-func a2aEntryPeers(apps []a2aEntryApp) string {
-	ids := make([]string, 0, len(apps))
-	for _, a := range apps {
-		ids = append(ids, a.ID)
-	}
-	return strings.Join(ids, ", ")
 }
 
 // a2aEntryTemplate renders the outside issuer and the exchange client's

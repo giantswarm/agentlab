@@ -1068,11 +1068,11 @@ type KlausGateway struct {
 	// credentials and the OBO keys.
 	Enabled bool `yaml:"enabled"`
 	// A2AEntry turns on the A2A server's entry for outside applications
-	// (klausGateway.agentgatewayRoute.a2aServer) with the lab's two issuers:
-	// the lab Dex and a second, in-cluster Dex standing in for an outside
-	// identity provider, both exchanged at the lab Dex (RFC 8693). The lab
-	// Dex gets the proof applications' clients and the two exchange
-	// connectors. `agentlab a2a-entry-test` is its proof (docs/a2a-entry.md).
+	// (klausGateway.agentgatewayRoute.a2aServer) as giantswarm-platform-manager
+	// renders it, with the lab's two issuers: the lab Dex, whose applications
+	// act as themselves, and a second, in-cluster Dex standing in for a
+	// customer's identity provider, both exchanged at the lab Dex (RFC 8693).
+	// `agentlab a2a-entry-test` is its proof (docs/a2a-entry.md).
 	A2AEntry bool `yaml:"a2aEntry,omitempty"`
 }
 

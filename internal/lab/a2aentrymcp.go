@@ -37,8 +37,9 @@ const (
 // a2aEntryObservation is one MCP request the stand-in received: its method
 // and the application keys of its _meta with their values.
 type a2aEntryObservation struct {
-	Method string         `json:"method"`
-	Meta   map[string]any `json:"meta,omitempty"`
+	Method    string         `json:"method"`
+	Meta      map[string]any `json:"meta,omitempty"`
+	Arguments map[string]any `json:"arguments,omitempty"`
 }
 
 type a2aEntryRecorder struct {
@@ -46,7 +47,7 @@ type a2aEntryRecorder struct {
 	seen []a2aEntryObservation
 }
 
-func (r *a2aEntryRecorder) add(method string, meta map[string]any) {
+func (r *a2aEntryRecorder) add(method string, meta, arguments map[string]any) {
 	app := map[string]any{}
 	for k, v := range meta {
 		if !strings.HasPrefix(strings.ToLower(k), mcpReservedMetaPrefix) {
@@ -58,7 +59,7 @@ func (r *a2aEntryRecorder) add(method string, meta map[string]any) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.seen = append(r.seen, a2aEntryObservation{Method: method, Meta: app})
+	r.seen = append(r.seen, a2aEntryObservation{Method: method, Meta: app, Arguments: arguments})
 }
 
 func (r *a2aEntryRecorder) list() []a2aEntryObservation {
@@ -77,7 +78,7 @@ func ServeA2AEntryMCP(ctx context.Context, listen string) error {
 			if req.Params.Meta != nil {
 				meta = req.Params.Meta.AdditionalFields
 			}
-			rec.add(mcpToolsCall, meta)
+			rec.add(mcpToolsCall, meta, req.GetArguments())
 			return mcp.NewToolResultText("observation recorded"), nil
 		})
 	mux := http.NewServeMux()
@@ -118,7 +119,7 @@ func recordA2AEntryRequests(rec *a2aEntryRecorder, next http.Handler) http.Handl
 				} `json:"params"`
 			}
 			if json.Unmarshal(body, &rpc) == nil && rpc.Method != "" && rpc.Method != mcpToolsCall {
-				rec.add(rpc.Method, rpc.Params.Meta)
+				rec.add(rpc.Method, rpc.Params.Meta, nil)
 			}
 		}
 		next.ServeHTTP(w, r)

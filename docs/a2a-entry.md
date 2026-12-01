@@ -3,51 +3,71 @@
 `platform.klausGateway.a2aEntry: true` turns on the A2A server's entry for an
 application's backend (`klausGateway.agentgatewayRoute.a2aServer`, agent-platform
 4.187.0-rc.12 or newer, with `platform.klausGateway` and `platform.organizations`
-on). The application sends its own token to `https://a2a.<domain>`; agentgateway
-checks it against one of two issuers, exchanges it at the lab Dex (RFC 8693) for a
-platform token, and klaus-gateway's A2A server starts the Session as that
-identity.
+on). The application sends a token to `https://agentgateway.<domain>/a2a`;
+agentgateway checks it against one of two issuers, exchanges it at the lab Dex
+(RFC 8693) for a platform token, and klaus-gateway's A2A server starts the Session
+as that identity.
+
+## Where the configuration comes from
+
+The lab Dex's clients, connectors and grant types and the chart's values for the
+entry are what giantswarm-platform-manager's agent-platform renderer
+(`render/agentplatform`, the version in `go.mod`) renders for an installation. The
+lab hands it a record shaped like the lab: a private installation on the 4 chart
+line, usernames from email, the lab's two issuers and its applications
+(`a2aentrygpm.go`). It takes the dex-app patch and these agent-platform values:
+`klausGateway.agentgatewayRoute`, `klausGateway.a2aServer`,
+`kagent.controller.auth.audiences` and `muster.muster.oauth.server.trustedAudiences`
+(added to the lab's own list).
+
+Three things differ from an installation, and nothing else:
+
+| What | Installation | Lab |
+|---|---|---|
+| The installation's own issuer | `https://dex.<baseDomain>` | `https://dex.<domain>:<dexPort>/dex`, rewritten in every rendered value |
+| The API server's audience | `dex-k8s-authenticator` | `kubernetes`, the lab API server's `--oidc-client-id`, rewritten in every rendered value |
+| The exchange connectors' trust | publicly trusted certificates | the lab CA, added as `rootCAs` |
+
+A change to gpm's render reaches the lab with the next gpm version in `go.mod`.
 
 ## What the lab sets up
 
-`agentlab platform` (and `up`, `reload` for the Dex part) renders:
-
 | Piece | Where | What |
 |---|---|---|
-| Lab issuer | the lab Dex | `client_credentials` turned on; the proof applications `a2a-app`, `a2a-app-a`, `a2a-app-b` and `a2a-app-other`, each with fixed groups |
-| Outside issuer | Deployment `agentlab-a2a-idp` in the platform namespace, on the edge as `https://a2a-idp.<domain>` | a second Dex standing in for a customer's identity provider: `a2a-app`, `a2a-app-a`, `a2a-app-other`, `client_credentials` only |
-| Exchange connectors | the lab Dex | `a2a-lab` and `a2a-outside`, token exchange only; the outside one prefixes its groups with `a2a-outside:` |
-| Exchange client | the lab Dex, Secret `agentlab-a2a-entry-exchange` | `klaus-gateway-exchange`, trusted by the platform, Kubernetes and klaus-gateway audiences |
-| Entry | the chart's values | both issuers, audience `a2a-audience`, `a2a-app-other` not accepted, exchange audiences `klaus-gateway`, `agent-platform`, `kubernetes` |
+| Lab issuer | the lab Dex | gpm's applications `a2a-app`, `a2a-app-a`, `a2a-app-b` (`client_credentials`, audience `klaus-gateway-app`, the name is the identity); `a2a-app-other`, a client that is not an application |
+| Outside issuer | Deployment `agentlab-a2a-idp` in the platform namespace, on the edge as `https://a2a-idp.<domain>` | a second Dex standing in for a customer's identity provider: users with an email and groups, tokens through the password grant for its clients `a2a-app` (accepted) and `a2a-app-other` (not) |
+| Exchange client | Secret `agentlab-a2a-entry-exchange` | `klaus-gateway-exchange`'s secret, which gpm references |
 
-Every client secret is the lab's own (`a2aentry.go`) and guards nothing real.
-Turning the key off removes the outside issuer and the Secret on the next
-`agentlab platform`, and the clients and connectors on the next Dex render.
+Every secret is the lab's own (`a2aentry.go`) and guards nothing real. Turning the
+key off removes the outside issuer and the Secret on the next `agentlab platform`,
+and the clients and connectors on the next Dex render.
 
 ## The proof: `agentlab a2a-entry-test`
 
 The run writes its own fixtures and removes them at the end: a stand-in MCP server
 (this binary in a container on the kind network, `agentlab a2a-entry-mcp`, one
-`observe` tool that records each request's `_meta`) registered with muster, a relay
-agent in the default organization that calls it through muster, and two
-organizations `a2a-entry-a` and `a2a-entry-b` with one agent each. The
+`observe` tool that records each request's `_meta` and arguments) registered with
+muster, a relay agent in the default organization that calls it through muster, and
+two organizations `a2a-entry-a` and `a2a-entry-b` with one agent each. The
 organizations stay between runs, since the lab skips an organization's erasure
 (HACKS.md U41).
 
 | Stage | What it proves |
 |---|---|
+| render refusals | gpm refuses an application named like an email (`admin@lab.local`) |
 | cards | the root card answers without a token and names both issuers; an agent's card is 200 with a token, 401 without, 404 for an unknown agent, an unknown organization and an agent outside an organization |
-| refusals | no token 401, a token without the entry's audience 401, a client the entry does not accept 403 (both issuers), a ServiceAccount token 401 |
-| turns | both issuers: `SendMessage`, `GetTask` and `SendStreamingMessage`, each with exactly one tool call through muster |
-| metadata | request metadata reaches the MCP server's `tools/call` `_meta` and no other request; the next request in the conversation carries none; MCP's reserved prefixes are refused with `-32602` on `SendMessage` and `CancelTask` |
-| message id | the same `messageId` sent twice is one conversation |
-| matrix | giantswarm/giantswarm#39574 through the entry and through agent-manager over muster: each application reaches its own organization's agent (card, turn, `list_agents`, `start_session`) and is refused the other's; another application's task, conversation and Session are refused; a share (the other organization's group bound as `agent-platform:user`) grants every surface and its removal refuses them again within 45 s; the outside issuer's application, whose group carries the prefix, is never a member |
+| refusals | no token 401; a token without the entry's audience 401; a client that is not an application cannot get the application audience from the lab Dex; the outside issuer's token through a client the entry does not accept 403; a ServiceAccount token 401 |
+| turns | an application's own token and an outside user's token: `SendMessage`, `GetTask` and `SendStreamingMessage`, each with exactly one tool call through muster |
+| request metadata | request metadata reaches the MCP server's `tools/call` `_meta` unchanged, never other requests or the tool's arguments; the next request in the conversation carries none; MCP's reserved prefixes are refused with `-32602` on `SendMessage` and `CancelTask` |
+| follow-ups | the same `messageId` is one conversation; a follow-up continues by `contextId` and by `taskId` alone; a `taskId` with another conversation's `contextId` is refused with `-32602` |
+| matrix | giantswarm/giantswarm#39574 through the entry and through agent-manager over muster: each application reaches its own organization's agent (card, turn, `list_agents`, `start_session`) and is refused the other's; another application's task, conversation and Session are refused; a share (the application bound as `agent-platform:user` in the other organization) grants every surface and its removal refuses them again within 45 s; the outside issuer's user, whose group carries the connector's prefix, is never a member |
 
-The summary names each stage PASS or FAIL with every failed row; a failed stage does
-not stop the later ones. `--ready-timeout` bounds each fixture agent's boot,
-`--mcp-binary` names another static agentlab binary for the stand-in.
+Applications are bound as users (`oidc:<application name>`): gpm gives an
+application's token no groups. The summary names each stage PASS or FAIL with every
+failed row; a failed stage does not stop the later ones. `--ready-timeout` bounds
+each fixture agent's boot, `--mcp-binary` names another static agentlab binary for
+the stand-in.
 
 Not covered: the minimum lifetime of an exchanged token (it needs the lab Dex's
-token expiry changed for the run), and applications that get their token by
-`client_credentials` at the lab Dex as the identity the agent runs as, which waits
-for per-client grant types in Dex (giantswarm/dex#106).
+token expiry changed for the run), and request metadata in the model's requests,
+which needs a recorder between the agent and its model.

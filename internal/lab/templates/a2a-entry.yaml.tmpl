@@ -1,8 +1,9 @@
 {{- with .A2AEntry }}
 # The A2A server's entry for outside applications (platform.klausGateway.a2aEntry,
 # a2aentry.go, docs/a2a-entry.md). A test fixture, not a real integration:
-# a second Dex standing in for an outside identity provider, issuing
-# client_credentials tokens to the proof applications, on the edge as
+# a second Dex standing in for a customer's identity provider, issuing its
+# users' tokens (email and groups, the password grant) to the application's
+# backend, on the edge as
 # {{ .OutsideIssuer }} so this host and the lab Dex's exchange connector reach it
 # under one issuer URL; and the Secret agentgateway reads the exchange
 # client's secret from. Every secret here is the lab's own.
@@ -16,18 +17,24 @@ stringData:
   config.yaml: |
     issuer: {{ .OutsideIssuer }}
     storage: { type: memory }
-    # Dex starts only with a connector; the password database is one, with
-    # no users. Tokens come from client_credentials alone.
     enablePasswordDB: true
     web: { http: 0.0.0.0:{{ .IdPPort }} }
-    oauth2: { grantTypes: [client_credentials] }
+    oauth2: { grantTypes: [password], passwordConnector: local, skipApprovalScreen: true }
     expiry: { idTokens: 30m }
+    staticPasswords:
+{{- range .OutsideUsers }}
+      - email: "{{ .Email }}"
+        hash: "{{ $.A2AEntry.UserPasswordHash }}"
+        username: "{{ .Email }}"
+        userID: "{{ userID .Email }}"
+        emailVerified: true
+        groups: [{{ join .Groups ", " }}]
+{{- end }}
     staticClients:
 {{- range .OutsideApps }}
       - id: {{ .ID }}
-        name: {{ .ID }}
+        name: {{ .Name }}
         secret: {{ .Secret }}
-        clientCredentialsClaims: { groups: [{{ join .Groups ", " }}] }
 {{- end }}
       - id: {{ .Audience }}
         name: A2A entry audience (lab)

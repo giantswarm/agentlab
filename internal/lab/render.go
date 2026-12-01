@@ -342,6 +342,10 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		labCA = strings.TrimRight(string(raw), "\n")
 	}
 	workspaceProviders := workspaceProvidersFor(cfg)
+	a2aEntry, err := a2aEntryValuesFor(cfg, a2aEntryStaffConnectors(gitHubSignInValuesFor(cfg)))
+	if err != nil {
+		return nil, err
+	}
 	workspacesChart := workspacesChartFor(cfg)
 	return &tmplData{
 		Config:                       cfg,
@@ -381,7 +385,7 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		RefusalNotices:               cfg.RefusalNoticesChart(),
 		KubernetesAudiences:          cfg.KubernetesAudiencesChart(),
 		KlausGateway:                 klausGatewayValuesFor(cfg),
-		A2AEntry:                     a2aEntryValuesFor(cfg),
+		A2AEntry:                     a2aEntry,
 		ClusterManagerEnabled:        cfg.ClusterManagerEnabled() || cfg.Platform.ManagerGitHubProof,
 		AgentgatewayDevImage:         agentgatewayDevImage(cfg),
 		ServingEnabled:               cfg.ServingEnabled(),
@@ -547,7 +551,11 @@ func renderTemplate(cfg *config.Config, name string, mutate func(*tmplData)) ([]
 			return nil, err
 		}
 	}
-	return executeTemplate(name, data)
+	out, err := executeTemplate(name, data)
+	if err != nil || name != platformValuesTemplate || data.A2AEntry == nil {
+		return out, err
+	}
+	return mergeA2AEntryValues(out, data.A2AEntry.PlatformValues)
 }
 
 // executeTemplate renders one embedded template with the data as it is.

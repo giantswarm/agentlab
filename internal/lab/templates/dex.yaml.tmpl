@@ -54,17 +54,13 @@ stringData:
       # This is what makes headless/CI testing a single token request. Lab only.
       passwordConnector: local
 {{- with .A2AEntry }}
-      # The A2A entry's exchange (a2aentry.go): RFC 8693 token exchange for
-      # agentgateway and client_credentials for the proof applications, next
-      # to every grant the lab's logins use. Dex enables client_credentials
-      # only when listed.
+      # The A2A entry's grant types as giantswarm-platform-manager renders
+      # them (a2aentrygpm.go): the staff grants, token exchange and, with
+      # applications, client_credentials.
       grantTypes:
-        - authorization_code
-        - refresh_token
-        - password
-        - urn:ietf:params:oauth:grant-type:device_code
-        - urn:ietf:params:oauth:grant-type:token-exchange
-        - client_credentials
+{{- range .Dex.GrantTypes }}
+        - {{ . }}
+{{- end }}
 {{- end }}
 
     frontend:
@@ -98,41 +94,9 @@ stringData:
 {{- end }}
 {{- with .A2AEntry }}
 
-      # The A2A entry's exchange connectors (a2aentry.go): token exchange
-      # only, never a login. One per issuer an application's token comes
-      # from; the outside issuer's groups get a prefix, so they never match
-      # a group of the lab's own people.
-      - type: oidc
-        id: {{ .LabConnector }}
-        name: A2A entry, lab issuer
-        grantTypes: [urn:ietf:params:oauth:grant-type:token-exchange]
-        config:
-          issuer: {{ .LabIssuer }}
-          clientID: {{ .Audience }}
-          clientSecret: {{ .AudienceSecret }}
-          redirectURI: {{ .LabIssuer }}/callback
-          rootCAs: [{{ .DexCAMountDir }}/ca.crt]
-          scopes: [openid, profile, groups]
-          insecureSkipEmailVerified: true
-          insecureEnableGroups: true
-          allowedGroups: [{{ join .LabGroups ", " }}]
-          claimMapping: { email: preferred_username }
-      - type: oidc
-        id: {{ .OutsideConnector }}
-        name: A2A entry, outside issuer
-        grantTypes: [urn:ietf:params:oauth:grant-type:token-exchange]
-        config:
-          issuer: {{ .OutsideIssuer }}
-          clientID: {{ .Audience }}
-          clientSecret: {{ .AudienceSecret }}
-          redirectURI: {{ .LabIssuer }}/callback
-          rootCAs: [{{ .DexCAMountDir }}/ca.crt]
-          scopes: [openid, profile, groups]
-          insecureSkipEmailVerified: true
-          insecureEnableGroups: true
-          allowedGroups: [{{ join .OutsideGroups ", " }}]
-          claimMapping: { email: preferred_username }
-          claimModifications: { modifyGroupNames: { prefix: "{{ .OutsidePrefix }}" } }
+      # The A2A entry's exchange connectors, as giantswarm-platform-manager
+      # renders them (a2aentrygpm.go), with the lab CA.
+{{ indent 6 .Dex.Connectors }}
 {{- end }}
 
     # ---------------------------------------------------------------------
@@ -173,7 +137,10 @@ stringData:
         trustedPeers:
           - agent-platform
 {{- with .A2AEntry }}
-          - {{ .ExchangeClient }}
+{{- range .Dex.APIServer.TrustedPeers }}
+          - {{ . }}
+{{- end }}
+        allowedConnectors: [{{ join .Dex.APIServer.AllowedConnectors ", " }}]
 {{- end }}
       # The ONE platform client, the chart's global.identity convention:
       # muster (an OAuth *client* of Dex and an OAuth *server* towards MCP
@@ -205,8 +172,10 @@ stringData:
           # server, whose SSRF guards reject every lab hostname.
           - {{ .MusterBaseURL }}/oauth/proxy/callback
 {{- with .A2AEntry }}
-        trustedPeers:
-          - {{ .ExchangeClient }}
+{{- with .Dex.Muster.TrustedPeers }}
+        trustedPeers: [{{ join . ", " }}]
+{{- end }}
+        allowedConnectors: [{{ join .Dex.Muster.AllowedConnectors ", " }}]
 {{- end }}
       # Cross-client audience target. Backstage's GS auth provider requests
       # the scope audience:server:client_id:dex-k8s-authenticator by default
@@ -219,29 +188,13 @@ stringData:
         trustedPeers:
           - agent-platform
 {{- with .A2AEntry }}
-          - {{ .ExchangeClient }}
-      # The A2A entry's clients (a2aentry.go). The audience an application's
-      # token is issued for, the exchange client agentgateway swaps as, the
-      # platform audience klaus-gateway checks, and the proof applications
-      # with client_credentials.
-      - id: {{ .Audience }}
-        name: A2A entry audience (lab)
-        secret: {{ .AudienceSecret }}
-        trustedPeers: [{{ .LabPeers }}]
-      - id: {{ .ExchangeClient }}
-        name: A2A entry exchange (agentgateway, lab)
-        secret: {{ .ExchangeSecret }}
-        allowedConnectors: [{{ .LabConnector }}, {{ .OutsideConnector }}]
-      - id: {{ .PlatformAudience }}
-        name: A2A entry platform audience (lab)
-        secret: {{ .PlatformAudienceSecret }}
-        trustedPeers: [{{ .ExchangeClient }}]
-{{- range .LabApps }}
-      - id: {{ .ID }}
-        name: {{ .ID }}
-        secret: {{ .Secret }}
-        clientCredentialsClaims: { groups: [{{ join .Groups ", " }}] }
-{{- end }}
+      # The A2A entry's clients as giantswarm-platform-manager renders them
+      # (a2aentrygpm.go), then a client the entry does not accept, the
+      # proof's own.
+{{ indent 6 .Dex.Clients }}
+      - id: {{ .OtherApp.ID }}
+        name: {{ .OtherApp.Name }}
+        secret: {{ .OtherApp.Secret }}
 {{- end }}
 ---
 # Kubernetes storage needs its own identity: Dex creates its CRDs on first

@@ -24,13 +24,16 @@ import (
 )
 
 // a2a-entry-test is the proof of the A2A server's entry for outside
-// applications (platform.klausGateway.a2aEntry, docs/a2a-entry.md): an
-// application's token from either issuer, checked and exchanged by
-// agentgateway, reaching klaus-gateway's A2A server and an agent's tool
-// through muster; the refusals; the request metadata that reaches the MCP
-// server's tools/call and nothing else; and the permission matrix of
-// giantswarm/giantswarm#39574, two organizations with one application each,
-// through the entry and through agent-manager over muster.
+// applications (platform.klausGateway.a2aEntry, docs/a2a-entry.md), on the
+// Dex configuration and values giantswarm-platform-manager renders: an
+// application's own client_credentials token from the installation's Dex,
+// and an outside issuer's user token, checked and exchanged by agentgateway,
+// reaching klaus-gateway's A2A server and an agent's tool through muster;
+// follow-ups by contextId and by taskId; the refusals; the request metadata
+// that reaches the MCP server's tools/call and nothing else; and the
+// permission matrix of giantswarm/giantswarm#39574, two organizations with
+// one application each, through the entry and through agent-manager over
+// muster.
 const (
 	// The fixtures the run writes and removes.
 	a2aEntryRelayAgent  = "agentlab-a2a-entry-relay"
@@ -83,6 +86,8 @@ type a2aEntryProof struct {
 	tokens   map[string]string
 	// ns is each organization's namespace, from its status.
 	ns map[string]string
+	// values is gpm's agent-platform values for the entry.
+	values map[string]any
 }
 
 // A2AEntryTest is the proof described at the top of this file.
@@ -100,7 +105,11 @@ func A2AEntryTest(cfg *config.Config, opts A2AEntryTestOptions) error {
 	if err != nil {
 		return err
 	}
-	p := &a2aEntryProof{cfg: cfg, opts: opts, http: client, stages: newProofStages(), tokens: map[string]string{}, ns: map[string]string{}}
+	entry, err := a2aEntryValuesFor(cfg, a2aEntryStaffConnectors(gitHubSignInValuesFor(cfg)))
+	if err != nil {
+		return err
+	}
+	p := &a2aEntryProof{cfg: cfg, opts: opts, http: client, stages: newProofStages(), tokens: map[string]string{}, ns: map[string]string{}, values: entry.PlatformValues}
 	defer p.cleanup()
 	if err := p.fixtures(); err != nil {
 		return p.stages.close(err)
@@ -109,11 +118,12 @@ func A2AEntryTest(cfg *config.Config, opts A2AEntryTestOptions) error {
 		name, line string
 		run        func()
 	}{
+		{"render refusals", "giantswarm-platform-manager refuses an application name with @ (the name is the application's email at kagent)", p.renderRefusals},
 		{"cards", "The Agent Cards: the root card without a token names both issuers; an agent's card with a token, without one, for an unknown agent and organization", p.cards},
-		{"refusals", "Tokens the edge refuses: none, the wrong audience, a client not allowed (both issuers), a ServiceAccount's", p.refusals},
+		{"refusals", "Tokens the edge refuses: none, the wrong audience, a client the entry does not accept, a ServiceAccount's", p.refusals},
 		{"turns", "Both issuers end to end: SendMessage, GetTask and a streamed turn, each with one tool call through muster", p.turns},
 		{"request metadata", "Request metadata reaches the MCP server's tools/call and nothing else; the next request inherits none; MCP's reserved prefixes are refused", p.metadata},
-		{"message id", "The same messageId sent twice is one conversation", p.messageID},
+		{"follow-ups", "The same messageId is one conversation; a follow-up continues by contextId and by taskId; a contextId that is not the task's is refused", p.followUps},
 		{"matrix", "giantswarm/giantswarm#39574: own, other, guessed, shared and revoked, through the entry and through agent-manager over muster", p.matrix},
 	} {
 		p.stages.begin(s.name, "%s", s.line)
@@ -125,7 +135,11 @@ func A2AEntryTest(cfg *config.Config, opts A2AEntryTestOptions) error {
 			p.stages.end(stageFail, err.Error())
 		}
 	}
-	return p.stages.close(errors.Join(p.failed...))
+	// Each stage is judged already: the last one passes unless it failed,
+	// and the error names every failed stage once.
+	p.stages.end(stagePass, "")
+	p.stages.summarize()
+	return errors.Join(p.failed...)
 }
 
 // check records a failed row of the stage under way, and notes each row.
@@ -165,11 +179,11 @@ func (p *a2aEntryProof) fixtures() error {
 		return fmt.Errorf("the relay fixture: %w", err)
 	}
 	if err := bindOrganizationRole(p.nsOf(defaultOrganization), a2aEntryAppsBinding, organizationUserRole,
-		[]rbacv1.Subject{groupSubject(a2aEntryAppsGroup), groupSubject(a2aEntryOutsidePrefix + a2aEntryAppsGroup)}); err != nil {
+		[]rbacv1.Subject{appSubject(a2aEntryAppID), groupSubject(a2aEntryOutsidePrefix + a2aEntryAppsGroup)}); err != nil {
 		return err
 	}
 	admins := []organizationAdmin{adminGroup(platformAdminsGroup)}
-	for org, group := range map[string]string{a2aEntryOrgA: a2aEntryOrgAGroup, a2aEntryOrgB: a2aEntryOrgBGroup} {
+	for org, app := range map[string]string{a2aEntryOrgA: a2aEntryAppAID, a2aEntryOrgB: a2aEntryAppBID} {
 		ns, err := ensureOrganization(org, "A2A entry "+org, admins)
 		if err != nil {
 			return err
@@ -178,7 +192,7 @@ func (p *a2aEntryProof) fixtures() error {
 		if err := ensureOrganizationModel(p.cfg, ns); err != nil {
 			return err
 		}
-		if err := bindOrganizationRole(ns, a2aEntryAppsBinding, organizationUserRole, []rbacv1.Subject{groupSubject(group)}); err != nil {
+		if err := bindOrganizationRole(ns, a2aEntryAppsBinding, organizationUserRole, []rbacv1.Subject{appSubject(app)}); err != nil {
 			return err
 		}
 		if _, err := applyManifests(ctx, []byte(a2aEntryPongManifest(ns, org))); err != nil {
@@ -297,20 +311,38 @@ func waitKagentAgentReady(ns, name string, timeout time.Duration) error {
 
 // --- tokens ---------------------------------------------------------------
 
-// appToken is an application's client_credentials token from an issuer, for
-// the entry's audience unless audience is false. Cached per run.
-func (p *a2aEntryProof) appToken(issuer string, app a2aEntryApp, audience bool) (string, error) {
-	key := fmt.Sprintf("%s|%s|%v", issuer, app.ID, audience)
+// appToken is a lab application's own client_credentials token, for the
+// entry's audience unless audience is false. Cached per run.
+func (p *a2aEntryProof) appToken(app a2aEntryApp, audience bool) (string, error) {
+	key := fmt.Sprintf("app|%s|%v", app.ID, audience)
 	if t, ok := p.tokens[key]; ok {
 		return t, nil
 	}
-	scope := "openid profile groups"
+	scope := "openid profile"
 	if audience {
-		scope += " audience:server:client_id:" + a2aEntryAudience
+		scope += " audience:server:client_id:" + gpmA2AApplicationAudience
 	}
-	t, err := p.tokenRequest(issuer+"/token", app.ID, app.Secret, url.Values{"grant_type": {"client_credentials"}, consentScopeParam: {scope}}, "id_token")
+	t, err := p.tokenRequest(p.cfg.Issuer()+"/token", app.ID, app.Secret, url.Values{grantTypeParam: {"client_credentials"}, consentScopeParam: {scope}}, "id_token")
 	if err != nil {
-		return "", fmt.Errorf("%s's token from %s: %w", app.ID, issuer, err)
+		return "", fmt.Errorf("%s's token from the lab issuer: %w", app.ID, err)
+	}
+	p.tokens[key] = t
+	return t, nil
+}
+
+// userToken is an outside issuer's user's token, issued through the
+// outside client app for the entry's audience. Cached per run.
+func (p *a2aEntryProof) userToken(user a2aEntryUser, app a2aEntryApp) (string, error) {
+	key := "user|" + user.Email + "|" + app.ID
+	if t, ok := p.tokens[key]; ok {
+		return t, nil
+	}
+	t, err := p.tokenRequest(p.outsideIssuer()+"/token", app.ID, app.Secret, url.Values{
+		grantTypeParam: {"password"}, "username": {user.Email}, "password": {a2aEntryUserPassword},
+		consentScopeParam: {"openid profile email groups audience:server:client_id:" + a2aEntryAudience},
+	}, "id_token")
+	if err != nil {
+		return "", fmt.Errorf("%s's token from the outside issuer through %s: %w", user.Email, app.ID, err)
 	}
 	p.tokens[key] = t
 	return t, nil
@@ -321,12 +353,12 @@ func (p *a2aEntryProof) appToken(issuer string, app a2aEntryApp, audience bool) 
 // client, through the issuer's connector.
 func (p *a2aEntryProof) platformToken(subject, connector string) (string, error) {
 	return p.tokenRequest(p.cfg.Issuer()+"/token", a2aEntryExchangeClient, a2aEntryExchangeSecret, url.Values{
-		"grant_type":           {a2aEntryTokenExchange},
+		grantTypeParam:         {a2aEntryTokenExchange},
 		"subject_token":        {subject},
 		"subject_token_type":   {a2aEntryIDTokenType},
 		"requested_token_type": {a2aEntryIDTokenType},
 		"connector_id":         {connector},
-		consentScopeParam:      {"openid email profile groups audience:server:client_id:" + config.AgentPlatformClientID + " audience:server:client_id:" + config.KubernetesClientID},
+		consentScopeParam:      {"openid email profile groups " + p.exchangeAudienceScopes()},
 	}, "access_token")
 }
 
@@ -417,7 +449,7 @@ func (r a2aReply) code() int {
 }
 
 func (p *a2aEntryProof) entryURL(path string) string {
-	return "https://" + a2aEntryHostPrefix + "." + p.cfg.Platform.Domain + gatewayPortSuffix(p.cfg) + path
+	return "https://" + a2aEntryHost(p.cfg) + gatewayPortSuffix(p.cfg) + path
 }
 
 func gatewayPortSuffix(cfg *config.Config) string {
@@ -583,19 +615,28 @@ const a2aEntryToolPrompt = "Use call_tool to call x_" + a2aEntryRelayServer + "_
 // --- stages ---------------------------------------------------------------
 
 func (p *a2aEntryProof) labApp(id string) (string, error) {
-	return p.appToken(p.cfg.Issuer(), mustApp(a2aEntryLabApps, id), true)
+	return p.appToken(mustApp(a2aEntryLabApps, id), true)
 }
 
-func (p *a2aEntryProof) outsideApp(id string) (string, error) {
-	return p.appToken(p.outsideIssuer(), mustApp(a2aEntryOutsideApps, id), true)
+func (p *a2aEntryProof) outsideUser(email string) (string, error) {
+	return p.userToken(mustUser(email), mustApp(a2aEntryOutsideApps, a2aEntryAppID))
+}
+
+func mustUser(email string) a2aEntryUser {
+	for _, u := range a2aEntryOutsideUsers {
+		if u.Email == email {
+			return u
+		}
+	}
+	panic("no outside user " + email)
 }
 
 // issuerTokens is the a2a-app token of each issuer, by issuer name.
 func (p *a2aEntryProof) issuerTokens() (map[string]string, bool) {
 	lab, err := p.labApp(a2aEntryAppID)
 	p.check(err == nil, "a2a-app's token from the lab issuer: %v", err)
-	outside, err2 := p.outsideApp(a2aEntryAppID)
-	p.check(err2 == nil, "a2a-app's token from the outside issuer: %v", err2)
+	outside, err2 := p.outsideUser(a2aEntryOutsideUsers[0].Email)
+	p.check(err2 == nil, "%s's token from the outside issuer: %v", a2aEntryOutsideUsers[0].Email, err2)
 	return map[string]string{a2aEntryLabIssuerName: lab, a2aEntryOutsideIssuerName: outside}, err == nil && err2 == nil
 }
 
@@ -635,17 +676,19 @@ func (p *a2aEntryProof) refusals() {
 	getTask := map[string]any{"id": uuid.NewString(), a2aTenantParam: tenantOf(defaultOrganization, a2aEntryRelayAgent)}
 	r := p.rpc("", "/a2a", "GetTask", getTask)
 	p.check(r.status == http.StatusUnauthorized, "no token: %s, want HTTP 401", r)
-	noAudience, err := p.appToken(p.cfg.Issuer(), mustApp(a2aEntryLabApps, a2aEntryAppID), false)
+	noAudience, err := p.appToken(mustApp(a2aEntryLabApps, a2aEntryAppID), false)
 	if p.check(err == nil, "a2a-app's token without the entry's audience: %v", err); err == nil {
 		r = p.rpc(noAudience, "/a2a", "GetTask", getTask)
 		p.check(r.status == http.StatusUnauthorized, "a token without the entry's audience: %s, want HTTP 401", r)
 	}
-	for issuer, apps := range map[string][]a2aEntryApp{p.cfg.Issuer(): a2aEntryLabApps, p.outsideIssuer(): a2aEntryOutsideApps} {
-		other, err := p.appToken(issuer, mustApp(apps, a2aEntryAppOtherID), true)
-		if p.check(err == nil, "a2a-app-other's token from %s: %v", issuer, err); err == nil {
-			r = p.rpc(other, "/a2a", "GetTask", getTask)
-			p.check(r.status == http.StatusForbidden, "a client the entry does not accept (%s): %s, want HTTP 403", issuer, r)
-		}
+	// gpm trusts only the entry's applications for the application audience:
+	// another client of the installation's Dex cannot get such a token.
+	_, err = p.appToken(mustApp(a2aEntryLabApps, a2aEntryAppOtherID), true)
+	p.check(err != nil, "a client that is not an application asks the installation's Dex for the application audience: %v, want refused", err)
+	other, err := p.userToken(a2aEntryOutsideUsers[0], mustApp(a2aEntryOutsideApps, a2aEntryAppOtherID))
+	if p.check(err == nil, "a token of the outside issuer through a client the entry does not accept: %v", err); err == nil {
+		r = p.rpc(other, "/a2a", "GetTask", getTask)
+		p.check(r.status == http.StatusForbidden, "a client the entry does not accept (outside issuer): %s, want HTTP 403", r)
 	}
 	sa, err := serviceAccountToken(platformNamespace, "default")
 	if p.check(err == nil, "a ServiceAccount token: %v", err); err == nil {
@@ -692,7 +735,10 @@ func (p *a2aEntryProof) metadata() {
 		obs, _ := p.observations(before)
 		calls := toolCalls(obs)
 		p.check(r.completed() && len(calls) == 1 && calls[0].Meta[a2aEntryMetaKey] == marker,
-			"%s issuer: the request's metadata in the tool call's _meta: %s, calls %v", issuer, r, calls)
+			"%s issuer: the request's metadata in the tool call's _meta, unchanged: %s, calls %v", issuer, r, calls)
+		for _, c := range calls {
+			p.check(!strings.Contains(fmt.Sprint(c.Arguments), marker), "%s issuer: the tool call's arguments carry no request metadata (%v)", issuer, c.Arguments)
+		}
 		for _, o := range obs {
 			if o.Method != mcpToolsCall {
 				p.check(o.Meta[a2aEntryMetaKey] == nil, "%s issuer: %s carries no request metadata (%v)", issuer, o.Method, o.Meta)
@@ -717,7 +763,10 @@ func (p *a2aEntryProof) metadata() {
 	}
 }
 
-func (p *a2aEntryProof) messageID() {
+// followUps: the same messageId is one conversation; a follow-up by
+// contextId and one by taskId continue the conversation; a contextId that
+// is not the task's is refused.
+func (p *a2aEntryProof) followUps() {
 	token, err := p.labApp(a2aEntryAppID)
 	if !p.checkErr(err, "a2a-app's token") {
 		return
@@ -728,6 +777,48 @@ func (p *a2aEntryProof) messageID() {
 	second := p.rpc(token, "/a2a/"+relay, "SendMessage", map[string]any{a2aMessageParam: message})
 	p.check(first.Result.Task != nil && second.Result.Task != nil && first.Result.Task.ContextID == second.Result.Task.ContextID,
 		"the same messageId twice: %s, then %s, one conversation", first, second)
+	if first.Result.Task == nil {
+		return
+	}
+	ctx, task := first.Result.Task.ContextID, first.Result.Task.ID
+	byContext := p.send(token, relay, "Say hi again.", ctx, nil)
+	p.check(byContext.completed() && byContext.Result.Task.ContextID == ctx, "a follow-up by contextId: %s, want the same conversation", byContext)
+	m := a2aEntryMessage("Say hi once more.", "")
+	m["taskId"] = task
+	byTask := p.rpc(token, "/a2a/"+relay, "SendMessage", map[string]any{a2aMessageParam: m})
+	p.check(byTask.Error == nil && byTask.Result.Task != nil && byTask.Result.Task.ContextID == ctx,
+		"a follow-up by taskId alone: %s, want the task's conversation (giantswarm/klaus-gateway#636)", byTask)
+	other := p.send(token, relay, "Start another conversation.", "", nil)
+	if p.check(other.Result.Task != nil, "a second conversation: %s", other); other.Result.Task != nil {
+		m = a2aEntryMessage("Mix them.", other.Result.Task.ContextID)
+		m["taskId"] = task
+		mixed := p.rpc(token, "/a2a/"+relay, "SendMessage", map[string]any{a2aMessageParam: m})
+		p.check(mixed.code() == a2aEntryInvalidParam, "a taskId with another conversation's contextId: %s, want %d (giantswarm/klaus-gateway#636)", mixed, a2aEntryInvalidParam)
+	}
+}
+
+// renderRefusals: gpm refuses an application name with @, which kagent and
+// the Kubernetes API would take for a person's email.
+func (p *a2aEntryProof) renderRefusals() {
+	apps := []a2aEntryApp{{ID: a2aEntryAppID, Name: "admin@lab.local", Secret: "unused", Allowed: true}}
+	_, _, err := gpmRender(p.cfg, []string{gpmStaffConnector}, apps)
+	p.check(err != nil && strings.Contains(err.Error(), "@"), "an application named admin@lab.local: %v, want refused at render", err)
+}
+
+// exchangeAudienceScopes is the exchange's audience scopes as the entry's
+// values (gpm's render) request them.
+func (p *a2aEntryProof) exchangeAudienceScopes() string {
+	audiences, _ := lookupPath(p.values, a2aEntryExchangeAudiencesPath)
+	var scopes []string
+	for _, a := range asAnySlice(audiences) {
+		scopes = append(scopes, fmt.Sprintf("audience:server:client_id:%v", a))
+	}
+	return strings.Join(scopes, " ")
+}
+
+func asAnySlice(v any) []any {
+	s, _ := v.([]any)
+	return s
 }
 
 func (p *a2aEntryProof) checkErr(err error, what string) bool {
@@ -746,14 +837,14 @@ type a2aEntryCaller struct {
 func (p *a2aEntryProof) matrixCallers() ([]a2aEntryCaller, bool) {
 	var callers []a2aEntryCaller
 	for _, c := range []struct {
-		name, issuer, app, connector, org string
-		apps                              []a2aEntryApp
+		name, connector, org string
+		token                func() (string, error)
 	}{
-		{"app A", p.cfg.Issuer(), a2aEntryAppAID, a2aEntryLabConnector, a2aEntryOrgA, a2aEntryLabApps},
-		{"app B", p.cfg.Issuer(), a2aEntryAppBID, a2aEntryLabConnector, a2aEntryOrgB, a2aEntryLabApps},
-		{"app A of the outside issuer", p.outsideIssuer(), a2aEntryAppAID, a2aEntryOutsideConnector, "", a2aEntryOutsideApps},
+		{"app A", a2aEntryLabConnector, a2aEntryOrgA, func() (string, error) { return p.labApp(a2aEntryAppAID) }},
+		{"app B", a2aEntryLabConnector, a2aEntryOrgB, func() (string, error) { return p.labApp(a2aEntryAppBID) }},
+		{"the outside issuer's user of organization A's group", a2aEntryOutsideConnector, "", func() (string, error) { return p.outsideUser(a2aEntryOutsideUsers[1].Email) }},
 	} {
-		entry, err := p.appToken(c.issuer, mustApp(c.apps, c.app), true)
+		entry, err := c.token()
 		if !p.checkErr(err, c.name+"'s token") {
 			return nil, false
 		}
@@ -867,7 +958,7 @@ func (p *a2aEntryProof) matrix() {
 	waitFor(int(a2aEntryRevocation/(3*time.Second)), 3*time.Second, func() bool { shared = p.access(appA, a2aEntryOrgB); return shared.granted() })
 	p.check(shared.granted(), "app A, organization %s shared with its group: %s, want granted on every surface", a2aEntryOrgB, shared)
 	outside := p.access(outsideA, a2aEntryOrgB)
-	p.check(outside.refused(), "app A of the outside issuer (group %s%s), the share names %s: %s, want refused", a2aEntryOutsidePrefix, a2aEntryOrgAGroup, a2aEntryOrgAGroup, outside)
+	p.check(outside.refused(), "the outside issuer's user (group %s%s), the share names app A: %s, want refused", a2aEntryOutsidePrefix, a2aEntryOrgAGroup, outside)
 
 	if !p.checkErr(p.share(nsB, false), "the revocation of the share") {
 		return
@@ -915,7 +1006,7 @@ func (p *a2aEntryProof) check0(ok bool, format string, a ...any) bool {
 	return ok
 }
 
-// share binds, or unbinds, organization A's group as agent-platform:user in ns.
+// share binds, or unbinds, app A as agent-platform:user in ns.
 func (p *a2aEntryProof) share(ns string, on bool) error {
 	if on {
 		ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
@@ -924,7 +1015,7 @@ func (p *a2aEntryProof) share(ns string, on bool) error {
 			TypeMeta:   metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: organizationInventoryBindingKind},
 			ObjectMeta: metav1.ObjectMeta{Name: a2aEntryShare, Namespace: ns, Labels: map[string]string{a2aEntryLabel: a2aEntryTestLabelValue}},
 			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: clusterRoleKind, Name: organizationUserRole},
-			Subjects:   []rbacv1.Subject{groupSubject(a2aEntryOrgAGroup)},
+			Subjects:   []rbacv1.Subject{appSubject(a2aEntryAppAID)},
 		})
 		return err
 	}
@@ -979,4 +1070,10 @@ func a2aEntryMCPBinary(flag string) (string, error) {
 		binary = exe
 	}
 	return binary, linuxStaticBinary(binary, "the stand-in MCP server", "--mcp-binary")
+}
+
+// appSubject is an application as the API server names it: the exchanged
+// token's email is the application's name.
+func appSubject(name string) rbacv1.Subject {
+	return rbacv1.Subject{APIGroup: rbacv1.GroupName, Kind: rbacv1.UserKind, Name: apiserverUserPrefix + name}
 }
