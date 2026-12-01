@@ -101,8 +101,11 @@ type tmplData struct {
 	// configures it, nil while the sign-in is off (githubsignin.go);
 	// ApplyDex renders what the cluster allows instead: the connector once
 	// its client Secret is in place, with the Secret's version.
-	GitHubSignIn    *gitHubSignInValues
-	OAuthFixtureURL string
+	GitHubSignIn *gitHubSignInValues
+	// DexIDTokenExpiry is the lab Dex's ID token lifetime while a proof
+	// shortens it (a2aentrylifetime.go), "" for Dex's default.
+	DexIDTokenExpiry string
+	OAuthFixtureURL  string
 	// VMManagerEnabled turns the chart's vm-manager component on
 	// (vmmanager.go); VMManagerGuestImage is the chart's guestImage block for
 	// a local build pushed into the lab registry, nil for the release's

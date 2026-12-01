@@ -2385,7 +2385,7 @@ func a2aEntryTestCmd() *cobra.Command {
 	var opts lab.A2AEntryTestOptions
 	cmd := &cobra.Command{
 		Use:   "a2a-entry-test",
-		Short: "Headless proof of the A2A entry for outside applications (platform.klausGateway.a2aEntry): both issuers' tokens checked and exchanged at the edge, cards, refusals, turns with a tool call through muster, request metadata reaching tools/call only, and the permission matrix of two organizations through the entry and agent-manager (own, other, guessed, shared, revoked)",
+		Short: "Headless proof of the A2A entry for outside applications (platform.klausGateway.a2aEntry): both issuers' tokens checked and exchanged at the edge, cards, refusals, turns with a tool call through muster, request metadata reaching tools/call only, the permission matrix of two organizations through the entry and agent-manager (own, other, guessed, shared, revoked), and klaus-gateway's refusal of an exchanged token too short-lived for a turn",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadProofLab()
