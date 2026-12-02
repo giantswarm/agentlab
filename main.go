@@ -1269,12 +1269,12 @@ func podsCmd() *cobra.Command {
 // turnCmd is `agentlab turn`: one conversation with an agent as a lab user
 // through the edge, or the roster that user sees.
 func turnCmd() *cobra.Command {
-	var user, template, harness, session, decide, reason, events, shareWith string
+	var user, namespace, template, harness, session, decide, reason, events, shareWith string
 	var shareTTL time.Duration
 	var list, keep, suspend, del bool
 	cmd := &cobra.Command{
-		Use:   "turn (--list | --template <name> <prompt> | --session <id> --delete)",
-		Short: "One turn with an agent as a lab user through the edge, the roster that user sees (--list), or the delete of a kept Session (--delete)",
+		Use:   "turn (--list | --template <name> [--namespace <ns>] <prompt> | --session <id> --delete)",
+		Short: "One turn with an agent as a lab user through the edge, the roster that user sees in every namespace (--list), or the delete of a kept Session (--delete)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadConfig()
@@ -1291,10 +1291,13 @@ func turnCmd() *cobra.Command {
 				switch {
 				case session == "":
 					return fmt.Errorf("--delete needs --session")
-				case list || template != "" || len(args) == 1 || keep || suspend || shareWith != "" || decide != "" || events != "":
+				case list || namespace != "" || template != "" || len(args) == 1 || keep || suspend || shareWith != "" || decide != "" || events != "":
 					return fmt.Errorf("--delete takes only --session and --user")
 				}
 				return lab.DeleteSession(cfg, user, session)
+			}
+			if namespace != "" && (list || session != "") {
+				return fmt.Errorf("--namespace picks the Agent a new Session is created of: it goes with --template, not with --list or --session")
 			}
 			switch {
 			case list && (template != "" || len(args) == 1):
@@ -1318,11 +1321,12 @@ func turnCmd() *cobra.Command {
 			if decide != "" && decide != "approve" && decide != "reject" {
 				return fmt.Errorf("--decide takes approve or reject, not %q", decide)
 			}
-			return lab.Turn(cfg, user, template, harness, prompt, session, decide, reason, events, shareWith, shareTTL, keep, suspend)
+			return lab.Turn(cfg, user, namespace, template, harness, prompt, session, decide, reason, events, shareWith, shareTTL, keep, suspend)
 		},
 	}
 	cmd.Flags().StringVar(&user, "user", "", "the lab user to act as (default: the first admin in agentlab.yaml)")
-	cmd.Flags().StringVar(&template, "template", "", "the AgentTemplate in the kagent namespace to converse with (the Session is created of the Agent that pairs it with a Harness)")
+	cmd.Flags().StringVar(&template, "template", "", "the AgentTemplate to converse with, in any namespace the user may list (the Session is created, in the Agent's own namespace, of the Agent that pairs it with a Harness, or of the inline Agent of that name); a name with Agents in more than one namespace needs --namespace")
+	cmd.Flags().StringVar(&namespace, "namespace", "", "with --template: choose among the Agents of this namespace only (default: every namespace the user may list)")
 	cmd.Flags().StringVar(&harness, "harness", "", "the Harness the Agent must reference: the conversation runs on the Agent pairing the template with it (default: the Agent of the template that reports Ready, as the portal picks it)")
 	cmd.Flags().StringVar(&session, "session", "", "continue this Session instead of creating one (from a previous --keep)")
 	cmd.Flags().StringVar(&session, "instance", "", "the former name of --session")
@@ -1335,7 +1339,7 @@ func turnCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&shareTTL, "share-ttl", 0, "with --share-with: how long the share's token grants access (default: until it is revoked)")
 	cmd.Flags().StringVar(&events, "events", "", "write every streamed A2A event of the turn to this file, one JSON object per line")
 	cmd.Flags().StringVar(&reason, "reason", "", "with --decide reject: the reason sent with the rejection")
-	cmd.Flags().BoolVar(&list, "list", false, "print the roster this user sees instead of a turn")
+	cmd.Flags().BoolVar(&list, "list", false, "print the roster this user sees, every Agent of every namespace the user may list as <namespace>/<name>, instead of a turn")
 	return cmd
 }
 
