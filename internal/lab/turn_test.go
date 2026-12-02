@@ -42,34 +42,120 @@ func TestRosterLine(t *testing.T) {
 // template without an Agent, an Agent that is not Ready, and a Harness no
 // Agent pairs the template with are refused with the reason.
 func TestSelectAgent(t *testing.T) {
-	templates := []*apiv1alpha1.AgentTemplate{fakeTemplate(t, a2aTestAgent, nil), fakeTemplate(t, fakeCodingAgent, nil)}
-	agents := []*apiv1alpha1.Agent{
-		fakeAgent(t, a2aTestAgent, a2aTestAgent, kagentHarness, nil, fakeReady(true, "")),
-		fakeAgent(t, fakeCodingAgent, fakeCodingAgent, testOtherHarness, nil, fakeReady(true, "")),
-		fakeAgent(t, "coding-snapshotting", fakeCodingAgent, "snapshotting", nil, fakeReady(false, "waiting for the golden snapshot")),
-		fakeAgent(t, fakeNarrowAgent, fakeNarrowAgent, kagentHarness, nil, fakeReady(false, "booting")),
+	listings := []agentListing{
+		{Namespace: kagentNamespace, Name: a2aTestAgent, Template: a2aTestAgent, Harness: kagentHarness},
+		{Namespace: kagentNamespace, Name: fakeCodingAgent, Template: fakeCodingAgent, Harness: testOtherHarness},
+		{Namespace: kagentNamespace, Name: "coding-snapshotting", Template: fakeCodingAgent, Harness: "snapshotting", Unavailable: "waiting for the golden snapshot"},
+		{Namespace: kagentNamespace, Name: fakeNarrowAgent, Template: fakeNarrowAgent, Harness: kagentHarness, Unavailable: "booting"},
 	}
 	for name, want := range map[string]string{a2aTestAgent: a2aTestAgent, fakeCodingAgent: fakeCodingAgent} {
-		if got, err := selectAgent(agents, templates, name, ""); err != nil || got.Name != want {
+		if got, err := selectAgent(listings, "", name, ""); err != nil || got.Name != want {
 			t.Errorf("selectAgent(%s) = %q, %v; want %q", name, got.Name, err, want)
 		}
 	}
-	if _, err := selectAgent(agents, templates, fakeCodingAgent, "snapshotting"); err == nil || !strings.Contains(err.Error(), "waiting for the golden snapshot") {
+	if _, err := selectAgent(listings, "", fakeCodingAgent, "snapshotting"); err == nil || !strings.Contains(err.Error(), "waiting for the golden snapshot") {
 		t.Errorf("an Agent pinned by Harness that is not Ready: %v", err)
 	}
-	if got, err := selectAgent(agents, templates, fakeCodingAgent, testOtherHarness); err != nil || got.Name != fakeCodingAgent {
+	if got, err := selectAgent(listings, "", fakeCodingAgent, testOtherHarness); err != nil || got.Name != fakeCodingAgent {
 		t.Errorf("the Agent of the named Harness: %q, %v", got.Name, err)
 	}
 	for name, reason := range map[string]string{
 		fakeNarrowAgent: "booting",
 		"nobody":        "not in this user's roster",
 	} {
-		if _, err := selectAgent(agents, templates, name, ""); err == nil || !strings.Contains(err.Error(), reason) {
+		if _, err := selectAgent(listings, "", name, ""); err == nil || !strings.Contains(err.Error(), reason) {
 			t.Errorf("selectAgent(%s) error = %v, want %q", name, err, reason)
 		}
 	}
-	if _, err := selectAgent(agents, templates, a2aTestAgent, "nowhere"); err == nil || !strings.Contains(err.Error(), "no Agent pairs AgentTemplate "+a2aTestAgent+" with Harness nowhere") {
+	if _, err := selectAgent(listings, "", a2aTestAgent, "nowhere"); err == nil || !strings.Contains(err.Error(), "no Agent pairs AgentTemplate "+a2aTestAgent+" with Harness nowhere") {
 		t.Errorf("a Harness no Agent pairs the template with: %v", err)
+	}
+}
+
+// The namespaces of the multi-namespace roster tests: the platform public
+// namespace and an organization's.
+const (
+	testPublicNamespace       = "public-agents"
+	testOrganizationNamespace = "agents-default"
+	// testRosterTemplate is a template name of more than one namespace;
+	// testInlineAgent an Agent written inline, with no template.
+	testRosterTemplate = "sre"
+	testInlineAgent    = "helper"
+)
+
+// TestSelectAgentAcrossNamespaces: a name whose Agents are in two
+// namespaces is refused without --namespace, naming both, also when a
+// Harness or the readiness could tell them apart; with --namespace the Agent
+// of that namespace is chosen, and its reference — the Session's agentRef —
+// is in its own namespace, as is an inline Agent's of public-agents.
+func TestSelectAgentAcrossNamespaces(t *testing.T) {
+	listings := []agentListing{
+		{Namespace: kagentNamespace, Name: testRosterTemplate, Template: testRosterTemplate, Harness: kagentHarness, Unavailable: "no ready revision"},
+		{Namespace: testPublicNamespace, Name: testRosterTemplate, Template: testRosterTemplate, Harness: testOtherHarness},
+		{Namespace: testPublicNamespace, Name: testInlineAgent, Harness: kagentHarness},
+	}
+	for _, harness := range []string{"", testOtherHarness} {
+		_, err := selectAgent(listings, "", testRosterTemplate, harness)
+		if err == nil || !strings.Contains(err.Error(), "("+kagentNamespace+", "+testPublicNamespace+")") || !strings.Contains(err.Error(), "--namespace") {
+			t.Errorf("a name in two namespaces with --harness %q: %v, want a refusal naming both and --namespace", harness, err)
+		}
+	}
+	for _, tc := range []struct {
+		namespace, template, wantNamespace, wantName string
+	}{
+		{testPublicNamespace, testRosterTemplate, testPublicNamespace, testRosterTemplate},
+		{"", testInlineAgent, testPublicNamespace, testInlineAgent},
+	} {
+		got, err := selectAgent(listings, tc.namespace, tc.template, "")
+		if err != nil {
+			t.Errorf("selectAgent(--namespace %q, %s): %v", tc.namespace, tc.template, err)
+			continue
+		}
+		if ref := got.ref(); ref.GetNamespace() != tc.wantNamespace || ref.GetName() != tc.wantName {
+			t.Errorf("selectAgent(--namespace %q, %s) starts %s/%s, want %s/%s", tc.namespace, tc.template, ref.GetNamespace(), ref.GetName(), tc.wantNamespace, tc.wantName)
+		}
+	}
+	if _, err := selectAgent(listings, kagentNamespace, testInlineAgent, ""); err == nil || !strings.Contains(err.Error(), "not in this user's roster in namespace "+kagentNamespace) {
+		t.Errorf("an Agent of another namespace than --namespace: %v", err)
+	}
+}
+
+// TestRosterListingsOfEveryNamespace: the roster `turn` reads lists the
+// Agents of every namespace the person may list, each line naming
+// <namespace>/<name>, and pairs each Agent with the AgentTemplate of its own
+// namespace: a template name in two namespaces gives each its own display
+// name, and an Agent whose namespace has no template of that name gets
+// none.
+func TestRosterListingsOfEveryNamespace(t *testing.T) {
+	f := newFakeKagent()
+	f.templates = []*apiv1alpha1.AgentTemplate{
+		fakeTemplateIn(t, kagentNamespace, testRosterTemplate, map[string]any{displayNameAnnotation: "SRE"}),
+		fakeTemplateIn(t, testPublicNamespace, testRosterTemplate, map[string]any{displayNameAnnotation: "Public SRE"}),
+	}
+	f.agents = []*apiv1alpha1.Agent{
+		fakeAgentIn(t, kagentNamespace, testRosterTemplate, testRosterTemplate, kagentHarness, nil, fakeReady(true, "")),
+		fakeAgentIn(t, testPublicNamespace, testRosterTemplate, testRosterTemplate, kagentHarness, nil, fakeReady(true, "")),
+		fakeAgentIn(t, testPublicNamespace, testInlineAgent, "", kagentHarness, nil, fakeReady(true, "")),
+		fakeAgentIn(t, testOrganizationNamespace, "k11-proof", testRosterTemplate, kagentHarness, nil, fakeReady(true, "")),
+	}
+
+	listings, err := f.serve(t, fakeToken).rosterListings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	for _, l := range listings {
+		got = append(got, rosterEntry(l))
+	}
+	want := []string{
+		`  kagent/sre  template=sre  harness=kagent  "SRE"`,
+		`  public-agents/sre  template=sre  harness=kagent  "Public SRE"`,
+		`  public-agents/helper  harness=kagent`,
+		`  agents-default/k11-proof  template=sre  harness=kagent`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("roster =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
