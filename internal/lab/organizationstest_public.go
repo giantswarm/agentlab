@@ -495,10 +495,10 @@ spec:
 
 // removePublicFixtures deletes what the public part writes in an
 // organization's namespace and public namespace, best effort: the MCP
-// server in both, and in the public namespace the public agent and the
-// organization's model. An empty namespace is skipped.
+// server and the moved agent in both, and in the public namespace the public
+// agent and the organization's model. An empty namespace is skipped.
 func removePublicFixtures(ns, public string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*organizationReadyTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*organizationReadyTimeout)
 	defer cancel()
 	remove := func(resource, namespace, name string, waitGone time.Duration) {
 		if namespace == "" {
@@ -516,6 +516,8 @@ func removePublicFixtures(ns, public string) {
 	remove(musterMCPServerResource, ns, organizationsPublicMCPServer, kubeReadTimeout)
 	remove(musterMCPServerResource, public, organizationsPublicMCPServer, kubeReadTimeout)
 	remove(fluxHelmReleaseResource, public, organizationsPublicAgent, organizationReadyTimeout)
+	remove(fluxHelmReleaseResource, ns, organizationsPublicMoveAgent, organizationReadyTimeout)
+	remove(fluxHelmReleaseResource, public, organizationsPublicMoveAgent, organizationReadyTimeout)
 	if public == "" {
 		return
 	}
@@ -583,7 +585,7 @@ func (p *organizationsProof) runPublic() error {
 	if err := pub.publish(); err != nil {
 		return err
 	}
-	for _, c := range pub.checks() {
+	for _, c := range slices.Concat(pub.checks(), pub.moveChecks()) {
 		v, err := c.verdict()
 		if err != nil {
 			return err

@@ -952,15 +952,36 @@ binary, which must be a static Linux executable: on macOS build one
   agent's tenant `agentlab-b · Public`, and her pick of it from the roster
   answers in a Session she created on it, through the host gateway of the
   proof's Slack surface. Without klaus-gateway the verdict is a `SKIP` that
-  says so.
+  says so;
+- the move (agent-manager's `move_agent`, giantswarm/agent-manager#531; on an
+  agent-manager before 4.2.0-rc.9 the three verdicts are a `SKIP` that names
+  that release): the admin creates the private agent
+  `agentlab-organizations-moved` in `agentlab-b`, and the admin and bob each
+  start a Session on it. The move's dry run (`to: public`) names the admin's
+  own Session and counts bob's, or states that other people's Sessions go
+  too where kagent does not let the admin count them. The move writes the
+  agent in the public namespace and deletes it from the organization
+  namespace, and alice starts a Session on it with `organization` and
+  `public: true`;
+- the admin moves it back (`to: private`), and alice cannot start a Session on
+  it. Once its HelmRelease and Agent are gone from the public namespace, her
+  start with `public: true` is tried again every 2 seconds until it is
+  `not_found`, for 2 minutes at most, and no attempt may start a Session.
+  kagent may still know the agent for a moment and refuse otherwise (in the
+  first live run, for about 2 seconds: `conflict: ... Agent does not have a
+  ready prepared revision`); the verdict names that window. Afterwards she
+  holds no live Session of it, as she lists her own. Without `public` her
+  start reads word for word as for an organization that does not exist;
+- bob's move of the agent is refused by the API server's dry run
+  (`forbidden`, nothing written): its HelmRelease is the same object
+  afterwards, and the public namespace holds none.
 
 The turns and the Slack start need the model's key: on the lab's placeholder
-key they are a `SKIP` that says so. `--skip-slack` leaves Slack out. The part
-leaves out the move of an agent back out of the public namespace, which
-agent-manager does not have yet. Every run removes what the part wrote in
-both namespaces of each organization (the public agent, the server, the
-public namespace's model, alice's agent), also the full proof, so a failed
-public part leaves nothing for the proof's rosters and listings to find.
+key they are a `SKIP` that says so. `--skip-slack` leaves Slack out. Every run
+removes what the part wrote in both namespaces of each organization (the
+public agent, the server, the moved agent, the public namespace's model,
+alice's agent), also the full proof, so a failed public part leaves nothing
+for the proof's rosters and listings to find.
 
 `organizations-test --part cleanup` runs the orphan cleanup check alone, creating the proof agents and a member-owned session directly through kagent without a model turn. The default run includes this check after all other organization checks. The former `--part erasure` spelling remains an alias. See the operator's [glossary](https://github.com/giantswarm/agent-platform-operator/blob/main/GLOSSARY.md) for the distinction between organization deletion and cleanup.
 
