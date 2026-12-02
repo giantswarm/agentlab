@@ -131,10 +131,11 @@ type organizationCondition struct {
 }
 
 // organizationState is what the proofs read of an organization: its
-// namespace and whether the operator reports it Ready for its current
-// generation.
+// namespace, its public namespace ("" while the operator reports none), and
+// whether the operator reports it Ready for its current generation.
 type organizationState struct {
 	name, namespace string
+	publicNamespace string
 	generation      int64
 	conditions      []organizationCondition
 	deleting        bool
@@ -142,17 +143,24 @@ type organizationState struct {
 
 // organizationStatus is the part of an Organization's status the lab reads:
 // one namespace per capability (organization-operator's kaas entry, the
-// operator's agentPlatform entry) and the conditions of every controller.
+// operator's agentPlatform entry), the Agent Platform's public namespace
+// (agent-platform-operator 0.7 on), and the conditions of every controller.
 type organizationStatus struct {
 	Namespaces []struct {
 		Name       string `json:"name"`
 		Capability string `json:"capability"`
 	} `json:"namespaces"`
+	Capabilities struct {
+		AgentPlatform struct {
+			PublicNamespace string `json:"publicNamespace"`
+		} `json:"agentPlatform"`
+	} `json:"capabilities"`
 	Conditions []organizationCondition `json:"conditions"`
 }
 
 // organizationStateFrom reads an Organization: the Agent Platform's
-// namespace from the agentPlatform entry of status.namespaces, the
+// namespace from the agentPlatform entry of status.namespaces, its public
+// namespace from status.capabilities.agentPlatform.publicNamespace, the
 // conditions from status.conditions.
 func organizationStateFrom(obj *unstructured.Unstructured) (organizationState, error) {
 	s := organizationState{name: obj.GetName(), generation: obj.GetGeneration(), deleting: obj.GetDeletionTimestamp() != nil}
@@ -173,6 +181,7 @@ func organizationStateFrom(obj *unstructured.Unstructured) (organizationState, e
 			s.namespace = ns.Name
 		}
 	}
+	s.publicNamespace = status.Capabilities.AgentPlatform.PublicNamespace
 	s.conditions = status.Conditions
 	return s, nil
 }

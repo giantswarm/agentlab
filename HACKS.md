@@ -1189,3 +1189,20 @@ so it holds across node restarts. Asking for a `containers.conf` edit would
 add a per-machine setup step and change every other container on the
 machine. `agentlab status` shows each node's `pids.current/pids.max`. On
 Docker the nodes have no limit and nothing changes.
+
+### U53. `agent-platform-values.yaml.tmpl`: muster may call the public part's MCP server fixture over plain http — ACCEPTED
+From muster 5.68.0-rc.1 (giantswarm/muster#1996; agent-platform 4.190.0-rc.2
+on) every call to an organization's `MCPServer` goes through a guarded
+outbound transport that refuses an address in the cluster and plain http
+unless the platform lists the host in `muster.outbound.privateHosts`.
+`organizations-test --part public` serves its MCP server fixture (the fake
+pro, anonymous, in a container on the `kind` network) to an organization's
+namespaces at the Service `agentlab-public-mcp` of the platform namespace,
+plain http, so muster would never connect to it. **Fix:** with
+`platform.organizations` on a chart from 4.190.0-rc.2 (`config.MusterOutboundChartFloor`;
+an older muster's closed schema refuses the key), the lab renders that one
+host into `muster.outbound.privateHosts`; the part refuses to start, naming
+the fix, when muster's `config.yaml` does not list it. The exception is the
+lab's own fixture Service: an organization's writer cannot list a host, and
+the rest of the guard stays on. A real destination would be served over
+https with a public address.

@@ -209,27 +209,33 @@ func (c organizationCheck) verdict() (organizationVerdict, error) {
 
 // OrganizationsTestOptions tunes the proof's Slack surface: the
 // klaus-gateway it runs on the host (klaus-gateway-test's GatewayImage and
-// GatewayBinary), or none.
+// GatewayBinary), or none. MCPFixtureBinary is the static Linux agentlab the
+// public part's MCP server fixture runs in a container ("" is this binary).
 type OrganizationsTestOptions struct {
 	GatewayImage, GatewayBinary string
 	Part                        string
 	SkipSlack                   bool
+	MCPFixtureBinary            string
 }
 
 // organizationsProof is one run's state.
 type organizationsProof struct {
 	cfg  *config.Config
 	opts OrganizationsTestOptions
-	// names are the two organizations, namespaces their namespaces.
-	names, namespaces [2]string
+	// names are the two organizations, namespaces their namespaces,
+	// publics their public namespaces as the operator reports them ("" from
+	// an operator before the 0.7 line).
+	names, namespaces, publics [2]string
 	// members are alice and bob, tokens their Dex tokens (the platform
 	// client's audiences), apis their kagent API clients.
 	members [2]*config.User
 	tokens  [2]string
 	apis    [2]*kagentAPI
 	admin   *config.User
-	// adminAPI is the admin's (cluster-admin) kagent API client.
-	adminAPI *kagentAPI
+	// adminToken is the admin's Dex token, adminAPI the admin's
+	// (cluster-admin) kagent API client.
+	adminToken string
+	adminAPI   *kagentAPI
 	// sessions are the member-owned Sessions cleanup must remove.
 	sessions                 [2][]string
 	verdicts                 []organizationVerdict
@@ -243,9 +249,12 @@ func OrganizationsTest(cfg *config.Config, opts OrganizationsTestOptions) error 
 		return err
 	}
 	opts.Part = part
+	// The public part's Slack check runs where the lab runs klaus-gateway or
+	// the run names one.
+	publicSlack := part == organizationPublicPart && publicSlackSkip(opts.SkipSlack, cfg.KlausGatewayEnabled(), opts.GatewayImage, opts.GatewayBinary) == ""
 	// The Slack half's gateway starts a thread's Session through muster: a
 	// binary that cannot verify muster would fail only at S3.
-	if part == "" && !opts.SkipSlack {
+	if (part == "" && !opts.SkipSlack) || publicSlack {
 		if err := refuseUntrustedHostGateway(cfg, opts.GatewayBinary); err != nil {
 			return err
 		}
@@ -280,6 +289,19 @@ func OrganizationsTest(cfg *config.Config, opts OrganizationsTestOptions) error 
 	if part == organizationAdminsPart {
 		return organizationAdminsTest(cfg)
 	}
+	if part == organizationPublicPart {
+		// The public part stands on the builds that keep and serve the
+		// public namespaces, refused by name before anything is written.
+		step("%s %s, %s %s or later: every organization's public namespace and the tools' public argument", agentPlatformOperator, OrganizationPublicOperatorFloor, agentManagerMCPServer, OrganizationPublicManagerFloor)
+		if err := checkPublicNamespacesServed(); err != nil {
+			return err
+		}
+		if publicSlack {
+			if err := checkPublicGateway(cfg, opts); err != nil {
+				return err
+			}
+		}
+	}
 	members, err := organizationsTestMembers(cfg)
 	if err != nil {
 		return err
@@ -304,6 +326,9 @@ func (p *organizationsProof) run() error {
 		return err
 	}
 	p.cleanupAgents()
+	if p.opts.Part == organizationPublicPart {
+		return p.runPublic()
+	}
 
 	for i, ns := range p.namespaces {
 		member := p.members[i]
@@ -439,6 +464,11 @@ func (p *organizationsProof) setUp() error {
 			return err
 		}
 		p.namespaces[i] = ns
+		state, err := readOrganization(name)
+		if err != nil {
+			return err
+		}
+		p.publics[i] = state.publicNamespace
 		if err := markProofOrganization(name); err != nil {
 			return err
 		}
@@ -465,6 +495,7 @@ func (p *organizationsProof) setUp() error {
 	if err != nil {
 		return err
 	}
+	p.adminToken = adminToken
 	p.adminAPI, err = dialKagentAPI(p.cfg, adminToken)
 	return err
 }
@@ -1462,18 +1493,23 @@ func credentialReadsSince(ns string, since time.Time) ([]string, error) {
 }
 
 // cleanupAgents removes the proof's agents in both organizations: their
-// HelmReleases, which take the Agents with them.
+// HelmReleases, which take the Agents with them; and what the public part
+// writes in both namespaces of each (removePublicFixtures), so that a failed
+// public part leaves nothing for the proof's rosters and listings to find.
 func (p *organizationsProof) cleanupAgents() {
 	gvr, err := gvrFor(fluxHelmReleaseResource)
 	if err != nil {
 		note("cleanup: %v", err)
 		return
 	}
+	for i := range p.names {
+		removePublicFixtures(p.namespaces[i], p.publics[i])
+	}
 	for _, ns := range p.namespaces {
 		if ns == "" {
 			continue
 		}
-		for _, name := range []string{organizationsTestAgent, organizationsTestCrossAgent, organizationsTestToolAgent} {
+		for _, name := range []string{organizationsTestAgent, organizationsTestCrossAgent, organizationsTestToolAgent, organizationsPublicToolsAgent} {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*organizationReadyTimeout)
 			if err := deleteObject(ctx, gvr, ns, name, organizationReadyTimeout); err != nil {
 				note("cleanup: %v", err)

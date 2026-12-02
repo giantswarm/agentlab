@@ -173,8 +173,12 @@ type proFakeCall struct {
 }
 
 // proFake is the fake's state: the fixture and the calls it answered.
+// anonymous answers a request without a bearer, as an organization
+// namespace's MCP server is called: muster gives a server outside its own
+// namespace no identity (organizationstest_public.go).
 type proFake struct {
-	items []proBoardItem
+	items     []proBoardItem
+	anonymous bool
 
 	mu    sync.Mutex
 	calls []proFakeCall
@@ -182,9 +186,11 @@ type proFake struct {
 
 func newProFake() *proFake { return &proFake{items: proFakeItems()} }
 
-// ServeFakePro serves the fake pro on addr until ctx ends.
-func ServeFakePro(ctx context.Context, addr string) error {
+// ServeFakePro serves the fake pro on addr until ctx ends; anonymous answers
+// requests without a bearer too.
+func ServeFakePro(ctx context.Context, addr string, anonymous bool) error {
 	f := newProFake()
+	f.anonymous = anonymous
 	srv := &http.Server{Addr: addr, Handler: f.handler(), ReadHeaderTimeout: 10 * time.Second}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -236,7 +242,8 @@ const proFakeProtocolVersion = "2025-06-18"
 
 // serveMCP answers one Streamable HTTP POST. Without a bearer the answer is
 // 401, as pro's is: muster forwards the person's token on every call
-// (auth.forwardToken), so a token-less request is muster's probe.
+// (auth.forwardToken), so a token-less request is muster's probe. An
+// anonymous fake answers it, and records its calls without a caller.
 func (f *proFake) serveMCP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		// No server-to-client stream and no session to end.
@@ -245,7 +252,7 @@ func (f *proFake) serveMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caller, ok := bearerEmail(r.Header.Get("Authorization"))
-	if !ok {
+	if !ok && !f.anonymous {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="agentlab-pro-fake"`)
 		http.Error(w, "a bearer token is required", http.StatusUnauthorized)
 		return

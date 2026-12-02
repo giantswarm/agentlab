@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -75,6 +76,23 @@ type musterTenancy struct {
 			} `json:"server"`
 		} `json:"oauth"`
 	} `json:"aggregator"`
+	// Outbound carries the hosts of organizations' MCPServer destinations in
+	// the cluster that muster's outbound guard lets it call over plain http
+	// (muster 5.68.0-rc.1 on).
+	Outbound struct {
+		PrivateHosts []string `json:"privateHosts"`
+	} `json:"outbound"`
+}
+
+// privateHostProblem words why muster refuses an organization's MCPServer at
+// host, a Service of the cluster over plain http, "" when it does not: the
+// host is not in outbound.privateHosts, which muster reads when it starts.
+func (t musterTenancy) privateHostProblem(host string) string {
+	if slices.Contains(t.Outbound.PrivateHosts, host) {
+		return ""
+	}
+	return fmt.Sprintf("muster's outbound.privateHosts %v does not list %s: muster calls an organization's MCPServer through its outbound guard, which refuses a Service of the cluster over plain http unless the platform lists its host (muster 5.68.0-rc.1 on). The lab lists it with platform.organizations on agent-platform %s or later (HACKS.md U53): `agentlab platform`, which rolls muster",
+		t.Outbound.PrivateHosts, host, config.MusterOutboundChartFloor)
 }
 
 // selfSignInProblem words what keeps muster from registering itself with
