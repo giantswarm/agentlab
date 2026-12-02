@@ -462,8 +462,10 @@ agent-manager finds an organization's namespace itself, in the
   they act on the installation's own models, for a cluster admin.
 - The agent and session tools take `organization` for an organization's
   agents, `organization` with `cluster` for an agent on a workload cluster,
-  and `namespace` only for the installation's own platform namespace
-  (`kagent`). An organization's namespace as `namespace` is refused as
+  and `namespace` only for the installation's own platform namespaces
+  (`kagent`, and `public-agents` where the chart has it; `agentlab turn`
+  passes the namespace of the Agent it starts, so it cannot start an
+  organization's agent). An organization's namespace as `namespace` is refused as
   `invalid_request`, naming the organization to pass to a caller with a
   right in it; `organization` with `namespace` and no `cluster` is refused
   as `invalid_request`.
