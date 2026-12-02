@@ -73,8 +73,10 @@ func organizationProofPart(part string) (string, error) {
 		return organizationCredentialsPart, nil
 	case organizationAdminsPart:
 		return organizationAdminsPart, nil
+	case organizationPublicPart:
+		return organizationPublicPart, nil
 	default:
-		return "", fmt.Errorf("unknown organizations proof part %q: use cleanup, credentials or admins, or omit --part", part)
+		return "", fmt.Errorf("unknown organizations proof part %q: use cleanup, credentials, admins or public, or omit --part", part)
 	}
 }
 

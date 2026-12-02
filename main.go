@@ -204,6 +204,7 @@ func slackFakeCmd() *cobra.Command {
 // network, where muster reaches it: plumbing, hidden, never typed by a person.
 func proFakeCmd() *cobra.Command {
 	var listen string
+	var anonymous bool
 	cmd := &cobra.Command{
 		Use:    "pro-fake",
 		Short:  "Serve roadmap-test's fake pro, a fixture board over MCP (run by the proof, in a container)",
@@ -212,10 +213,11 @@ func proFakeCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return lab.ServeFakePro(ctx, listen)
+			return lab.ServeFakePro(ctx, listen, anonymous)
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", "0.0.0.0:8080", "address to serve the fake pro on")
+	cmd.Flags().BoolVar(&anonymous, "anonymous", false, "answer requests without a bearer too: organizations-test's public part serves it as an organization namespace's MCP server, which muster calls with no identity")
 	return cmd
 }
 
@@ -2355,7 +2357,8 @@ func organizationsTestCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.GatewayImage, "gateway-image", "", "the klaus-gateway image the Slack steps run on the host network (on macOS the kind network, HACKS.md U35; default: the release the lab's meta chart runs as its klaus-gateway component); the steps need one with giantswarm/klaus-gateway#486, 4.10.0 or later")
 	cmd.Flags().StringVar(&opts.GatewayBinary, "gateway-binary", "", "a local klaus-gateway build to run instead of the image")
 	cmd.Flags().BoolVar(&opts.SkipSlack, "skip-slack", false, "leave out the Slack surface (klaus-gateway on the host): its lines read SKIP")
-	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part: cleanup (erasure is an alias) or credentials (an organization admin's model without a key through muster, what each MCP client generation is answered, the save through agent-manager's credential API as a pull request opened as the person with the Secret SOPS-encrypted, Flux applying and decrypting it, the organization's erasure, and a tenant MCP server's sign-in attributed to its key; each missing prerequisite a SKIP naming its fix) or admins (an organization's admins are its spec.admins: create_organization writes them and no RoleBinding, agent-platform-operator binds them to agent-platform:admin and follows a change or an empty list through update_organization; nobody else binds agent-platform:admin, add_organization_member refuses the admin role, a person without create on Organizations is refused create_organization, nothing written, and nobody switches an organization's Agent Platform off); without --part the run is the organizations proof itself (the members' agents, every surface, the cross-organization tests and the management-cluster profile, the cleanup check included) and runs neither the credentials part nor the admins part")
+	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part: cleanup (erasure is an alias) or credentials (an organization admin's model without a key through muster, what each MCP client generation is answered, the save through agent-manager's credential API as a pull request opened as the person with the Secret SOPS-encrypted, Flux applying and decrypting it, the organization's erasure, and a tenant MCP server's sign-in attributed to its key; each missing prerequisite a SKIP naming its fix) or admins (an organization's admins are its spec.admins: create_organization writes them and no RoleBinding, agent-platform-operator binds them to agent-platform:admin and follows a change or an empty list through update_organization; nobody else binds agent-platform:admin, add_organization_member refuses the admin role, a person without create on Organizations is refused create_organization, nothing written, and nobody switches an organization's Agent Platform off) or public (each organization's public namespace: both namespaces labelled and the operator's everyone binding; a member of agentlab-a, who is no member of agentlab-b, lists agentlab-b's public agent with list_agents and public: true, starts a Session on it with organization and public: true, sees its public MCP server through muster, and an agent of agentlab-a whose toolset names that server calls it as the member; an editor of agentlab-b cannot publish; an empty public namespace is named nowhere; where the organizations run in mode commit, a public write lands under <content path>/public; with klaus-gateway the member's Slack start of the public agent; needs agent-platform-operator "+lab.OrganizationPublicOperatorFloor+" and agent-manager "+lab.OrganizationPublicManagerFloor+" or later, and klaus-gateway "+lab.OrganizationPublicGatewayFloor+" or later for Slack); without --part the run is the organizations proof itself (the members' agents, every surface, the cross-organization tests and the management-cluster profile, the cleanup check included) and runs none of the parts")
+	cmd.Flags().StringVar(&opts.MCPFixtureBinary, "mcp-fixture-binary", "", "the static Linux agentlab the public part's MCP server fixture container runs on the kind network (default: this binary; on macOS build one with `GOOS=linux CGO_ENABLED=0 go build`)")
 	return cmd
 }
 

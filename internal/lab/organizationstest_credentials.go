@@ -369,7 +369,7 @@ func (p *credentialsProof) readPrerequisites() error {
 		return err
 	}
 	p.pre.outputSchema = described.OutputSchema
-	p.pre.grant = p.grantProblem()
+	p.pre.grant = githubGrantProblem(p.cfg, p.admin)
 	modern, err := dialMusterMCP(ctx, p.cfg, p.adminToken, musterMCPOptions{name: "agentlab-credentials-probe", protocol: mcp.ProtocolVersion20260728})
 	if err != nil {
 		return err
@@ -389,19 +389,20 @@ func (p *credentialsProof) readPrerequisites() error {
 	return nil
 }
 
-// grantProblem is "" while the admin holds their grant of the workspaces'
-// github instance App, which agent-manager's commit runs on, else why not.
-func (p *credentialsProof) grantProblem() string {
-	person, err := openWorkspacePerson(p.cfg, p.admin)
+// githubGrantProblem is "" while the person holds their grant of the
+// workspaces' github instance App, which agent-manager's commit runs on,
+// else why not.
+func githubGrantProblem(cfg *config.Config, user *config.User) string {
+	person, err := openWorkspacePerson(cfg, user)
 	if err != nil {
-		return fmt.Sprintf("%s's grant of the %s instance App cannot be read (%v): commit mode runs on it", p.admin.Email, config.WorkspaceProviderGitHub, err)
+		return fmt.Sprintf("%s's grant of the %s instance App cannot be read (%v): commit mode runs on it", user.Email, config.WorkspaceProviderGitHub, err)
 	}
 	status, err := person.providerStatus(config.WorkspaceProviderGitHub)
 	if err != nil {
-		return fmt.Sprintf("%s's grant of the %s instance App cannot be read (%v): commit mode runs on it", p.admin.Email, config.WorkspaceProviderGitHub, err)
+		return fmt.Sprintf("%s's grant of the %s instance App cannot be read (%v): commit mode runs on it", user.Email, config.WorkspaceProviderGitHub, err)
 	}
 	if !status.Connected {
-		return fmt.Sprintf("%s has not granted the %s instance App in muster: open muster's sign-in link for it once (core_auth_login, or `agentlab workspaces-test --part git`), then run again", p.admin.Email, config.WorkspaceProviderGitHub)
+		return fmt.Sprintf("%s has not granted the %s instance App in muster: open muster's sign-in link for it once (core_auth_login, or `agentlab workspaces-test --part git`), then run again", user.Email, config.WorkspaceProviderGitHub)
 	}
 	return ""
 }

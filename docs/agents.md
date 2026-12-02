@@ -852,6 +852,94 @@ outsider. The verdicts:
 A successful run deletes both organizations. A failed run keeps them for
 diagnosis, and the next run deletes them first.
 
+### The public part
+
+`organizations-test --part public` proves that an organization shares
+agents and MCP servers with every person on the installation through its
+public namespace (giantswarm/giantswarm#39646, the organization-sharing
+plan). agent-platform-operator keeps it beside the organization namespace
+from its 0.7 line, reports it in
+`status.capabilities.agentPlatform.publicNamespace` and binds the
+installation's "everyone" (`tenants.platform.users`, `system:authenticated`
+by default) there to `agent-platform:platform-user` (RoleBinding
+`agent-platform:everyone`). agent-manager's tools reach it with `public: true`
+from 4.2.0-rc.3. The part refuses, by name and version, an
+agent-platform-operator before 0.7.0-rc.1 or an agent-manager before
+4.2.0-rc.3: agent-platform runs the operator's 0.7 line from 4.190.0-rc.8
+(`agentlab configure --chart-version`), and a `platform.valuesFiles` overlay
+admits the agent-manager release candidate (`gitops.prereleases`, or
+`components.agent-manager.versionRange`). A dev build or a local build is
+left to the run.
+
+The part keeps the proof's organizations and members: alice is a member of
+`agentlab-a` and no member of `agentlab-b`, bob an editor of `agentlab-b`.
+`agentlab-b`'s admin (the lab's admin, by `platform-admins` in `spec.admins`)
+publishes in its public namespace: the organization's model, the agent
+`agentlab-organizations-public` through `create_agent` with `public: true`,
+and the MCP server `agentlab-public-mcp`, which is also in `agentlab-b`'s
+organization namespace. The server is agentlab's fake pro (a fixed board) in a
+container on the `kind` network, answering without a bearer: muster gives a
+server outside its own namespace no identity. The container runs the agentlab
+binary, which must be a static Linux executable: on macOS build one
+(`GOOS=linux CGO_ENABLED=0 go build -o agentlab-linux .`) and pass it with
+`--mcp-fixture-binary`. The verdicts:
+
+- each organization has its organization namespace and its public namespace,
+  both labelled with the organization's name and UID, and only the public one
+  with `agent-platform.giantswarm.io/space: public`; the public one has the
+  operator's `agent-platform:everyone`, to `agent-platform:platform-user` with
+  at least one subject, and access reviews as alice allow listing agents and
+  creating sessions in `agentlab-b`'s public namespace and deny listing agents
+  in its organization namespace;
+- bob, an editor of `agentlab-b`, cannot publish: his agent's create in its
+  public namespace answers 403, while his create in its organization
+  namespace and the admin's create in the public namespace are admitted (dry
+  runs); his `create_agent` with `organization: agentlab-b` and `public: true`
+  is refused with nothing written, while the admin's is admitted (dry runs);
+- alice's `list_agents` with `public: true` lists `agentlab-b`'s public agent
+  with `organization: agentlab-b` and `public: true`, and names its public
+  namespace under `publicNamespaces`;
+- the same listing names `agentlab-a`'s public namespace nowhere: alice may
+  list agents there, and it holds no agent and no muster `MCPServer`;
+  `agentlab-b`'s is named;
+- alice's `start_session` of the public agent without `public` reads word for
+  word as for an organization that does not exist (`not_found`); with
+  `organization: agentlab-b` and `public: true` it answers `public: true` and
+  a Session on the public agent that alice created, Ready;
+- a turn of that Session answers (kagent API);
+- muster lists alice `agentlab-b`'s public server and not the same server of
+  its organization namespace, which bob lists;
+- alice's agent `agentlab-organizations-public-tools` in `agentlab-a`, whose
+  toolset is `server:<agentlab-b's public namespace>/agentlab-public-mcp`:
+  under that toolset (`X-Muster-Toolset`, the header the agent's runtime
+  sends) alice's catalogue holds the server's `list_issues`, its call reaches
+  the fixture, and muster logs the call under alice's subject; under the
+  toolset that names the server of `agentlab-b`'s organization namespace the
+  call is refused for alice and answered for bob;
+- a turn on alice's agent calls the public server: the fixture records the
+  call, and muster accepts alice's credential and logs the turn's calls under
+  her subject;
+- where agent-manager runs the organizations in mode commit (as for [The
+  credentials part](#the-credentials-part)), the admin's `create_agent` with
+  `public: true` in mode commit opens a pull request whose files are all under
+  `<content path>/public`, and the content path's kustomization file on its
+  branch does not list `public`; nothing is live, and the part closes the pull
+  request. The proof's organizations are applied live, so their content path
+  has no kustomization file in git until a person adds one: agent-manager then
+  refuses the public write (`conflict`), as it must, and the verdict is a
+  `SKIP` that names the file to add;
+- with klaus-gateway (4.21.0-rc.3 or later, refused by name below it), alice's
+  Slack roster names the public agent's tenant `agentlab-b · Public`, and her
+  pick of it from the roster answers in a Session she created on it.
+
+The turns and the Slack start need the model's key: on the lab's placeholder
+key they are a `SKIP` that says so. `--skip-slack` leaves Slack out. The part
+leaves out the move of an agent back out of the public namespace, which
+agent-manager does not have yet. Every run removes what the part wrote in
+both namespaces of each organization (the public agent, the server, the
+public namespace's model, alice's agent), also the full proof, so a failed
+public part leaves nothing for the proof's rosters and listings to find.
+
 `organizations-test --part cleanup` runs the orphan cleanup check alone, creating the proof agents and a member-owned session directly through kagent without a model turn. The default run includes this check after all other organization checks. The former `--part erasure` spelling remains an alias. See the operator's [glossary](https://github.com/giantswarm/agent-platform-operator/blob/main/GLOSSARY.md) for the distinction between organization deletion and cleanup.
 
 The report prints one `PASS` or `SKIP` line per verdict, `[surface]
