@@ -245,8 +245,8 @@ github.com/giantswarm/selfupdate-cosign v0.3.30 h1:7wv5tls/7UBv1vbtEUbFtLgx+kKWS
 github.com/giantswarm/selfupdate-cosign v0.3.30/go.mod h1:aqZcrB1siDoxywXXOjr82nPlADx6Grac+PxtKPNFlNw=
 github.com/giantswarm/telemetrydeck-go v0.3.19 h1:8YnYHVhbFbU+lmE+fz+XA+4Fc/Aask+mrO80girm284=
 github.com/giantswarm/telemetrydeck-go v0.3.19/go.mod h1:BitlH7nTrQmWvVEtnAa8pNM+FjI0+9S7JA9tl1PVvzo=
-github.com/giantswarm/vm-manager v0.30.0-rc.24 h1:sRwS9fveszQ/wzEtrMVJXx+SqEQkaOwL+tvmXfGGSbk=
-github.com/giantswarm/vm-manager v0.30.0-rc.24/go.mod h1:r5rU2TqYdMGAzOSRzBCnGSJjvw1oSl/bmMepGmXhJJw=
+github.com/giantswarm/vm-manager v0.30.0-rc.26 h1:4AnkdWSyYoiwNLwz54w4zJaWCcL9UOFqKpYqmmV2Zvg=
+github.com/giantswarm/vm-manager v0.30.0-rc.26/go.mod h1:es7Yv3p9CVgSoTxGa5MLNgviGS5Y2C1v4NrUdUJbdIg=
 github.com/go-chi/chi/v5 v5.5.0 h1:xdKQ1dJmVJsmgahrXSKhUx8NyVPzpwdlyrrQFpMPJgg=
 github.com/go-chi/chi/v5 v5.5.0/go.mod h1:d1IG7GtKPSjPyBP365PH8sAGVHk3qfB/IhjFNRH1wWM=
 github.com/go-errors/errors v1.5.1 h1:ZwEMSLRCapFLflTpT7NKaAc7ukJ8ZPEjzlxt8rPN8bk=
@@ -558,8 +558,8 @@ github.com/shibumi/go-pathspec v1.3.0 h1:QUyMZhFo0Md5B8zV8x2tesohbb5kfbpTi9rBnKh
 github.com/shibumi/go-pathspec v1.3.0/go.mod h1:Xutfslp817l2I1cZvgcfeMQJG5QnU2lh5tVaaMCl3jE=
 github.com/shopspring/decimal v1.4.0 h1:bxl37RwXBklmTi0C79JfXCEBD1cqqHt0bbgBAGFp81k=
 github.com/shopspring/decimal v1.4.0/go.mod h1:gawqmDU56v4yIKSwfBSFip1HdCCXN8/+DMd9qYNcwME=
-github.com/sigstore/protobuf-specs v0.5.3-0.20261112181914-a84bc5ff572a h1:5XG2LytaPWuYUctAEGtTPchXcqXs5VTa4RbJgVFaq4A=
-github.com/sigstore/protobuf-specs v0.5.3-0.20261112181914-a84bc5ff572a/go.mod h1:1QTwiRx4i1dbHGub43GV+0G/Y1rZdlyJDxPmJ+6RUOk=
+github.com/sigstore/protobuf-specs v0.5.3-0.20261201151814-278083dcdefb h1:L/bW4gOMU3wiLV+wJ5K3jxKbgnH6Hi63c15ZW/74j7k=
+github.com/sigstore/protobuf-specs v0.5.3-0.20261201151814-278083dcdefb/go.mod h1:1QTwiRx4i1dbHGub43GV+0G/Y1rZdlyJDxPmJ+6RUOk=
 github.com/sigstore/rekor v1.6.1 h1:0qndwuY1mrrNGN9JvAtPbcMqL42YXnYgFr6a/4wS7U0=
 github.com/sigstore/rekor v1.6.1/go.mod h1:JTZYcdkYReTReOTMyyFaAToFcFrXy+zOfa/csix8jgM=
 github.com/sigstore/rekor-tiles/v2 v2.4.2 h1:Qvt1L8oWkQpAK5lr8QnKuE0JYnA44kMWUvXl4hhxD+I=
