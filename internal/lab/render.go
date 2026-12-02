@@ -46,6 +46,7 @@ type tmplData struct {
 	KubernetesClientSecret,
 	AgentPlatformClientID,
 	AgentPlatformClientSecret string
+	BackstageClientID, BackstageClientSecret string
 	// ModelManagerEnabled mirrors cfg.ModelManagerEnabled(); Backends is
 	// platform.modelManager.backends (the first is model-manager's default
 	// backend) and Endpoints the URL model-manager dials for each of them
@@ -108,14 +109,20 @@ type tmplData struct {
 	// published artifact. VMManagerReleaseTimeout is the component release's
 	// spec.timeout, sized from the guest image the pod downloads
 	// (vmmanagerguestimage.go); empty keeps Flux's default.
+	// VMManagerNetworkPolicy is the chart's networkPolicy block where the
+	// chart takes it (vmmanagerpolicy.go), nil otherwise.
 	VMManagerEnabled        bool
 	VMManagerGuestImage     *vmManagerGuestImage
 	VMManagerReleaseTimeout string
+	VMManagerNetworkPolicy  *vmManagerNetworkPolicy
 	// KlausGatewayEnabled turns the chart's klaus-gateway component on
 	// (klausgateway.go); KlausGateway carries the names and URLs its
 	// `klausGateway:` block needs.
 	KlausGatewayEnabled bool
 	KlausGateway        klausGatewayValues
+	// A2AEntry is the A2A server's entry for outside applications
+	// (a2aentry.go), nil while platform.klausGateway.a2aEntry is off.
+	A2AEntry *a2aEntryValues
 	// DevctlEnabled adds the github instance's App to the workspace-manager
 	// registration's providerApps beside its pin, the grant devctl's MCP
 	// server takes (devctl.go).
@@ -123,6 +130,13 @@ type tmplData struct {
 	// RefusalNotices mirrors cfg.RefusalNoticesChart(): the chart takes the
 	// `klausGateway.refusals` block, whose interval the lab shortens.
 	RefusalNotices bool
+	// KubernetesAudiences mirrors cfg.KubernetesAudiencesChart(): the chart
+	// takes global.identity.kubernetes.audiences.
+	KubernetesAudiences bool
+	// MusterPrivateHosts are the hosts of organizations' MCPServer
+	// destinations in the cluster that muster may call over plain http
+	// (muster.outbound.privateHosts, musterPrivateHosts).
+	MusterPrivateHosts []string
 	// ClusterManagerEnabled mirrors cfg.ClusterManagerEnabled(): the chart's
 	// cluster-manager component on, because platform.devImages names its
 	// image — the roster block renders then, with its patches.
@@ -333,6 +347,10 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		labCA = strings.TrimRight(string(raw), "\n")
 	}
 	workspaceProviders := workspaceProvidersFor(cfg)
+	a2aEntry, err := a2aEntryValuesFor(cfg, a2aEntryStaffConnectors(gitHubSignInValuesFor(cfg)))
+	if err != nil {
+		return nil, err
+	}
 	workspacesChart := workspacesChartFor(cfg)
 	return &tmplData{
 		Config:                       cfg,
@@ -370,7 +388,10 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		KlausGatewayEnabled:          cfg.KlausGatewayEnabled(),
 		DevctlEnabled:                cfg.DevctlEnabled(),
 		RefusalNotices:               cfg.RefusalNoticesChart(),
+		KubernetesAudiences:          cfg.KubernetesAudiencesChart(),
+		MusterPrivateHosts:           musterPrivateHosts(cfg),
 		KlausGateway:                 klausGatewayValuesFor(cfg),
+		A2AEntry:                     a2aEntry,
 		ClusterManagerEnabled:        cfg.ClusterManagerEnabled() || cfg.Platform.ManagerGitHubProof,
 		AgentgatewayDevImage:         agentgatewayDevImage(cfg),
 		ServingEnabled:               cfg.ServingEnabled(),
@@ -406,6 +427,8 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		KubernetesClientSecret:       config.KubernetesClientSecret,
 		AgentPlatformClientID:        config.AgentPlatformClientID,
 		AgentPlatformClientSecret:    config.AgentPlatformClientSecret,
+		BackstageClientID:            config.BackstageClientID,
+		BackstageClientSecret:        config.BackstageClientSecret,
 	}, nil
 }
 
@@ -536,7 +559,11 @@ func renderTemplate(cfg *config.Config, name string, mutate func(*tmplData)) ([]
 			return nil, err
 		}
 	}
-	return executeTemplate(name, data)
+	out, err := executeTemplate(name, data)
+	if err != nil || name != platformValuesTemplate || data.A2AEntry == nil {
+		return out, err
+	}
+	return mergeA2AEntryValues(out, data.A2AEntry.PlatformValues)
 }
 
 // executeTemplate renders one embedded template with the data as it is.
@@ -571,6 +598,7 @@ var manifests = map[string]struct {
 	"observability-route.yaml.tmpl":          {out: "observability-route.yaml"},
 	"demo-workflow.yaml.tmpl":                {out: "demo-workflow.yaml"},
 	"oauth-fixture.yaml.tmpl":                {out: "oauth-fixture.yaml"},
+	a2aEntryTemplate:                         {out: "a2a-entry.yaml"},
 	"github-mcp.yaml.tmpl":                   {out: "github-mcp.yaml"},
 	"extra-models.yaml.tmpl":                 {out: "extra-models.yaml"},
 	platformModelsTemplate:                   {out: "platform-models.yaml"},

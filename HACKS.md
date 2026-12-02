@@ -796,15 +796,35 @@ construction: an installation's edge serves a publicly trusted certificate.
 the image on the host's network. Docker Desktop leaves host networking off by
 default, so the Mac has no route to the container's loopback ports and the
 readiness probe times out with an empty log; a darwin build of the gateway
-cannot verify the lab CA either (`SSL_CERT_FILE` is not read on macOS, and the
-system verifier calls the lab certificate not standards compliant). **Fix:**
+cannot verify the lab CA either: `SSL_CERT_FILE` is not read on macOS (a
+module whose `go` directive is below 1.27), so it verifies against the system
+trust store. (The system verifier's "not standards compliant" seen on
+2026-10-19 was a leaf valid for 825 days and two hours, which `certs.go`
+mints within the cap since 1936eeb.) The proofs whose gateway calls muster
+refuse such a binary before they start unless the lab CA is in the system
+trust store (`hostGatewayTrustProblem`). **Fix:**
 on darwin, with the image, the container joins the `kind` network, its two
 ports are published on 127.0.0.1, `--add-host` names the edge's and muster's
 public hostnames as the node's address, the target and muster are the edge's
 NodePort (`config.GatewayNodePort`) under those names (TLS verifies as on the
-host), and the fake Slack Web API is `host.docker.internal`. Linux keeps the
-host network. The bridged shape is `organizations-test`'s only; `klaus-gateway-test`
-is unchanged.
+host), the fake Slack Web API is `host.docker.internal`, and the gateway's
+kubeconfig names the API server as the control-plane node's port 6443 on that
+network (U52). Linux keeps the host network. The bridged shape is
+`organizations-test`'s only; `klaus-gateway-test` is unchanged.
+
+### U52. `organizationstest_slack.go`: the Slack part's gateway reads the API server with the lab's admin kubeconfig — ACCEPTED
+klaus-gateway names an organization's tenant by the label
+`agent-platform.giantswarm.io/organization` on the organization's namespace,
+which it lists and watches through the API server (`pkg/orgnamespaces`);
+without a Kubernetes client it writes `namespace <namespace>`, and the
+proof's S1, S2 and S4 fail. On an installation the gateway's ServiceAccount
+gives it that access. **Fix:** the proof gives its gateway the lab's admin
+kubeconfig in each shape, explicitly also to a binary (never the environment
+agentlab runs in): as it is on the host, and with its server moved to the
+control-plane node on the `kind` network (U35). Lab-only: the admin
+kubeconfig is more than the ServiceAccount has; a narrower credential is not
+worth a ServiceAccount and a token per run while the proof judges the
+wording, not the gateway's RBAC.
 
 ### U36. `organizationstest_slack.go`: an allowed collaborator sends again after the replay note — BLOCKED UPSTREAM
 After the thread's person allows a collaborator who may not use the thread's
@@ -1146,8 +1166,8 @@ On an SELinux-enforcing host (Fedora) under a rootful engine (Podman through
 `sudo`), a container's process may not read or execute a bind-mounted file
 labelled `user_home_t`, and every lab container bind-mounts one: the fakes
 (the skill host, the fake Slack Web API, the mockllm) run agentlab's own binary
-from the user's home, beekeeper and klaus-gateway mount a run directory and
-the lab CA. The container exits at once and the step that started it stops with no
+from the user's home, klaus-gateway mounts a run directory and the lab CA.
+The container exits at once and the step that started it stops with no
 log. **Fix:** `dockerRun` passes `--security-opt label=disable` to every
 `docker run`. Relabelling (`:z`) would change the user's own files and is
 undone by the next `self-update`; the lab's containers are throwaway
@@ -1169,3 +1189,20 @@ so it holds across node restarts. Asking for a `containers.conf` edit would
 add a per-machine setup step and change every other container on the
 machine. `agentlab status` shows each node's `pids.current/pids.max`. On
 Docker the nodes have no limit and nothing changes.
+
+### U53. `agent-platform-values.yaml.tmpl`: muster may call the public part's MCP server fixture over plain http — ACCEPTED
+From muster 5.68.0-rc.1 (giantswarm/muster#1996; agent-platform 4.190.0-rc.2
+on) every call to an organization's `MCPServer` goes through a guarded
+outbound transport that refuses an address in the cluster and plain http
+unless the platform lists the host in `muster.outbound.privateHosts`.
+`organizations-test --part public` serves its MCP server fixture (the fake
+pro, anonymous, in a container on the `kind` network) to an organization's
+namespaces at the Service `agentlab-public-mcp` of the platform namespace,
+plain http, so muster would never connect to it. **Fix:** with
+`platform.organizations` on a chart from 4.190.0-rc.2 (`config.MusterOutboundChartFloor`;
+an older muster's closed schema refuses the key), the lab renders that one
+host into `muster.outbound.privateHosts`; the part refuses to start, naming
+the fix, when muster's `config.yaml` does not list it. The exception is the
+lab's own fixture Service: an organization's writer cannot list a host, and
+the rest of the guard stays on. A real destination would be served over
+https with a public address.

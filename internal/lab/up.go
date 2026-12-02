@@ -316,6 +316,9 @@ func ApplyDex(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	if err := ensureA2AEntryDexCA(cfg); err != nil {
+		return err
+	}
 	stamped, _, err := renderManifestWith(cfg, "dex.yaml.tmpl", func(d *tmplData) { d.GitHubSignIn = signIn })
 	if err != nil {
 		return err

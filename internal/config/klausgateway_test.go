@@ -46,3 +46,24 @@ func TestDevImagesKnowKlausGateway(t *testing.T) {
 		t.Fatalf("klaus-gateway must be a devImages target with the component on: %v", err)
 	}
 }
+
+// TestA2AEntryNeedsTheChartFloor: the key on a chart below the floor is
+// refused instead of being ignored.
+func TestA2AEntryNeedsTheChartFloor(t *testing.T) {
+	cfg := Default()
+	cfg.Platform.KlausGateway.Enabled = true
+	cfg.Platform.KlausGateway.A2AEntry = true
+	cfg.Platform.ChartVersion = A2AEntryChartFloor.String()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("the floor itself: %v", err)
+	}
+	// The stable 4.187.0 was promoted from a candidate before the entry.
+	cfg.Platform.ChartVersion = "4.187.0"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), A2AEntryChartFloor.String()) {
+		t.Fatalf("4.187.0: want the refusal naming the floor, got %v", err)
+	}
+	cfg.Platform.ChartVersion = "4.186.0"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "platform.klausGateway.a2aEntry requires agent-platform "+A2AEntryChartFloor.String()) {
+		t.Fatalf("want the refusal naming the floor, got %v", err)
+	}
+}

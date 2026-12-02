@@ -30,22 +30,22 @@ func TestEnsureTenantUsers(t *testing.T) {
 }
 
 // Organizations are on by default and take effect only with the agents
-// runtime on a chart that carries agentPlatformOrganizations; below the
+// runtime on a chart that runs them on the Organization kind; below the
 // floor the reason names the floor and the chart.
 func TestOrganizationsEnabled(t *testing.T) {
 	cfg := Default()
-	cfg.Platform.ChartVersion = "4.175.0-rc.9"
+	cfg.Platform.ChartVersion = OrganizationKindChartFloor.String()
 	if !cfg.OrganizationsEnabled() || cfg.OrganizationsInactive() != "" {
-		t.Errorf("default on 4.175.0-rc.9: enabled=%v inactive=%q", cfg.OrganizationsEnabled(), cfg.OrganizationsInactive())
+		t.Errorf("default on %s: enabled=%v inactive=%q", OrganizationKindChartFloor, cfg.OrganizationsEnabled(), cfg.OrganizationsInactive())
 	}
-	cfg.Platform.ChartVersion = "4.174.0"
+	cfg.Platform.ChartVersion = "4.186.0"
 	if cfg.OrganizationsEnabled() {
-		t.Error("on 4.174.0, before agentPlatformOrganizations: enabled")
+		t.Error("on 4.186.0, before the Organization kind: enabled")
 	}
-	if why := cfg.OrganizationsInactive(); !strings.Contains(why, OrganizationsChartFloor.String()) || !strings.Contains(why, "4.174.0") {
+	if why := cfg.OrganizationsInactive(); !strings.Contains(why, OrganizationKindChartFloor.String()) || !strings.Contains(why, "4.186.0") {
 		t.Errorf("the reason below the floor: %q", why)
 	}
-	cfg.Platform.ChartVersion = "4.175.0-rc.9"
+	cfg.Platform.ChartVersion = OrganizationKindChartFloor.String()
 	cfg.Platform.Agents = false
 	if cfg.OrganizationsEnabled() || !strings.Contains(cfg.OrganizationsInactive(), "platform.agents") {
 		t.Errorf("without agents: enabled=%v inactive=%q", cfg.OrganizationsEnabled(), cfg.OrganizationsInactive())

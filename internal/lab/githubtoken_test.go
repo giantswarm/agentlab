@@ -294,7 +294,7 @@ func TestDeploymentSetsEnv(t *testing.T) {
 }
 
 // gitHubTokenTestSource is a reference of the form githubToken.source takes;
-// nothing resolves it, the fake secret tooling stands in.
+// nothing resolves it, the fake source reader stands in.
 const gitHubTokenTestSource = "op://lab/github-token/credential" // #nosec G101 -- a reference, not a credential
 
 // TestEnsureGitHubTokenSecretsFromSource: a recorded source is read and

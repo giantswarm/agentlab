@@ -29,8 +29,9 @@ import (
 
 // The organizations proof (giantswarm/agentlab#1149, the
 // agent-platform-organizations plan's testing decisions): two
-// AgentPlatformOrganizations in the lab's root namespace, one member each,
-// bound by the group in their token as an editor of their organization
+// Organizations with the Agent Platform on, the lab's admins in their
+// spec.admins, one member each, bound by the group in their token as an
+// editor in their organization's namespace
 // (alice in tenant-a, bob in tenant-b). Each member creates an agent in
 // their own organization as themselves (a HelmRelease of the agent chart
 // through the Kubernetes API, which the chart's field lock admits) and runs
@@ -44,9 +45,10 @@ import (
 //   - the negative cross-organization tests, each a verdict naming its
 //     surface and its boundary, each with a twin in the member's own
 //     organization that is admitted, so a refusal for any other reason
-//     fails: Kubernetes, the kagent API and A2A, muster, the other
-//     organization's model, in-cluster endpoints on 443 through the egress
-//     gateway;
+//     fails: Kubernetes, the kagent API and A2A, muster, agent-manager
+//     (its tools take the organization's name, never its namespace), the
+//     other organization's model, in-cluster endpoints on 443 through the
+//     egress gateway;
 //   - the management-cluster profile tests that fit the lab: the
 //     object-count ResourceQuota, a Kyverno PolicyException that does not
 //     lift the sandbox admission policies, cleanup of an Orphaned
@@ -207,27 +209,33 @@ func (c organizationCheck) verdict() (organizationVerdict, error) {
 
 // OrganizationsTestOptions tunes the proof's Slack surface: the
 // klaus-gateway it runs on the host (klaus-gateway-test's GatewayImage and
-// GatewayBinary), or none.
+// GatewayBinary), or none. MCPFixtureBinary is the static Linux agentlab the
+// public part's MCP server fixture runs in a container ("" is this binary).
 type OrganizationsTestOptions struct {
 	GatewayImage, GatewayBinary string
 	Part                        string
 	SkipSlack                   bool
+	MCPFixtureBinary            string
 }
 
 // organizationsProof is one run's state.
 type organizationsProof struct {
 	cfg  *config.Config
 	opts OrganizationsTestOptions
-	// names are the two organizations, namespaces their namespaces.
-	names, namespaces [2]string
+	// names are the two organizations, namespaces their namespaces,
+	// publics their public namespaces as the operator reports them ("" from
+	// an operator before the 0.7 line).
+	names, namespaces, publics [2]string
 	// members are alice and bob, tokens their Dex tokens (the platform
 	// client's audiences), apis their kagent API clients.
 	members [2]*config.User
 	tokens  [2]string
 	apis    [2]*kagentAPI
 	admin   *config.User
-	// adminAPI is the admin's (cluster-admin) kagent API client.
-	adminAPI *kagentAPI
+	// adminToken is the admin's Dex token, adminAPI the admin's
+	// (cluster-admin) kagent API client.
+	adminToken string
+	adminAPI   *kagentAPI
 	// sessions are the member-owned Sessions cleanup must remove.
 	sessions                 [2][]string
 	verdicts                 []organizationVerdict
@@ -241,6 +249,16 @@ func OrganizationsTest(cfg *config.Config, opts OrganizationsTestOptions) error 
 		return err
 	}
 	opts.Part = part
+	// The public part's Slack check runs where the lab runs klaus-gateway or
+	// the run names one.
+	publicSlack := part == organizationPublicPart && publicSlackSkip(opts.SkipSlack, cfg.KlausGatewayEnabled(), opts.GatewayImage, opts.GatewayBinary) == ""
+	// The Slack half's gateway starts a thread's Session through muster: a
+	// binary that cannot verify muster would fail only at S3.
+	if (part == "" && !opts.SkipSlack) || publicSlack {
+		if err := refuseUntrustedHostGateway(cfg, opts.GatewayBinary); err != nil {
+			return err
+		}
+	}
 	if err := useClusterKubeconfig(cfg); err != nil {
 		return err
 	}
@@ -257,11 +275,32 @@ func OrganizationsTest(cfg *config.Config, opts OrganizationsTestOptions) error 
 	if err := checkApiserverOIDC(cfg); err != nil {
 		return err
 	}
+	// Every part stands on the operator and agent-manager serving the
+	// Organization kind in its current shape: a release without it, or a
+	// build of the earlier shape, fails here, by name, not deep in a part
+	// (organizationkind.go).
+	step("The Organization CRD in the shape of %s, and %s and %s as builds of that shape that may %s %s as their ServiceAccounts", organizationShapeContract, agentPlatformOperator, agentManagerMCPServer, organizationReadVerb, organizationResource)
+	if err := checkOrganizationKindServed(); err != nil {
+		return err
+	}
 	if part == organizationCredentialsPart {
 		return organizationCredentialsTest(cfg, admin)
 	}
 	if part == organizationAdminsPart {
 		return organizationAdminsTest(cfg)
+	}
+	if part == organizationPublicPart {
+		// The public part stands on the builds that keep and serve the
+		// public namespaces, refused by name before anything is written.
+		step("%s %s, %s %s or later: every organization's public namespace and the tools' public argument", agentPlatformOperator, OrganizationPublicOperatorFloor, agentManagerMCPServer, OrganizationPublicManagerFloor)
+		if err := checkPublicNamespacesServed(); err != nil {
+			return err
+		}
+		if publicSlack {
+			if err := checkPublicGateway(cfg, opts); err != nil {
+				return err
+			}
+		}
 	}
 	members, err := organizationsTestMembers(cfg)
 	if err != nil {
@@ -287,6 +326,9 @@ func (p *organizationsProof) run() error {
 		return err
 	}
 	p.cleanupAgents()
+	if p.opts.Part == organizationPublicPart {
+		return p.runPublic()
+	}
 
 	for i, ns := range p.namespaces {
 		member := p.members[i]
@@ -306,7 +348,7 @@ func (p *organizationsProof) run() error {
 			continue
 		}
 		since := time.Now()
-		reply, session, err := agentSessionTurnOf(p.cfg, &apiv1alpha1.ResourceReference{Namespace: ns, Name: organizationsTestAgent}, p.tokens[i], organizationsTestPrompt)
+		reply, session, err := agentSessionTurnOf(p.cfg, p.names[i], &apiv1alpha1.ResourceReference{Namespace: ns, Name: organizationsTestAgent}, p.tokens[i], organizationsTestPrompt)
 		if session != "" {
 			p.sessions[i] = append(p.sessions[i], session)
 		}
@@ -350,7 +392,7 @@ func (p *organizationsProof) run() error {
 		p.add(organizationVerdict{surface: surfaceSlack, boundary: "each member's roster is their own organization's", skip: "--skip-slack"})
 	} else {
 		slack := &organizationsSlack{cfg: p.cfg, opts: KlausGatewayTestOptions{GatewayImage: p.opts.GatewayImage, GatewayBinary: p.opts.GatewayBinary},
-			namespaces: p.namespaces, users: p.members, admin: p.adminAPI}
+			names: p.names, namespaces: p.namespaces, users: p.members, admin: p.adminAPI}
 		slackVerdicts, slackRosters, err := slack.run()
 		if err != nil {
 			return err
@@ -365,7 +407,8 @@ func (p *organizationsProof) run() error {
 	p.add(organizationVerdict{surface: strings.Join(slices.Sorted(maps.Keys(rosters)), ", "), boundary: "every surface gives each member the same agents", detail: same})
 
 	muster := &organizationsMuster{cfg: p.cfg, namespaces: p.namespaces, users: p.members}
-	for _, c := range slices.Concat(p.kubernetesChecks(), muster.checks(), p.modelChecks(), p.egressChecks(), p.profileChecks()) {
+	agentManager := &organizationsAgentManager{cfg: p.cfg, names: p.names, namespaces: p.namespaces, users: p.members}
+	for _, c := range slices.Concat(p.kubernetesChecks(), muster.checks(), agentManager.checks(), p.modelChecks(), p.egressChecks(), p.profileChecks()) {
 		v, err := c.verdict()
 		if err != nil {
 			return err
@@ -380,14 +423,11 @@ func (p *organizationsProof) add(v organizationVerdict) {
 	p.verdicts = append(p.verdicts, v)
 }
 
-// preconditions checks what the proof stands on: the CRD and its operator,
-// the organizations' roles, and the kagent authorizer judging people as the
-// API server does.
+// preconditions checks what the proof stands on beside the Organization kind
+// (checkOrganizationKindServed, before every part): the organizations' roles,
+// and the kagent authorizer judging people as the API server does.
 func (p *organizationsProof) preconditions() error {
-	step("agent-platform-operator and the organizations' roles (agentPlatformOrganizations on the installed chart)")
-	if _, err := gvrFor(organizationResource); err != nil {
-		return fmt.Errorf("the apiserver serves no %s: the installed chart does not run agent-platform-operator — `agentlab platform` with platform.organizations on and agent-platform %s or newer: %w", organizationResource, config.OrganizationsChartFloor, err)
-	}
+	step("The organizations' roles (agentPlatformOrganizations on the installed chart)")
 	for _, role := range []string{organizationEditorRole, organizationUserRole, organizationAdminRole} {
 		if err := checkOrganizationRole(role); err != nil {
 			return err
@@ -405,23 +445,31 @@ func (p *organizationsProof) preconditions() error {
 	return nil
 }
 
-// setUp keeps the two organizations Ready, binds each member's group as
-// an editor of their own, gives each the lab's model, and logs everyone in.
+// setUp removes what an earlier failed run of the cleanup proof left, then
+// keeps the two organizations Ready with platform-admins in
+// spec.admins (the operator binds them; nobody else may), binds each
+// member's group as an editor of their own, gives each the lab's model, and
+// logs everyone in.
 func (p *organizationsProof) setUp() error {
+	if err := p.removeCleanupLeftovers(); err != nil {
+		return err
+	}
 	for i, name := range p.names {
 		if err := checkProofOrganization(name); err != nil {
 			return err
 		}
-		step("Organization %s/%s Ready; group %s bound to %s there; its model %s", organizationsRootNamespace, name, p.members[i].Groups[0], organizationEditorRole, organizationModel)
-		ns, err := ensureOrganization(organizationsRootNamespace, name, name)
+		step("Organization %s Ready, admins group %s; group %s bound to %s in its namespace; its model %s", name, platformAdminsGroup, p.members[i].Groups[0], organizationEditorRole, organizationModel)
+		ns, err := ensureOrganization(name, name, []organizationAdmin{adminGroup(platformAdminsGroup)})
 		if err != nil {
 			return err
 		}
 		p.namespaces[i] = ns
-		if err := markProofOrganization(name); err != nil {
+		state, err := readOrganization(name)
+		if err != nil {
 			return err
 		}
-		if err := bindOrganizationRole(ns, organizationAdminsBinding, organizationAdminRole, []rbacv1.Subject{groupSubject(platformAdminsGroup)}); err != nil {
+		p.publics[i] = state.publicNamespace
+		if err := markProofOrganization(name); err != nil {
 			return err
 		}
 		if err := bindOrganizationRole(ns, organizationsTestBinding, organizationEditorRole, []rbacv1.Subject{groupSubject(p.members[i].Groups[0])}); err != nil {
@@ -447,6 +495,7 @@ func (p *organizationsProof) setUp() error {
 	if err != nil {
 		return err
 	}
+	p.adminToken = adminToken
 	p.adminAPI, err = dialKagentAPI(p.cfg, adminToken)
 	return err
 }
@@ -960,7 +1009,7 @@ func (p *organizationsProof) egressChecks() []organizationCheck {
 		run: func() (string, error) {
 			targets := []string{DefaultEgressOrigin + "/", "https://" + kubernetesAPIHost + "/version", "https://" + ateAPIHost + "/"}
 			started := time.Now()
-			reply, session, err := agentSessionTurnOf(p.cfg, &apiv1alpha1.ResourceReference{Namespace: a, Name: organizationsTestAgent}, p.tokens[0], inClusterProbePrompt(targets))
+			reply, session, err := agentSessionTurnOf(p.cfg, p.names[0], &apiv1alpha1.ResourceReference{Namespace: a, Name: organizationsTestAgent}, p.tokens[0], inClusterProbePrompt(targets))
 			if session != "" {
 				p.sessions[0] = append(p.sessions[0], session)
 			}
@@ -1444,18 +1493,23 @@ func credentialReadsSince(ns string, since time.Time) ([]string, error) {
 }
 
 // cleanupAgents removes the proof's agents in both organizations: their
-// HelmReleases, which take the Agents with them.
+// HelmReleases, which take the Agents with them; and what the public part
+// writes in both namespaces of each (removePublicFixtures), so that a failed
+// public part leaves nothing for the proof's rosters and listings to find.
 func (p *organizationsProof) cleanupAgents() {
 	gvr, err := gvrFor(fluxHelmReleaseResource)
 	if err != nil {
 		note("cleanup: %v", err)
 		return
 	}
+	for i := range p.names {
+		removePublicFixtures(p.namespaces[i], p.publics[i])
+	}
 	for _, ns := range p.namespaces {
 		if ns == "" {
 			continue
 		}
-		for _, name := range []string{organizationsTestAgent, organizationsTestCrossAgent} {
+		for _, name := range []string{organizationsTestAgent, organizationsTestCrossAgent, organizationsTestToolAgent, organizationsPublicToolsAgent} {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*organizationReadyTimeout)
 			if err := deleteObject(ctx, gvr, ns, name, organizationReadyTimeout); err != nil {
 				note("cleanup: %v", err)
