@@ -587,7 +587,7 @@ func TestComponentAPIVersions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Default()
-			cfg.Platform.ChartVersion = config.OrganizationsChartFloor.String()
+			cfg.Platform.ChartVersion = config.OrganizationKindChartFloor.String()
 			cfg.Platform.Organizations.Enabled = tc.tenants
 			cfg.Platform.Observability = tc.observ
 			got := componentAPIVersions(cfg)

@@ -27,9 +27,10 @@ group:
 | `alice@lab.local` | `tenant-a` | the platform tenant; with `organizations-test`, `agent-platform:editor` in the organization `agentlab-a` |
 | `bob@lab.local`   | `tenant-b` | the platform tenant; with `organizations-test`, `agent-platform:editor` in the organization `agentlab-b` |
 
-The default organization `agentlab-organizations/default`, which `agentlab
-up` keeps ([Organizations](agents.md#organizations)), binds `platform-admins`
-as its first admins and `developers` as its editors.
+The default `Organization` `default`, which `agentlab up` keeps
+([Organizations](agents.md#organizations)), has `platform-admins` in
+`spec.admins` (agent-platform-operator binds them as its admins) and binds
+`developers` as its editors.
 
 Users are fully configurable: `agentlab configure` lets you keep, edit, remove
 and add users, with per-user passwords and group membership. The **groups are
@@ -49,8 +50,9 @@ giantswarm/giantswarm#36698 and #38891):
 
 - **A tenant is a namespace.** The platform tenant is `kagent` (until
   giantswarm/agent-manager#166); an organization's tenant is the namespace
-  agent-platform-operator keeps for an `AgentPlatformOrganization`,
-  `agents-<name>-<random>`, labelled `agent-platform.giantswarm.io/organization`.
+  agent-platform-operator keeps for an `Organization` with the Agent
+  Platform enabled, `agents-<name>`, labelled
+  `agent-platform.giantswarm.io/organization`.
 - **Kubernetes RBAC decides, at the kagent controller.** The chart's three
   ClusterRoles are bound per tenant: `agent-platform:user` (see the agents,
   start conversations), `agent-platform:editor` (also write agents),
@@ -114,6 +116,10 @@ which an organization namespace's admission does not let the lab set up
   (`writesAsCaller.kubernetesAudience`): the lab sets `kubernetes`, the client
   id the lab's API server trusts, which every lab token for muster carries
   (the fleet's API servers trust `dex-k8s-authenticator`, muster's default).
+  From agent-platform 4.186.0-rc.1 the lab also sets
+  `global.identity.kubernetes.audiences` to `kubernetes`, the list the
+  chart's own audience checks read (an A2A entry's exchange audiences among
+  them); an older chart's schema refuses the key, so the lab leaves it out.
 - **A server a person may not see does not exist for them**: not in
   `core_mcpserver_list` or `list_tools`, and a call of its tools,
   `core_service_start` and `core_auth_login` for it are answered as for a
@@ -289,38 +295,31 @@ next version lands.
 
 ## Wiring another app to this Dex
 
-The rendered Dex config carries the shared `agent-platform` static client:
+The rendered Dex config carries the `agent-platform` client for Muster and
+the dedicated `backstage` client for the portal:
 
 ```
 issuer:        https://dex.127.0.0.1.nip.io:32000/dex
 client id:     agent-platform
 client secret: agent-platform-lab-secret
 redirect URIs: https://muster.127.0.0.1.nip.io/oauth/callback
-               https://portal.127.0.0.1.nip.io/api/auth/oidc-agent-platform/handler/frame
 ```
+
+The `backstage` client registers the portal's
+`/api/auth/oidc-agent-platform/handler/frame` callback and its local development
+callback when configured. Only that dedicated client, together with the portal
+workload identity, is trusted for inline approval decisions.
+This profile needs agent-platform 4.188.0-rc.2 or later; earlier charts keep
+the portal callback on the shared platform client.
 
 The Backstage redirect path carries the **provider name** from the app-config,
 not the literal word `oidc` — Backstage serves each provider at
 `/api/auth/<provider>/handler/frame`, and the chart names it
 `oidc-agent-platform`.
 
-### The portal's own client
-
-With an agent-platform chart that takes `backstage.oidcClientId`, the portal
-signs in with its own client, `agent-platform-portal` (secret key
-`portal-dex-client-secret` of `agent-platform/agent-platform-secrets`;
-`agentlab portal dev` passes it as `AGENT_PLATFORM_PORTAL_OIDC_CLIENT_SECRET`).
-
-- Its only redirect URIs are the portal's, so no CLI helper or proof can sign in
-  with it.
-- muster trusts it alone for the sign-in handoff and inline decisions
-  (`approval.trustedClients`), together with the portal backend's ServiceAccount
-  token (see [dev-environment.md](dev-environment.md)).
-- `agent-platform`, `dex-k8s-authenticator` and `kubernetes` list it under
-  `trustedPeers`, so their consumers accept its tokens (`azp` is
-  `agent-platform-portal`).
-- muster keys a person's sessions by client too: the portal's connector sign-ins
-  are not those of an `agent-platform` password-grant token.
+`agentlab portal dev` passes the `backstage` client's secret (key
+`portal-dex-client-secret` of `agent-platform/agent-platform-secrets`) as
+`AGENT_PLATFORM_PORTAL_OIDC_CLIENT_SECRET`.
 
 More clients means editing the Dex template
 (`internal/lab/templates/dex.yaml.tmpl`), rebuilding and `agentlab reload`.
@@ -348,11 +347,11 @@ $ curl -u backstage:... -d 'scope=...audience:server:client_id:kubernetes' .../t
  "error_description":"Client can't request scope(s) [\"audience:server:client_id:kubernetes\"]"}
 ```
 
-The lab uses one token for three audiences. `gs.auth.extraScopes` in the
-Backstage template asks for both cross-client scopes, so a single Dex id_token
-comes back with `aud: ["kubernetes", "muster", "backstage"]` and is accepted by
-the apiserver (`--oidc-client-id=kubernetes`), by muster
-(`trustedAudiences: [muster]`) and by Backstage itself.
+The portal requests the `agent-platform`, `kubernetes` and
+`dex-k8s-authenticator` audiences alongside its own `backstage` audience.
+Dex identifies the requesting client with `azp: backstage`. These remain
+OIDC ID tokens under the compatibility profile; resource-bound MCP access
+tokens require the platform's access-token migration.
 
 ## Signing-key rotation and the apiserver's JWKS cache
 

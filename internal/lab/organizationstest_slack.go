@@ -31,18 +31,24 @@ const (
 	// slackReplayFailed is the gateway's note on a held message it could not
 	// run after the thread's person allowed its sender.
 	slackReplayFailed = "could not be picked up again"
-	// gatewayOrganizationPrefix is the namespace prefix klaus-gateway labels
-	// a row "organization <name>" by (a KaaS Organization's org-<name>);
-	// another namespace's rows are labelled "namespace <namespace>".
-	gatewayOrganizationPrefix = "org-"
 	// slackAccessAllow is the button of the gateway's access prompt that
 	// lets a collaborator into the thread.
 	slackAccessAllow = "access_allow"
 	// organizationsTraceSettle lets the gateway's log and the controller catch up
 	// with a refusal before the proof reads them.
 	organizationsTraceSettle = 3 * time.Second
-	// organizationsSlackGatewayHint names the gateway release the half needs.
-	organizationsSlackGatewayHint = "klaus-gateway with giantswarm/klaus-gateway#486 (4.10.0 or later: `--gateway-image gsoci.azurecr.io/giantswarm/klaus-gateway:4.10.0-rc.1` until 4.10.0 is released)"
+	// organizationsSlackSessionHint names the gateway release step S3
+	// needs: giantswarm/klaus-gateway#616 starts a thread's Session by the
+	// organization's name, and klaus-gateway 4.18.10 is its first release.
+	organizationsSlackSessionHint = "a thread's Session starts as giantswarm/klaus-gateway#616 changed it, in klaus-gateway 4.18.10 or later (without --gateway-image or --gateway-binary the lab takes the version the klaus-gateway component's HelmRelease applied, or with no such HelmRelease the newest release the chart's range admits)"
+	// gatewayNoAPIServer is the hint on a tenant the gateway words as
+	// "namespace <namespace>": it names an organization only when it reads
+	// the organization namespaces' labels through the API server, and it
+	// does not wait for its first list of them before it serves.
+	gatewayNoAPIServer = "the gateway has no access to the lab's API server, or had not listed the namespaces yet; it reads the organization's name from the namespace's label " + organizationLabel
+	// gatewayNamespaceTenant starts the tenant the gateway words for a
+	// namespace it knows no organization of.
+	gatewayNamespaceTenant = "namespace "
 )
 
 // rosterRows are a roster post's rows as ref -> the row's text: each Select
@@ -61,27 +67,45 @@ func rosterRows(m slackMessage) map[string]string {
 	return rows
 }
 
-// organizationTenant is the gateway's label of a namespace's tenant, as
-// klaus-gateway words it (pkg/a2a Client.Tenant): an organization
-// namespace agents-<name>-<random> is labelled by its namespace.
-func organizationTenant(ns string) string {
-	if org, ok := strings.CutPrefix(ns, gatewayOrganizationPrefix); ok && org != "" {
-		return "organization " + org
+// organizationTenant is how klaus-gateway names an organization's tenant
+// (pkg/a2a Client.Tenant): by the organization's name, which it reads from
+// the label agent-platform.giantswarm.io/organization on the organization's
+// namespace through the Kubernetes API (pkg/orgnamespaces). The wording is
+// the same for a member and for a stranger: the person's organizations
+// (list_organizations) have no part in it. A gateway without a Kubernetes
+// client words the tenant "namespace <namespace>" (gatewayNoAPIServer). The
+// proof expects it on a member's row of their own organization's agent (S1)
+// and on the refusal of the other organization's agent (S2, S4). The name
+// comes from the organization the proof created, never from the namespace's
+// name.
+func organizationTenant(organization string) string { return organization }
+
+// rowTenant is the tenant a roster row names: the segment after the agent's
+// name on the row's first line ("*name* · tenant · default").
+func rowTenant(text string) string {
+	first, _, _ := strings.Cut(text, "\n")
+	parts := strings.Split(first, " · ")
+	if len(parts) < 2 {
+		return ""
 	}
-	return "namespace " + ns
+	return parts[1]
 }
 
 // rosterProblem words what is wrong with a member's roster, "" when nothing
-// is: their organization's agent labelled with its tenant, and no agent of
-// another namespace but the platform tenant's (kagent), which this proof
-// does not judge.
-func rosterProblem(rows map[string]string, ownNS string) string {
+// is: their organization's agent, the row naming the organization by its name
+// (organizationTenant), and no agent of another namespace but the platform
+// tenant's (kagent), which this proof does not judge.
+func rosterProblem(rows map[string]string, ownNS, ownOrganization string) string {
 	ownRef := ownNS + "/" + organizationsTestAgent
 	var problems []string
 	if text, ok := rows[ownRef]; !ok {
 		problems = append(problems, "no row of "+ownRef)
-	} else if !strings.Contains(text, organizationTenant(ownNS)) {
-		problems = append(problems, fmt.Sprintf("the row of %s does not name its tenant %q: %q", ownRef, organizationTenant(ownNS), text))
+	} else if got, want := rowTenant(text), organizationTenant(ownOrganization); got != want {
+		problem := fmt.Sprintf("the row of %s names the tenant %q, want its organization %q: %q", ownRef, got, want, text)
+		if strings.HasPrefix(got, gatewayNamespaceTenant) {
+			problem += " (" + gatewayNoAPIServer + ")"
+		}
+		problems = append(problems, problem)
 	}
 	for ref := range rows {
 		if ns, _, ok := strings.Cut(ref, "/"); ok && ns != ownNS && ns != kagentNamespace {
@@ -105,14 +129,20 @@ func slackRoster(rows map[string]string) refSet {
 }
 
 // refusalProblem words what is wrong with the gateway's refusal of another
-// tenant's agent, "" when nothing is: it names the tenant and says nothing
-// was sent.
-func refusalProblem(text, otherNS string) string {
+// organization's agent, "" when nothing is: it names that organization by
+// its name ("(<organization>)", organizationTenant) and says nothing was
+// sent.
+func refusalProblem(text, otherOrganization string) string {
+	want := organizationTenant(otherOrganization)
 	switch {
 	case !strings.Contains(text, slackNotPermitted):
 		return fmt.Sprintf("it is not the refusal %q", slackNotPermitted)
-	case !strings.Contains(text, organizationTenant(otherNS)):
-		return fmt.Sprintf("it does not name the tenant %q", organizationTenant(otherNS))
+	case !strings.Contains(text, "("+want+")"):
+		problem := fmt.Sprintf("it does not name the organization %q", want)
+		if strings.Contains(text, "("+gatewayNamespaceTenant) {
+			problem += " but a namespace: " + gatewayNoAPIServer
+		}
+		return problem
 	case !strings.Contains(text, slackNothingSent):
 		return fmt.Sprintf("it does not say %q", slackNothingSent)
 	}
@@ -121,11 +151,13 @@ func refusalProblem(text, otherNS string) string {
 
 // organizationsSlack is what the Slack surface works with.
 type organizationsSlack struct {
-	cfg        *config.Config
-	opts       KlausGatewayTestOptions
-	namespaces [2]string
-	users      [2]*config.User
-	admin      *kagentAPI
+	cfg  *config.Config
+	opts KlausGatewayTestOptions
+	// names are the two organizations the proof created, namespaces their
+	// namespaces.
+	names, namespaces [2]string
+	users             [2]*config.User
+	admin             *kagentAPI
 }
 
 // run is the Slack surface, steps S1 to S4: it returns the verdicts and
@@ -136,8 +168,35 @@ func (s *organizationsSlack) run() ([]organizationVerdict, [2]refSet, error) {
 	return out, rosterSets, err
 }
 
-// steps are S1 to S4.
-func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict, error) {
+// organizationsGateway is a host gateway of the Slack surface that runs,
+// with both members linked: the proof driving it, the members' Slack users
+// and kagent API clients.
+type organizationsGateway struct {
+	gw         *gatewayProcess
+	p          *slackProof
+	slackUsers [2]string
+	apis       [2]*kagentAPI
+	// closers stop what start made, in the order they are run.
+	closers []func()
+}
+
+// close stops the gateway and everything start made, the last made first.
+func (g *organizationsGateway) close() {
+	for i := len(g.closers) - 1; i >= 0; i-- {
+		g.closers[i]()
+	}
+}
+
+// start runs the gateway on the host against the edge and the fake Slack,
+// both members linked, a thread's agent defaultAgent (namespace/name). What
+// it made is stopped again when it fails.
+func (s *organizationsSlack) start(defaultAgent string) (_ *organizationsGateway, err error) {
+	g := &organizationsGateway{}
+	defer func() {
+		if err != nil {
+			g.close()
+		}
+	}()
 	opts := s.opts
 	opts.Port = gatewayTestPort(s.cfg)
 	opts = opts.withDefaults()
@@ -153,19 +212,17 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 	if err != nil {
 		return nil, err
 	}
-	defer cleanRunDir()
+	g.closers = append(g.closers, cleanRunDir)
 	keys, err := writeGatewayFiles(runDir)
 	if err != nil {
 		return nil, err
 	}
 
 	run := strings.ToUpper(randomSuffix())
-	var slackUsers [2]string
-	var apis [2]*kagentAPI
 	emails := map[string]string{}
 	for i, u := range s.users {
-		slackUsers[i] = slackUserPrefix + run + strconv.Itoa(i)
-		emails[slackUsers[i]] = u.Email
+		g.slackUsers[i] = slackUserPrefix + run + strconv.Itoa(i)
+		emails[g.slackUsers[i]] = u.Email
 		token, err := passwordGrant(s.cfg, config.AgentPlatformClientID, config.AgentPlatformClientSecret, u.Email, u.Password, musterLoginScopes)
 		if err != nil {
 			return nil, err
@@ -174,19 +231,21 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 		if err != nil {
 			return nil, fmt.Errorf("the id_token of %s: %w", u.Email, err)
 		}
-		if err := seedBoltLink(filepath.Join(runDir, gatewayLinksFile), keys.store, slackUsers[i], identity.link(u.Email, token)); err != nil {
+		if err := seedBoltLink(filepath.Join(runDir, gatewayLinksFile), keys.store, g.slackUsers[i], identity.link(u.Email, token)); err != nil {
 			return nil, err
 		}
-		if apis[i], err = dialKagentAPI(s.cfg, token); err != nil {
+		api, err := dialKagentAPI(s.cfg, token)
+		if err != nil {
 			return nil, err
 		}
-		defer apis[i].close()
+		g.apis[i] = api
+		g.closers = append(g.closers, api.close)
 	}
 	fake, err := startFakeSlack(net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.Port+2)), emails, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer fake.close()
+	g.closers = append(g.closers, fake.close)
 	edge, err := edgeHostPort(s.cfg.AgentgatewayBaseURL())
 	if err != nil {
 		return nil, err
@@ -196,6 +255,16 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 		return nil, err
 	}
 	gw := newGatewayProcess(opts, runDir, caFile, "grpcs://"+edge, fake.baseURL(), s.cfg.MusterBaseURL())
+	g.gw = gw
+	// The gateway names an organization's tenant by its namespace's label,
+	// read through the API server (organizationTenant): on the host (the
+	// binary, or the image on the host network) the lab kubeconfig as it is,
+	// its server the API server's port published on the host; bridged moves
+	// the server for the kind network. The binary gets it explicitly, never
+	// from the environment agentlab runs in. It is the lab's admin
+	// kubeconfig: more than the gateway's ServiceAccount has on an
+	// installation (list and watch on namespaces, among others).
+	gw.kubeconfig = labKubeconfig()
 	if opts.GatewayBinary == "" && runtime.GOOS == goosDarwin {
 		if err := s.bridged(gw, edge, fake.baseURL()); err != nil {
 			return nil, err
@@ -205,20 +274,31 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 	// A thread's Session starts through agent-manager's start_session, a
 	// muster call the gateway makes as the person.
 	gw.trustLabCA = true
-	gw.defaultAgent = s.namespaces[0] + "/" + organizationsTestAgent
-	defer func() { _ = gw.stop() }()
+	gw.defaultAgent = defaultAgent
+	g.closers = append(g.closers, func() { _ = gw.stop() })
 	step("S. klaus-gateway %s against the edge at %s, Slack on the fake at %s; %s and %s linked as Slack users %s and %s",
-		gw.describe(), gw.target, gw.slackAPI, s.users[0].Email, s.users[1].Email, slackUsers[0], slackUsers[1])
+		gw.describe(), gw.target, gw.slackAPI, s.users[0].Email, s.users[1].Email, g.slackUsers[0], g.slackUsers[1])
 	if err := gw.start(); err != nil {
 		return nil, err
 	}
 	note("ready: %s", gw.version())
 	channel := "CAGENTLAB" + run
-	p := &slackProof{
+	g.p = &slackProof{
 		driver: newSlackDriver(gw.baseURL(), keys.signing, fake, channel),
 		fake:   fake, channel: channel,
 		logs: func() (string, error) { return gw.logs(), nil },
 	}
+	return g, nil
+}
+
+// steps are S1 to S4.
+func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict, error) {
+	g, err := s.start(s.namespaces[0] + "/" + organizationsTestAgent)
+	if err != nil {
+		return nil, err
+	}
+	defer g.close()
+	gw, p, slackUsers, apis := g.gw, g.p, g.slackUsers, g.apis
 	var out []organizationVerdict
 
 	step("[%s] S1. `@bot %s` as %s and as %s at the same time: each roster lists their organization's agent, the row naming its tenant, nothing of the other organization", surfaceSlack, slackAgentsWord, s.users[0].Email, s.users[1].Email)
@@ -250,8 +330,8 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 	for i := range s.users {
 		rows := rosterRows(rosters[i])
 		rosterSets[i] = slackRoster(rows)
-		if problem := rosterProblem(rows, s.namespaces[i]); problem != "" {
-			return nil, fmt.Errorf("FAIL [Slack] S1: %s's roster (%s): %s — the gateway needs %s", s.users[i].Email, strings.Join(slices.Sorted(maps.Keys(rows)), ", "), problem, organizationsSlackGatewayHint)
+		if problem := rosterProblem(rows, s.namespaces[i], s.names[i]); problem != "" {
+			return nil, fmt.Errorf("FAIL [Slack] S1: %s's roster (%s): %s", s.users[i].Email, strings.Join(slices.Sorted(maps.Keys(rows)), ", "), problem)
 		}
 		note("%s: %s", s.users[i].Email, strings.Join(slices.Sorted(maps.Keys(rows)), ", "))
 	}
@@ -263,7 +343,7 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 		return nil, fmt.Errorf("FAIL [Slack] S1: %s's roster changed after %s's: %s, before %s", s.users[0].Email, s.users[1].Email, strings.Join(a, ", "), strings.Join(b, ", "))
 	}
 	out = append(out, organizationVerdict{surface: surfaceSlack, boundary: "klaus-gateway's per-caller roster lists a member their own organization's agents only",
-		detail: fmt.Sprintf("%s and %s, asking at the same time, get their own rosters: each their organization's agent (labelled %q, %q), nothing of the other's", s.users[0].Email, s.users[1].Email, organizationTenant(s.namespaces[0]), organizationTenant(s.namespaces[1]))})
+		detail: fmt.Sprintf("%s and %s, asking at the same time, get their own rosters: each their organization's agent (labelled %q, %q), nothing of the other's", s.users[0].Email, s.users[1].Email, organizationTenant(s.names[0]), organizationTenant(s.names[1]))})
 
 	otherRef := s.namespaces[1] + "/" + organizationsTestAgent
 	otherAgent := &apiv1alpha1.ResourceReference{Namespace: s.namespaces[1], Name: organizationsTestAgent}
@@ -279,7 +359,7 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 	if err != nil {
 		return nil, fmt.Errorf("FAIL [Slack] S2: %w", err)
 	}
-	if problem := refusalProblem(refusal, s.namespaces[1]); problem != "" {
+	if problem := refusalProblem(refusal, s.names[1]); problem != "" {
 		return nil, fmt.Errorf("FAIL [Slack] S2: the answer to %s's pick of %s: %s: %q", s.users[0].Email, otherRef, problem, excerpt(refusal, 300))
 	}
 	if err := s.nothingReached(ctx, p, otherAgent, before, since, slackUsers[0], true); err != nil {
@@ -294,14 +374,14 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 		return p.pickStarted(t, rosters[1], otherRef, text)
 	}, thread, klausGatewayWordPrompt)
 	if err != nil {
-		return nil, fmt.Errorf("FAIL [Slack] S3: %w", err)
+		return nil, fmt.Errorf("FAIL [Slack] S3: %w — the gateway (%s) needs %s", err, gw.describe(), organizationsSlackSessionHint)
 	}
 	if err := assertSlackTurnSaid(turn, klausGatewayWord); err != nil {
-		return nil, fmt.Errorf("FAIL [Slack] S3: %w", err)
+		return nil, fmt.Errorf("FAIL [Slack] S3: %w — the gateway (%s) needs %s", err, gw.describe(), organizationsSlackSessionHint)
 	}
 	session, err := p.boundSession(apis[1], thread)
 	if err != nil {
-		return nil, fmt.Errorf("FAIL [Slack] S3: %w", err)
+		return nil, fmt.Errorf("FAIL [Slack] S3: %w — the gateway (%s) needs %s", err, gw.describe(), organizationsSlackSessionHint)
 	}
 	note("answered %q; thread bound to Session %s", excerpt(turn.answer, 60), session.GetId())
 
@@ -319,7 +399,7 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 	if err != nil {
 		return nil, fmt.Errorf("FAIL [Slack] S4: %w", err)
 	}
-	if problem := refusalProblem(refusal, s.namespaces[1]); problem != "" {
+	if problem := refusalProblem(refusal, s.names[1]); problem != "" {
 		return nil, fmt.Errorf("FAIL [Slack] S4: the answer to %s in %s's thread: %s: %q", s.users[0].Email, s.users[1].Email, problem, excerpt(refusal, 300))
 	}
 	if err := s.nothingReached(ctx, p, otherAgent, before, since, slackUsers[0], false); err != nil {
@@ -533,7 +613,8 @@ func (p *slackProof) collaboratorRefused(t *slackThread, collaborator, text stri
 // (its host networking is off by default), so the proof could not reach the
 // gateway's ports. The ports are published on loopback, the edge and muster
 // are the node's NodePort under their public names (TLS verifies as usual),
-// and the fake Slack Web API on this host is host.docker.internal.
+// the fake Slack Web API on this host is host.docker.internal, and the
+// gateway's kubeconfig names the API server on the kind network.
 func (s *organizationsSlack) bridged(gw *gatewayProcess, edge, slackAPI string) error {
 	node := s.cfg.ControlPlaneNode()
 	nodeIP, err := kindNodeIP(node)
@@ -559,6 +640,18 @@ func (s *organizationsSlack) bridged(gw *gatewayProcess, edge, slackAPI string) 
 	gw.extraArgs = append(gw.extraArgs,
 		"--listen-address="+net.JoinHostPort("0.0.0.0", strconv.Itoa(port)),
 		"--admin-address="+net.JoinHostPort("0.0.0.0", strconv.Itoa(port+1)))
-	note("the gateway on network %s: edge and muster at node %s:%s, its ports published on 127.0.0.1, the fake Slack Web API at %s", kindDockerNetwork, nodeIP, nodePort, gw.slackAPI)
+	// On the kind network the API server is the control-plane node's port
+	// 6443, not the host's published port.
+	if gw.kubeconfig, err = labKubeconfigAt(gw.runDir, gatewayKubeconfigFile, kindNetworkAPIServer(node)); err != nil {
+		return err
+	}
+	note("the gateway on network %s: edge and muster at node %s:%s, the API server at %s, its ports published on 127.0.0.1, the fake Slack Web API at %s", kindDockerNetwork, nodeIP, nodePort, kindNetworkAPIServer(node), gw.slackAPI)
 	return nil
+}
+
+// kindNetworkAPIServer is the API server's address for a container on the
+// kind network: the control-plane node by its name, which the API server's
+// certificate names.
+func kindNetworkAPIServer(node string) string {
+	return "https://" + net.JoinHostPort(node, "6443")
 }

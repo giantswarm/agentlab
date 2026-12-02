@@ -227,15 +227,14 @@ shows a limit, run `agentlab up`, or
   (`agentlab configure --vm-manager-image-dir <dir>`) or turn vm-manager off
   (`agentlab configure --vm-manager=false`). The sample is skipped while the
   running pod already holds the same guest image.
-- **`vm-manager-test` fails at `get_vm_attestation` with `golden mismatch:
-  pcr 0` after the lab followed a vm-manager release.** The golden values on
-  the pod's state claim were recorded for another firmware: PCR 0 is the OVMF
-  of the vm-manager pod image, pinned per release; a release that moves the
-  pin says `re-record golden PCRs` in its notes, with the same guest image.
-  Install, boot and `READY=1` all succeed; only the quotes fail. The proof
-  prints the build the pod boots with (`get_host`'s `firmware`). Clear the
-  stale values with `vm-manager image golden <image> --clear` and record them
-  again inside the pod —
+- **`vm-manager-test` fails with `initrd attestation rejected: golden
+  mismatch: pcr 0` after the lab followed a vm-manager release.** The golden
+  values of the guest image were recorded for another firmware: PCR 0 is the
+  OVMF of the vm-manager pod image, pinned per release; a release that moves
+  the pin says `re-record golden PCRs` in its notes and ships values for it in
+  its own guest image artifact. vm-manager kills the VM at its quote. The
+  proof prints the build the pod boots with (`get_host`'s `firmware`). Follow
+  the release's guest image, or record a local build's values again —
   [recording the image's golden PCR values](vm-manager.md#recording-the-images-golden-pcr-values).
 
 ## agentlab.yaml and the release running it

@@ -74,7 +74,7 @@ func ensureGitHubTokenSecrets(ctx context.Context, cfg *config.Config) error {
 		}
 		return nil
 	}
-	_, err := ensureSourcedKey(cfg, sourcedSecretKey{ns: platformNamespace, name: gitHubTokenSecret, key: gitHubTokenSecretKey,
+	_, err := ensureSourcedKey(sourcedSecretKey{ns: platformNamespace, name: gitHubTokenSecret, key: gitHubTokenSecretKey,
 		field: gitHubTokenSourceField, source: cfg.GitHubToken.Source, consumer: "the portal's skill discovery and agent-manager's skill resolution"})
 	return err
 }

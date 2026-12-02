@@ -80,6 +80,9 @@ type fakeKagent struct {
 	// "not yet settled" that many times first, as for a session whose turn's
 	// runtime work the controller still settles.
 	busy int
+	// answers are what a method answers first, in order, before the fake's
+	// own answer: an outage of the controller, say.
+	answers map[string][]error
 	// shares are the session shares RevokeSessionShare withdraws, by id: the
 	// id of the session each one shares.
 	shares map[string]string
@@ -146,6 +149,18 @@ func (f *fakeKagent) record(ctx context.Context, method string) {
 	defer f.mu.Unlock()
 	f.calls[method] = append(f.calls[method], md)
 	f.order = append(f.order, method)
+}
+
+// answer is the next of the answers set for method, nil when none is left.
+func (f *fakeKagent) answer(method string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	queued := f.answers[method]
+	if len(queued) == 0 {
+		return nil
+	}
+	f.answers[method] = queued[1:]
+	return queued[0]
 }
 
 func (f *fakeKagent) lastMD(method string) metadata.MD {
@@ -312,7 +327,7 @@ func (f *fakeKagent) ListAgentTemplates(ctx context.Context, req *apiv1alpha1.Li
 	defer f.mu.Unlock()
 	var out []*apiv1alpha1.AgentTemplate
 	for _, t := range f.templates {
-		if t.GetRef().GetNamespace() == req.GetNamespace() {
+		if listedIn(t.GetRef(), req.GetNamespace()) {
 			out = append(out, t)
 		}
 	}
@@ -328,11 +343,17 @@ func (f *fakeKagent) ListAgents(ctx context.Context, req *apiv1alpha1.ListAgents
 	defer f.mu.Unlock()
 	var out []*apiv1alpha1.Agent
 	for _, a := range f.agents {
-		if a.GetRef().GetNamespace() == req.GetNamespace() {
+		if listedIn(a.GetRef(), req.GetNamespace()) {
 			out = append(out, a)
 		}
 	}
 	return &apiv1alpha1.ListAgentsResponse{Agents: out}, nil
+}
+
+// listedIn mirrors the list calls' namespace: one namespace, or every one
+// for an empty namespace (the fake grants the caller every namespace).
+func listedIn(ref *apiv1alpha1.ResourceReference, namespace string) bool {
+	return namespace == "" || ref.GetNamespace() == namespace
 }
 
 func (f *fakeKagent) GetSubstrateSummary(ctx context.Context, _ *apiv1alpha1.GetSubstrateSummaryRequest) (*apiv1alpha1.GetSubstrateSummaryResponse, error) {
@@ -435,6 +456,9 @@ func (f *fakeKagent) CreateSession(ctx context.Context, req *apiv1alpha1.CreateS
 
 func (f *fakeKagent) GetSession(ctx context.Context, req *apiv1alpha1.GetSessionRequest) (*apiv1alpha1.GetSessionResponse, error) {
 	f.record(ctx, "GetSession")
+	if err := f.answer("GetSession"); err != nil {
+		return nil, err
+	}
 	who, err := edge(ctx)
 	if err != nil {
 		return nil, err
@@ -516,6 +540,9 @@ func (f *fakeKagent) ResumeSession(ctx context.Context, req *apiv1alpha1.ResumeS
 // busy lasts, then the session in the state the operation leaves it.
 func (f *fakeKagent) operate(ctx context.Context, method, id string, to apiv1alpha1.RuntimeState) (*apiv1alpha1.Session, error) {
 	f.record(ctx, method)
+	if err := f.answer(method); err != nil {
+		return nil, err
+	}
 	if _, err := edge(ctx); err != nil {
 		return nil, err
 	}
@@ -579,7 +606,13 @@ func fakeSession(id, creator, agent string) *apiv1alpha1.Session {
 // whole CR as a StructuredObject plus the denormalised fields.
 func fakeTemplate(t *testing.T, name string, annotations map[string]any) *apiv1alpha1.AgentTemplate {
 	t.Helper()
-	meta := map[string]any{nameKey: name, fieldNamespace: kagentNamespace}
+	return fakeTemplateIn(t, kagentNamespace, name, annotations)
+}
+
+// fakeTemplateIn is fakeTemplate in the namespace.
+func fakeTemplateIn(t *testing.T, namespace, name string, annotations map[string]any) *apiv1alpha1.AgentTemplate {
+	t.Helper()
+	meta := map[string]any{nameKey: name, fieldNamespace: namespace}
 	if annotations != nil {
 		meta["annotations"] = annotations
 	}
@@ -591,7 +624,7 @@ func fakeTemplate(t *testing.T, name string, annotations map[string]any) *apiv1a
 		t.Fatal(err)
 	}
 	return &apiv1alpha1.AgentTemplate{
-		Ref:         &apiv1alpha1.ResourceReference{Namespace: kagentNamespace, Name: name},
+		Ref:         &apiv1alpha1.ResourceReference{Namespace: namespace, Name: name},
 		Resource:    &apiv1alpha1.StructuredObject{ApiVersion: agentTemplateAPIVersion, Kind: kindAgentTemplate, Value: value},
 		Description: "Proof agent " + name,
 	}
@@ -602,7 +635,14 @@ func fakeTemplate(t *testing.T, name string, annotations map[string]any) *apiv1a
 // annotations and the Ready condition given (nil conditions: no status yet).
 func fakeAgent(t *testing.T, name, template, harness string, annotations map[string]any, conditions []any) *apiv1alpha1.Agent {
 	t.Helper()
-	meta := map[string]any{nameKey: name, fieldNamespace: kagentNamespace}
+	return fakeAgentIn(t, kagentNamespace, name, template, harness, annotations, conditions)
+}
+
+// fakeAgentIn is fakeAgent in the namespace; template "" writes the Agent
+// inline, with no templateRef.
+func fakeAgentIn(t *testing.T, namespace, name, template, harness string, annotations map[string]any, conditions []any) *apiv1alpha1.Agent {
+	t.Helper()
+	meta := map[string]any{nameKey: name, fieldNamespace: namespace}
 	if annotations != nil {
 		meta["annotations"] = annotations
 	}
@@ -610,16 +650,21 @@ func fakeAgent(t *testing.T, name, template, harness string, annotations map[str
 	if conditions != nil {
 		status[crConditions] = conditions
 	}
+	spec := map[string]any{"harnessRef": map[string]any{nameKey: harness}}
+	if template == "" {
+		spec["template"] = map[string]any{descriptionKey: "Inline agent " + name}
+	} else {
+		spec["templateRef"] = map[string]any{nameKey: template}
+	}
 	value, err := structpb.NewStruct(map[string]any{
 		fieldAPIVersion: kagentAPIVersion, fieldKind: kindAgent, fieldMetadata: meta,
-		fieldSpec:   map[string]any{"templateRef": map[string]any{nameKey: template}, "harnessRef": map[string]any{nameKey: harness}},
-		fieldStatus: status,
+		fieldSpec: spec, fieldStatus: status,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &apiv1alpha1.Agent{
-		Ref:      &apiv1alpha1.ResourceReference{Namespace: kagentNamespace, Name: name},
+		Ref:      &apiv1alpha1.ResourceReference{Namespace: namespace, Name: name},
 		Resource: &apiv1alpha1.StructuredObject{ApiVersion: kagentAPIVersion, Kind: kindAgent, Value: value},
 	}
 }
@@ -816,7 +861,7 @@ func TestDeleteSessionWaitsForSettle(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 2*sessionSettleTimeout {
 		t.Errorf("the retry ran %s, past its %s deadline", elapsed, sessionSettleTimeout)
 	}
-	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "did not settle within 500ms") || !strings.Contains(err.Error(), "not yet settled") {
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "no final answer within 500ms") || !strings.Contains(err.Error(), "not yet settled") {
 		t.Errorf("the error names neither the deadline nor the last answer: %v", err)
 	}
 	if listed, _ := api.listSessions(t.Context()); len(listed) != 1 || listed[0].GetId() != stuck.GetId() {
@@ -876,7 +921,7 @@ func TestSuspendResumeWaitForSettle(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 2*sessionOperationSettleTimeout {
 		t.Errorf("the retry ran %s, past its %s bound", elapsed, sessionOperationSettleTimeout)
 	}
-	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "did not settle within 500ms") || !strings.Contains(err.Error(), "not yet settled") {
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "no final answer within 500ms") || !strings.Contains(err.Error(), "not yet settled") {
 		t.Errorf("the error names neither the bound nor the last answer: %v", err)
 	}
 

@@ -83,20 +83,12 @@ const defaultPassword = "password"
 // must agree with these. The lab's identity is self-contained and throwaway
 // by design; nothing here guards anything real.
 const (
-	KubernetesClientID     = "kubernetes"
-	KubernetesClientSecret = "kubernetes-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
-	// The ONE platform client, following the chart's global.identity
-	// convention: muster and Backstage authenticate with the same Dex client,
-	// so a token minted for either carries an audience the other trusts.
+	KubernetesClientID        = "kubernetes"
+	KubernetesClientSecret    = "kubernetes-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
 	AgentPlatformClientID     = "agent-platform"
+	BackstageClientID         = "backstage"
+	BackstageClientSecret     = "backstage-lab-secret"      // #nosec G101 -- static throwaway lab credential, by design
 	AgentPlatformClientSecret = "agent-platform-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
-	// The portal's own client (the chart's backstage.oidcClientId): only the
-	// portal signs in with it, so muster may trust it for the sign-in handoff
-	// (approval.handoffClients) without trusting the shared client every CLI
-	// helper and proof logs in with. Its tokens carry agent-platform's
-	// audience (cross-client scope), so every consumer accepts them as before.
-	PortalClientID     = "agent-platform-portal"
-	PortalClientSecret = "agent-platform-portal-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
 	// An audience-only client: Giant Swarm apiservers trust its id, and it
 	// trusts agent-platform to request its audience. It never runs a flow.
 	DexK8sAuthenticatorClientID = "dex-k8s-authenticator"
@@ -162,7 +154,7 @@ const DefaultAPIServerPort = 6443
 // image is the major.minor components.substrate installs) — a chart that
 // leaves the kagent range open across a Substrate release boots no golden
 // actor (agentlab#187).
-const DefaultChartVersion = "4.185.1"
+const DefaultChartVersion = "4.189.0"
 
 // ChartRepository is where the agent-platform chart releases live.
 const ChartRepository = "oci://gsoci.azurecr.io/charts/giantswarm/agent-platform"
@@ -341,6 +333,41 @@ var refusalNoticesChartFloor = semver.MustParse("4.154.0")
 // chart directory, a branch build.
 func (c *Config) RefusalNoticesChart() bool {
 	_, below := c.chartBelow(refusalNoticesChartFloor)
+	return !below
+}
+
+// kubernetesAudiencesChartFloor is the first agent-platform release whose
+// schema takes global.identity.kubernetes.audiences, the audiences the
+// Kubernetes API server accepts; an older release refuses the key.
+var kubernetesAudiencesChartFloor = semver.MustParse("4.186.0-rc.1")
+
+var dedicatedPortalClientChartFloor = semver.MustParse("4.188.0-rc.2")
+
+func (c *Config) DedicatedPortalClientChart() bool {
+	_, below := c.chartBelow(dedicatedPortalClientChartFloor)
+	return !below
+}
+
+// MusterOutboundChartFloor is the first agent-platform release whose muster
+// range starts at 5.68.0-rc.1, which guards an organization's MCPServer
+// destinations and takes muster.outbound.privateHosts (giantswarm/muster#1996,
+// the chart's agent-platform.muster.outboundSafetyFloor); an older release
+// may run a muster whose closed schema refuses the key.
+var MusterOutboundChartFloor = semver.MustParse("4.190.0-rc.2")
+
+// MusterOutboundChart reports whether the lab's meta chart runs a muster
+// that takes muster.outbound: a released chart from MusterOutboundChartFloor
+// on, a chart directory, a branch build.
+func (c *Config) MusterOutboundChart() bool {
+	_, below := c.chartBelow(MusterOutboundChartFloor)
+	return !below
+}
+
+// KubernetesAudiencesChart reports whether the lab's meta chart takes
+// global.identity.kubernetes.audiences: a released chart from
+// kubernetesAudiencesChartFloor on, a chart directory, a branch build.
+func (c *Config) KubernetesAudiencesChart() bool {
+	_, below := c.chartBelow(kubernetesAudiencesChartFloor)
 	return !below
 }
 
@@ -625,7 +652,8 @@ type Platform struct {
 	// agent-platform, forward-token auth against the lab Dex). The node is a
 	// privileged container, so the host's /dev/kvm and /dev/vhost-vsock are
 	// in it for the pod. The guest image is the artifact the chart's release
-	// published, or a local build pushed into the lab registry (imageDir).
+	// published, or a local build signed with this machine's build key and
+	// pushed to the guest image registry over HTTPS (imageDir).
 	// `agentlab configure` turns it off on a machine without the devices;
 	// --vm-manager turns it on. A build of the checkout swaps in through
 	// devImages.
@@ -723,10 +751,11 @@ type Platform struct {
 	// Agent Platform organizations: the chart's
 	// agentPlatformOrganizations.enabled, which installs
 	// agent-platform-operator and renders the organizations' roles and
-	// admission policies; `agentlab up` then keeps one default
-	// AgentPlatformOrganization in the root namespace
+	// admission policies, and organizationCRD.enabled, which installs the
+	// Organization CRD (the lab has no KaaS); `agentlab up` then keeps one
+	// default Organization with the Agent Platform enabled
 	// (organizations.go). On by default; it takes effect with the agents
-	// runtime on a chart from OrganizationsChartFloor on
+	// runtime on a chart from OrganizationKindChartFloor on
 	// (OrganizationsEnabled). `agentlab organizations-test` is the proof.
 	Organizations Organizations `yaml:"organizations"`
 	// Retired: the tenants mode (tenants.organizations, agent-manager's
@@ -792,6 +821,12 @@ type Organizations struct {
 // first that refuses tenants.organizations, the tenants mode
 // (giantswarm/agent-platform#1270, #1272).
 var OrganizationsChartFloor = semver.MustParse("4.175.0-rc.4")
+
+// OrganizationKindChartFloor is the first agent-platform release that runs
+// the organizations on the Organization kind (security.giantswarm.io), with
+// agentPlatformOrganizations.organizationCRD (giantswarm/agent-platform#1489).
+// The lab's organizations are Organizations, so they take effect from it on.
+var OrganizationKindChartFloor = semver.MustParse("4.187.0-rc.5")
 
 // Workspaces configures the workspace storage in the lab.
 type Workspaces struct {
@@ -1053,6 +1088,13 @@ type KlausGateway struct {
 	// the two Secrets the component reads: the placeholder Slack
 	// credentials and the OBO keys.
 	Enabled bool `yaml:"enabled"`
+	// A2AEntry turns on the A2A server's entry for outside applications
+	// (klausGateway.agentgatewayRoute.a2aServer) as giantswarm-platform-manager
+	// renders it, with the lab's two issuers: the lab Dex, whose applications
+	// act as themselves, and a second, in-cluster Dex standing in for a
+	// customer's identity provider, both exchanged at the lab Dex (RFC 8693).
+	// `agentlab a2a-entry-test` is its proof (docs/a2a-entry.md).
+	A2AEntry bool `yaml:"a2aEntry,omitempty"`
 }
 
 // DefaultDevctlVersion is the devctl release whose chart the lab installs
@@ -1931,13 +1973,15 @@ func LoadReadOnly() (cfg *Config, note string, err error) {
 
 // decodeTolerant is decodeStrict for a reader that writes nothing: a field
 // this release does not know is skipped, and note says which, who wrote the
-// file and how to get that release. Any other error is decodeStrict's.
+// file and how to get that release. Any other error is decodeStrict's. The
+// second decode starts again from recorded(), what a recorded file decodes
+// over: a file without issuerOnDomain still reads as the localhost issuer.
 func decodeTolerant(raw []byte, cfg *Config) (note string, err error) {
 	strict := decodeStrict(raw, cfg)
 	if strict == nil || !strings.Contains(strict.Error(), "not found in type") {
 		return "", strict
 	}
-	*cfg = *Default()
+	*cfg = *recorded()
 	cfg.ClusterName = ""
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return "", fmt.Errorf("parsing %s: %w", File, err)
@@ -2555,6 +2599,17 @@ func (c *Config) Validate() error {
 	if ref, ok := c.Platform.DevImages[DevImageAgentgateway]; ok && strings.Contains(ref, "@") {
 		return fmt.Errorf("platform.devImages.%s %q: the agentgateway controller names its proxies' image by registry, repository and tag (the chart's proxy.image values), so a digest ref cannot be forwarded — name a tag", DevImageAgentgateway, ref)
 	}
+	if c.Platform.KlausGateway.A2AEntry && !c.Platform.KlausGateway.Enabled {
+		return fmt.Errorf("platform.klausGateway.a2aEntry requires platform.klausGateway.enabled (the entry is klaus-gateway's A2A server)")
+	}
+	if c.Platform.KlausGateway.A2AEntry && !c.Platform.Organizations.Enabled {
+		return fmt.Errorf("platform.klausGateway.a2aEntry requires platform.organizations (the entry serves organization agents only)")
+	}
+	if c.Platform.KlausGateway.A2AEntry && c.Platform.Enabled {
+		if why, below := c.chartBelow(A2AEntryChartFloor); below {
+			return fmt.Errorf("platform.klausGateway.a2aEntry requires agent-platform %s or newer: %s", A2AEntryChartFloor, why)
+		}
+	}
 	// Swarmgeist is a client of the kagent controller: without the agents
 	// runtime the component has nothing to talk to.
 	if c.Platform.KlausGateway.Enabled && c.Platform.Enabled && !c.Platform.Agents {
@@ -2815,13 +2870,13 @@ func (c *Config) VMManagerEnabled() bool {
 
 // OrganizationsEnabled reports whether the platform runs Agent Platform
 // organizations: the platform with its agents runtime, the key on, and a
-// chart that carries the switch (OrganizationsChartFloor; a dev build or a
-// chart directory of the current line is taken to carry it).
+// chart that runs them on the Organization kind (OrganizationKindChartFloor;
+// a dev build or a chart directory of the current line is taken to).
 func (c *Config) OrganizationsEnabled() bool {
 	if !c.Platform.Enabled || !c.Platform.Agents || !c.Platform.Organizations.Enabled || c.LegacyChart() {
 		return false
 	}
-	_, below := c.chartBelow(OrganizationsChartFloor)
+	_, below := c.chartBelow(OrganizationKindChartFloor)
 	return !below
 }
 
@@ -2834,8 +2889,8 @@ func (c *Config) OrganizationsInactive() string {
 	case !c.Platform.Enabled || !c.Platform.Agents:
 		return "platform.organizations needs the platform with its agents runtime (platform.agents)"
 	}
-	chart, _ := c.chartBelow(OrganizationsChartFloor)
-	return fmt.Sprintf("platform.organizations needs agent-platform %s or newer (agentPlatformOrganizations); %s — `agentlab configure --chart-version <version>`, then `agentlab platform`", OrganizationsChartFloor, chart)
+	chart, _ := c.chartBelow(OrganizationKindChartFloor)
+	return fmt.Sprintf("platform.organizations needs agent-platform %s or newer (the Organization kind); %s — `agentlab configure --chart-version <version>`, then `agentlab platform`", OrganizationKindChartFloor, chart)
 }
 
 // AlertmanagerEnabled reports whether the lab runs the Alertmanager: the
@@ -2848,6 +2903,24 @@ func (c *Config) AlertmanagerEnabled() bool {
 // component: the platform with its agents runtime, and the key on.
 func (c *Config) KlausGatewayEnabled() bool {
 	return c.Platform.Enabled && c.Platform.Agents && c.Platform.KlausGateway.Enabled
+}
+
+// A2AEntryChartFloor is the first agent-platform line that renders the A2A
+// server's entry on the edge (giantswarm/agent-platform#1511) and derives
+// klaus-gateway's a2aServer block from it. 4.187.0-rc.12 to rc.16 carry it,
+// but the stable 4.187.0 was promoted from an earlier candidate and renders
+// nothing for the entry, so the floor is the next line.
+var A2AEntryChartFloor = semver.MustParse("4.188.0-rc.1")
+
+// A2AEntryEnabled reports whether the lab runs the A2A server's entry for
+// outside applications: klaus-gateway and organizations on, and a chart from
+// A2AEntryChartFloor on.
+func (c *Config) A2AEntryEnabled() bool {
+	if !c.KlausGatewayEnabled() || !c.Platform.KlausGateway.A2AEntry || !c.OrganizationsEnabled() {
+		return false
+	}
+	_, below := c.chartBelow(A2AEntryChartFloor)
+	return !below
 }
 
 // MusterReplicas is the number of muster pods the lab runs: two on the pod

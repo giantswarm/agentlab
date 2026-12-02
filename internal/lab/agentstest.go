@@ -266,10 +266,15 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 	logCtx, cancelLogs := context.WithTimeout(context.Background(), 60*time.Second)
 	events, _ := podLogs(logCtx, platformNamespace, "deploy/"+agentManagerMCPServer, agentManagerMCPServer, 5*time.Minute)
 	cancelLogs()
-	if !strings.Contains(events, "caller="+user.Email) {
-		return fmt.Errorf("agent-manager's log carries no `caller=%s` line for the create", user.Email)
+	claims, err := decodeJWTClaims(token)
+	if err != nil {
+		return err
 	}
-	note("HelmRelease managers %q, chartRef OCIRepository/%s, serviceAccountName %q, values.toolset %v, agent.harness %s, skill %s @ %.12s; OCIRepository %s -> %s @ %s (managers %q); agent-manager logged the write with caller=%s",
+	issuer, subject := stringAt(claims, "iss"), stringAt(claims, claimSubject)
+	if !managerLogNamesUser(events, user.Email, issuer, subject) {
+		return fmt.Errorf("agent-manager's log carries no line naming %s (user.issuer=%s user.subject=%s, or caller=%s) for the create", user.Email, issuer, subject, user.Email)
+	}
+	note("HelmRelease managers %q, chartRef OCIRepository/%s, serviceAccountName %q, values.toolset %v, agent.harness %s, skill %s @ %.12s; OCIRepository %s -> %s @ %s (managers %q); agent-manager logged the write as %s",
 		release.managers, release.Spec.ChartRef.Name, release.Spec.ServiceAccountName, toolset, kagentHarness, fixture.name(), fixture.Commit, agentChartOCIRepository, chartURL, chartRange, sourceManagers, user.Email)
 
 	step("The render: AgentTemplate %s with the display-name and icon-url annotations, Agent %s pairing it with Harness %s, its RemoteMCPServer %s carrying %s", agentsTestAgent, agentsTestAgent, kagentHarness, agentsTestAgent, toolsetHeader)
@@ -403,7 +408,7 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 		}
 	}
 
-	step("The agent-manager ServiceAccount holds no RBAC of its own beyond what the lab's switches grant — skills.mintGitAuthSecret the skills-Secret Role, agentPlatformOrganizations.enabled namespace and organization discovery (read-only), tenants.organizations.enabled the legacy tenant reconciler's ClusterRole, the chart-source Role on the agent chart's OCIRepository always (auth can-i --list --as=%s, against a ServiceAccount no binding names)", agentManagerServiceAccount)
+	step("The agent-manager ServiceAccount holds no RBAC of its own beyond what the lab's switches grant — skills.mintGitAuthSecret the skills-Secret Role, agentPlatformOrganizations.enabled namespace and organization discovery (read-only), defaultAgentModel.agent that Agent and the ModelConfigs' list, tenants.organizations.enabled the legacy tenant reconciler's ClusterRole, the chart-source Role on the agent chart's OCIRepository always (auth can-i --list --as=%s, against a ServiceAccount no binding names)", agentManagerServiceAccount)
 	rules, err := serviceAccountRules(agentManagerServiceAccount, kagentNamespace)
 	if err != nil {
 		return err
@@ -416,14 +421,15 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 	if err != nil {
 		return err
 	}
-	multiTenant, err := agentManagerMultiTenant()
+	args, err := agentManagerArgs()
 	if err != nil {
 		return err
 	}
+	multiTenant := multiTenantArg(args)
 	if switchedOn, _ := nestedValue(values, "tenants", "organizations", valuesEnabled).(bool); switchedOn && !multiTenant {
 		note("tenants.organizations.enabled is on, but agent-manager runs without --multi-tenant=true: the installed chart does not turn the tenant reconciler on, so its ClusterRole is not allowed")
 	}
-	grants := agentManagerGrants(values, multiTenant)
+	grants := append(agentManagerGrants(values, multiTenant), defaultModelAgentGrants(defaultModelAgentArg(args))...)
 	granted, err := rulesBeyondGrants(rulesBeyond(rules, baseline), grants)
 	if err != nil {
 		return err
@@ -491,7 +497,7 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 
 	fmt.Println()
 	fmt.Printf("PASS: muster aggregates %s* and agent-manager reports identity caller on the agent chart %s (Harness %s)\n", agentManagerToolPrefix, chartLine, kagentHarness)
-	fmt.Printf("PASS: create_agent without a toolset is refused naming the presets; with [%s] %s created -> Ready on Harness %s -> a turn as the person -> updated -> deleted %s through call_tool, every write requestedBy=%s and logged with caller=\n", agentsTestToolset, user.Email, kagentHarness, agentsTestAgent, user.Email)
+	fmt.Printf("PASS: create_agent without a toolset is refused naming the presets; with [%s] %s created -> Ready on Harness %s -> a turn as the person -> updated -> deleted %s through call_tool, every write requestedBy=%s and logged as the person\n", agentsTestToolset, user.Email, kagentHarness, agentsTestAgent, user.Email)
 	fmt.Printf("PASS: the HelmRelease carries the %s field manager, values.toolset [%s], agent.harness %s and the skill %s pinned to a commit next to OCIRepository %s at %s; its render is the AgentTemplate with %s and %s and the skill entry, the Agent referencing Harness %s, and RemoteMCPServer %s carrying %s=%s (%s=%s); delete_agent removes the release and the render\n",
 		agentManagerFieldManager, agentsTestToolset, kagentHarness, fixture.name(), agentChartOCIRepository, chartLine, displayNameAnnotation, iconURLAnnotation, kagentHarness, agentsTestAgent, toolsetHeader, agentsTestToolset, discoveryLabel, discoveryDisabledValue)
 	fmt.Printf("PASS: get_agent_status agrees with the Agent's status — ready on revision %.12s, and failed with the reason for an Agent on Harness %q\n", harness.LatestSuccessfulRevision, agentsTestNoHarness)
@@ -745,16 +751,15 @@ func agentManagerUpdate(s *musterSession, args map[string]any) (*agentManagerUpd
 	return &updated, nil
 }
 
-// agentManagerMultiTenant reads off agent-manager's Deployment whether it
-// runs --multi-tenant: before agent-platform 4.175.0 the tenant reconciler
-// of the tenants mode, and on the current line organization namespace
-// discovery. agentManagerGrants distinguishes their grants by the values.
-func agentManagerMultiTenant() (bool, error) {
+// agentManagerArgs reads the arguments of agent-manager's Deployment, from
+// which multiTenantArg and defaultModelAgentArg read the switches the chart
+// passes.
+func agentManagerArgs() ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	deploy, err := getObject(ctx, gvrDeployments, platformNamespace, agentManagerMCPServer)
 	if err != nil {
-		return false, fmt.Errorf("the agent-manager Deployment in %s: %w", platformNamespace, err)
+		return nil, fmt.Errorf("the agent-manager Deployment in %s: %w", platformNamespace, err)
 	}
 	containers, _, _ := unstructured.NestedSlice(deploy.Object, "spec", "template", "spec", "containers")
 	var args []string
@@ -763,8 +768,43 @@ func agentManagerMultiTenant() (bool, error) {
 		a, _, _ := unstructured.NestedStringSlice(container, "args")
 		args = append(args, a...)
 	}
-	return multiTenantArg(args), nil
+	return args, nil
 }
+
+// defaultModelAgentArg reads --default-model-agent off the arguments: the
+// Agent whose empty modelConfig agent-manager fills with the namespace's
+// default model (the chart's defaultAgentModel.agent); "" without it.
+func defaultModelAgentArg(args []string) string {
+	agent := ""
+	for _, arg := range args {
+		if name, value, ok := strings.Cut(strings.TrimPrefix(arg, "--"), "="); ok && name == "default-model-agent" {
+			agent = value
+		}
+	}
+	return agent
+}
+
+// defaultModelAgentGrants are the rows of agent-manager's Role
+// <fullname>-default-agent-model (templates/default-agent-model-rbac.yaml),
+// which the chart renders with defaultAgentModel.agent: get and patch that
+// one Agent, list the ModelConfigs for their default mark. None without an
+// agent.
+func defaultModelAgentGrants(agent string) []saGrant {
+	if agent == "" {
+		return nil
+	}
+	by := "defaultAgentModel.agent: fill " + agent + "'s empty modelConfig with the default model"
+	return []saGrant{
+		{resource: kagentAgentsResource, names: []string{agent}, verbs: []string{verbGet, verbPatch}, by: by},
+		{resource: kagentModelConfigsResource, verbs: []string{verbList}, by: by},
+	}
+}
+
+// The kagent resources of defaultModelAgentGrants, as ruleRows words them.
+const (
+	kagentAgentsResource       = "agents.api.kagent.dev"
+	kagentModelConfigsResource = "modelconfigs.api.kagent.dev"
+)
 
 // multiTenantArg reads --multi-tenant off the arguments as the chart writes
 // them (--name=value; a bare boolean flag is true).
@@ -893,8 +933,9 @@ var mintGrantVerbs = []string{"get", "update"}
 
 // Read verbs shared by the namespace discovery grant and RBAC assertions.
 const (
-	verbGet  = "get"
-	verbList = "list"
+	verbGet   = "get"
+	verbList  = "list"
+	verbPatch = "patch"
 )
 
 // chartSourceGrant is the chart-source Role's row: the agent chart's shared
@@ -911,7 +952,7 @@ var chartSourceGrant = saGrant{resource: fluxOCIRepositoryResource, names: []str
 //   - namespaces get/list: agent-manager finds the organization namespaces
 //     by their label agent-platform.giantswarm.io/organization
 //     (internal/organizations/namespaces.go);
-//   - agentplatformorganizations get/list: list_organizations reads the
+//   - organizations.security.giantswarm.io get/list: list_organizations reads the
 //     organizations and answers only those the caller's access reviews allow
 //     (agent-manager 2.24.0 on, since
 //     https://github.com/giantswarm/agent-manager/pull/361; optional, as an
@@ -985,7 +1026,7 @@ func (g saGrant) String() string {
 // the agent-manager ServiceAccount hold in the kagent namespace
 // according to the enabled mode:
 //   - agentPlatformOrganizations.enabled, with --multi-tenant: get and list
-//     namespaces and AgentPlatformOrganizations for organization discovery
+//     namespaces and Organizations for organization discovery
 //     (organizationDiscoveryGrants). Organization operations themselves run
 //     as the caller; no reconciler writes or Secret reads belong to the
 //     ServiceAccount. With the organizations off the chart renders neither;

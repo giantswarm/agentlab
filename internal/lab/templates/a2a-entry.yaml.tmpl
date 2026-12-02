@@ -1,0 +1,104 @@
+{{- with .A2AEntry }}
+# The A2A server's entry for outside applications (platform.klausGateway.a2aEntry,
+# a2aentry.go, docs/a2a-entry.md). A test fixture, not a real integration:
+# a second Dex standing in for a customer's identity provider, issuing its
+# users' tokens (email and groups, the password grant) to the application's
+# backend, on the edge as
+# {{ .OutsideIssuer }} so this host and the lab Dex's exchange connector reach it
+# under one issuer URL; and the Secret agentgateway reads the exchange
+# client's secret from. Every secret here is the lab's own.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .IdPName }}
+  namespace: agent-platform
+  labels: { {{ .Label }}: {{ .LabelValue }} }
+stringData:
+  config.yaml: |
+    issuer: {{ .OutsideIssuer }}
+    storage: { type: memory }
+    enablePasswordDB: true
+    web: { http: 0.0.0.0:{{ .IdPPort }} }
+    oauth2: { grantTypes: [password], passwordConnector: local, skipApprovalScreen: true }
+    expiry: { idTokens: 30m }
+    staticPasswords:
+{{- range .OutsideUsers }}
+      - email: "{{ .Email }}"
+        hash: "{{ $.A2AEntry.UserPasswordHash }}"
+        username: "{{ .Email }}"
+        userID: "{{ userID .Email }}"
+        emailVerified: true
+        groups: [{{ join .Groups ", " }}]
+{{- end }}
+    staticClients:
+{{- range .OutsideApps }}
+      - id: {{ .ID }}
+        name: {{ .Name }}
+        secret: {{ .Secret }}
+{{- end }}
+      - id: {{ .Audience }}
+        name: A2A entry audience (lab)
+        secret: {{ .AudienceSecret }}
+        trustedPeers: [{{ .OutsidePeers }}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .IdPName }}
+  namespace: agent-platform
+  labels: { {{ .Label }}: {{ .LabelValue }}, app: {{ .IdPName }} }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: {{ .IdPName }} } }
+  template:
+    metadata:
+      labels: { app: {{ .IdPName }} }
+      annotations: { agentlab.giantswarm.io/config-checksum: "REPLACED_AT_APPLY" }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: dex
+          image: {{ .DexImage }}
+          args: [dex, serve, /etc/a2a-idp/config.yaml]
+          ports: [{ containerPort: {{ .IdPPort }} }]
+          readinessProbe: { httpGet: { path: /healthz, port: {{ .IdPPort }} }, periodSeconds: 2 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+          volumeMounts:
+            - { name: config, mountPath: /etc/a2a-idp, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: config, secret: { secretName: {{ .IdPName }} } }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .IdPName }}
+  namespace: agent-platform
+  labels: { {{ .Label }}: {{ .LabelValue }} }
+spec:
+  selector: { app: {{ .IdPName }} }
+  ports: [{ port: {{ .IdPPort }}, targetPort: {{ .IdPPort }} }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ .IdPName }}
+  namespace: agent-platform
+  labels: { {{ .Label }}: {{ .LabelValue }} }
+spec:
+  hostnames: [{{ .OutsideHost }}]
+  parentRefs: [{ name: agentgateway, sectionName: https }]
+  rules:
+    - backendRefs: [{ name: {{ .IdPName }}, port: {{ .IdPPort }} }]
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .ExchangeSecretName }}
+  namespace: agent-platform
+  labels: { {{ .Label }}: {{ .LabelValue }} }
+stringData:
+  {{ .ExchangeSecretKey }}: {{ .ExchangeSecret }}
+{{- end }}

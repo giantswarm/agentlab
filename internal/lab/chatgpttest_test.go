@@ -10,6 +10,9 @@ import (
 	"github.com/giantswarm/agentlab/internal/config"
 )
 
+// testDevelopers is the lab users' shared group in these tests.
+const testDevelopers = "developers"
+
 // The chart's model is a person's own login only without apiKeySecret, and
 // counts only once kagent accepted it.
 func TestJudgeChatGPTModel(t *testing.T) {

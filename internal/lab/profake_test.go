@@ -105,6 +105,33 @@ func TestProFakeRefusesTokenless(t *testing.T) {
 	}
 }
 
+// TestProFakeAnonymousAnswersTokenless: as an organization namespace's MCP
+// server, which muster calls with no identity, the anonymous fake answers a
+// token-less call, and its record of the call names no caller.
+func TestProFakeAnonymousAnswersTokenless(t *testing.T) {
+	f := newProFake()
+	f.anonymous = true
+	srv := httptest.NewServer(f.handler())
+	t.Cleanup(srv.Close)
+	c := &proFakeClient{t: t, srv: srv}
+	result := c.callTool(proToolListIssues, map[string]any{argBoard: proFakeBoard})
+	if isErr, _ := result["isError"].(bool); isErr {
+		t.Fatalf("a token-less list_issues failed: %v", result[toolResultContent])
+	}
+	resp, err := http.Get(srv.URL + proFakeCallsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var calls []proFakeCall
+	if err := json.NewDecoder(resp.Body).Decode(&calls); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0].Caller != "" || listIssuesCalls(calls) != 1 {
+		t.Errorf("the fake recorded %+v, want one list_issues call of board %s without a caller", calls, proFakeBoard)
+	}
+}
+
 // TestProFakeHandshake: initialize echoes the client's revision and
 // declares tools, a notification is accepted without a body, tools/list
 // names the read tools muster aggregates as x_pro_*.

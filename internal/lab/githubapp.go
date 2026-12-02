@@ -60,7 +60,7 @@ func ensureGitHubAppSecret(_ context.Context, cfg *config.Config) error {
 	}); err != nil {
 		return err
 	}
-	if _, err := ensureSourcedKey(cfg, sourcedSecretKey{ns: platformNamespace, name: gitHubAppSecret, key: gitHubAppSecretPrivateKey,
+	if _, err := ensureSourcedKey(sourcedSecretKey{ns: platformNamespace, name: gitHubAppSecret, key: gitHubAppSecretPrivateKey,
 		field: "githubApp.privateKeySource", source: app.PrivateKeySource, consumer: "agent-manager"}); err != nil {
 		return err
 	}
@@ -86,7 +86,7 @@ func ensurePortalGitHubAppSecret(cfg *config.Config) error {
 		{"githubApp.privateKeySource", app.PrivateKeySource, portalGitHubAppPrivateKeyKey},
 		{"githubApp.clientSecretSource", app.ClientSecretSource, portalGitHubAppClientSecretKey},
 	} {
-		if _, err := ensureSourcedKey(cfg, sourcedSecretKey{ns: platformNamespace, name: portalGitHubAppSecret, key: v.key,
+		if _, err := ensureSourcedKey(sourcedSecretKey{ns: platformNamespace, name: portalGitHubAppSecret, key: v.key,
 			field: v.field, source: v.source, consumer: "the portal"}); err != nil {
 			return err
 		}

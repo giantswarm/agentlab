@@ -132,6 +132,7 @@ Claude Code: claude mcp add --transport http muster https://muster.127.0.0.1.nip
 		inGroup(groupTesting, organizationsTestCmd()),
 		inGroup(groupTesting, toolsetsTestCmd()),
 		inGroup(groupTesting, signInTestCmd()),
+		inGroup(groupTesting, approvalTestCmd()),
 		inGroup(groupTesting, modelsTestCmd()),
 		inGroup(groupTesting, servingTestCmd()),
 		inGroup(groupTesting, vmManagerTestCmd()),
@@ -146,11 +147,9 @@ Claude Code: claude mcp add --transport http muster https://muster.127.0.0.1.nip
 		inGroup(groupTesting, harnessMatrixTestCmd()),
 		inGroup(groupTesting, substrateTunnelTestCmd()),
 		inGroup(groupTesting, a2aTestCmd()),
+		inGroup(groupTesting, a2aEntryTestCmd()),
 		inGroup(groupTesting, klausGatewayTestCmd()),
 		inGroup(groupTesting, decisionsTestCmd()),
-		inGroup(groupTesting, beekeeperDecisionsTestCmd()),
-		inGroup(groupTesting, beekeeperCentralTestCmd()),
-		inGroup(groupTesting, beekeeperSubscriptionsTestCmd()),
 		inGroup(groupTesting, backstageTestCmd()),
 		inGroup(groupTesting, roadmapTestCmd()),
 		inGroup(groupTesting, shaperTestCmd()),
@@ -170,7 +169,9 @@ Claude Code: claude mcp add --transport http muster https://muster.127.0.0.1.nip
 		browserCmd(),
 		slackFakeCmd(),
 		proFakeCmd(),
+		approvalFixtureCmd(),
 		mockLLMCmd(),
+		a2aEntryMCPCmd(),
 		skillHostCmd(),
 	)
 	return root
@@ -203,6 +204,7 @@ func slackFakeCmd() *cobra.Command {
 // network, where muster reaches it: plumbing, hidden, never typed by a person.
 func proFakeCmd() *cobra.Command {
 	var listen string
+	var anonymous bool
 	cmd := &cobra.Command{
 		Use:    "pro-fake",
 		Short:  "Serve roadmap-test's fake pro, a fixture board over MCP (run by the proof, in a container)",
@@ -211,10 +213,11 @@ func proFakeCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return lab.ServeFakePro(ctx, listen)
+			return lab.ServeFakePro(ctx, listen, anonymous)
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", "0.0.0.0:8080", "address to serve the fake pro on")
+	cmd.Flags().BoolVar(&anonymous, "anonymous", false, "answer requests without a bearer too: organizations-test's public part serves it as an organization namespace's MCP server, which muster calls with no identity")
 	return cmd
 }
 
@@ -1266,12 +1269,12 @@ func podsCmd() *cobra.Command {
 // turnCmd is `agentlab turn`: one conversation with an agent as a lab user
 // through the edge, or the roster that user sees.
 func turnCmd() *cobra.Command {
-	var user, template, harness, session, decide, reason, events, shareWith string
+	var user, namespace, template, harness, session, decide, reason, events, shareWith string
 	var shareTTL time.Duration
 	var list, keep, suspend, del bool
 	cmd := &cobra.Command{
-		Use:   "turn (--list | --template <name> <prompt> | --session <id> --delete)",
-		Short: "One turn with an agent as a lab user through the edge, the roster that user sees (--list), or the delete of a kept Session (--delete)",
+		Use:   "turn (--list | --template <name> [--namespace <ns>] <prompt> | --session <id> --delete)",
+		Short: "One turn with an agent as a lab user through the edge, the roster that user sees in every namespace (--list), or the delete of a kept Session (--delete)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadConfig()
@@ -1288,10 +1291,13 @@ func turnCmd() *cobra.Command {
 				switch {
 				case session == "":
 					return fmt.Errorf("--delete needs --session")
-				case list || template != "" || len(args) == 1 || keep || suspend || shareWith != "" || decide != "" || events != "":
+				case list || namespace != "" || template != "" || len(args) == 1 || keep || suspend || shareWith != "" || decide != "" || events != "":
 					return fmt.Errorf("--delete takes only --session and --user")
 				}
 				return lab.DeleteSession(cfg, user, session)
+			}
+			if namespace != "" && (list || session != "") {
+				return fmt.Errorf("--namespace picks the Agent a new Session is created of: it goes with --template, not with --list or --session")
 			}
 			switch {
 			case list && (template != "" || len(args) == 1):
@@ -1315,11 +1321,12 @@ func turnCmd() *cobra.Command {
 			if decide != "" && decide != "approve" && decide != "reject" {
 				return fmt.Errorf("--decide takes approve or reject, not %q", decide)
 			}
-			return lab.Turn(cfg, user, template, harness, prompt, session, decide, reason, events, shareWith, shareTTL, keep, suspend)
+			return lab.Turn(cfg, user, namespace, template, harness, prompt, session, decide, reason, events, shareWith, shareTTL, keep, suspend)
 		},
 	}
 	cmd.Flags().StringVar(&user, "user", "", "the lab user to act as (default: the first admin in agentlab.yaml)")
-	cmd.Flags().StringVar(&template, "template", "", "the AgentTemplate in the kagent namespace to converse with (the Session is created of the Agent that pairs it with a Harness)")
+	cmd.Flags().StringVar(&template, "template", "", "the AgentTemplate to converse with, in any namespace the user may list (the Session is created, in the Agent's own namespace, of the Agent that pairs it with a Harness, or of the inline Agent of that name); a name with Agents in more than one namespace needs --namespace")
+	cmd.Flags().StringVar(&namespace, "namespace", "", "with --template: choose among the Agents of this namespace only (default: every namespace the user may list)")
 	cmd.Flags().StringVar(&harness, "harness", "", "the Harness the Agent must reference: the conversation runs on the Agent pairing the template with it (default: the Agent of the template that reports Ready, as the portal picks it)")
 	cmd.Flags().StringVar(&session, "session", "", "continue this Session instead of creating one (from a previous --keep)")
 	cmd.Flags().StringVar(&session, "instance", "", "the former name of --session")
@@ -1332,7 +1339,7 @@ func turnCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&shareTTL, "share-ttl", 0, "with --share-with: how long the share's token grants access (default: until it is revoked)")
 	cmd.Flags().StringVar(&events, "events", "", "write every streamed A2A event of the turn to this file, one JSON object per line")
 	cmd.Flags().StringVar(&reason, "reason", "", "with --decide reject: the reason sent with the rejection")
-	cmd.Flags().BoolVar(&list, "list", false, "print the roster this user sees instead of a turn")
+	cmd.Flags().BoolVar(&list, "list", false, "print the roster this user sees, every Agent of every namespace the user may list as <namespace>/<name>, instead of a turn")
 	return cmd
 }
 
@@ -1737,7 +1744,7 @@ func configureCmd() *cobra.Command {
 	cmd.Flags().StringVar(&chartBranch, "chart-branch", "", "the dev channel: follow this agent-platform branch's newest dev build (resolved now and on every up/platform, written to chartVersion); \"\" returns to the stable channel and, unless --chart-version pins one, the default release takes the branch's build's place in chartVersion")
 	cmd.Flags().StringSliceVar(&modelManagerBackends, "model-manager-backends", nil, fmt.Sprintf("pin the host model servers, in order (%s; the first is model-manager's default backend) instead of the ones the discovery finds", strings.Join(config.ModelManagerBackends, ", ")))
 	cmd.Flags().BoolVar(&vmManager, "vm-manager", false, "run the platform's VM provisioner (vm-manager) as a pod of the node; --vm-manager=false turns it off (needs /dev/kvm and /dev/vhost-vsock on this machine)")
-	cmd.Flags().StringVar(&vmManagerImageDir, "vm-manager-image-dir", "", "a local guest image build the vm-manager pod boots instead of its release's: a vm-manager checkout's images/build after `make -C images`, pushed into the lab registry at `agentlab platform` (empty for the release's)")
+	cmd.Flags().StringVar(&vmManagerImageDir, "vm-manager-image-dir", "", "a local guest image build the vm-manager pod boots instead of its release's: a vm-manager checkout's images/build after `make -C images`, signed with this machine's build key and pushed to the guest image registry at `agentlab platform`; the vm-manager dev image must trust that key (empty for the release's)")
 	cmd.Flags().BoolVar(&klausGateway, "klaus-gateway", false, "run Swarmgeist (klaus-gateway) as the meta chart's in-cluster component: A2A on the in-cluster controller target, Slack on a placeholder Secret (its Web API the proof's fake), the OBO link store in a Secret (needs agents); --klaus-gateway=false turns it off")
 	cmd.Flags().BoolVar(&devctl, "devctl", false, "run devctl's MCP server from its released chart, registered with muster (x_devctl_*), acting on GitHub as the person with their grant of the workspaces' github instance App (needs agents and that instance); `agentlab coding-test --part devctl` proves it; --devctl=false uninstalls it")
 	cmd.Flags().StringVar(&devctlVersion, "devctl-version", "", "the devctl release --devctl installs (default "+config.DefaultDevctlVersion+"); \"\" returns to the default")
@@ -1964,7 +1971,7 @@ func vmManagerImagesNote(vmm config.VMManager) string {
 	if vmm.ImageDir == "" {
 		return "the guest image its release published (--vm-manager-image-dir <a vm-manager checkout's images/build> boots a local build)"
 	}
-	return "the local guest image build of " + vmm.ImageDir + ", pushed into the lab registry at `agentlab platform`"
+	return "the local guest image build of " + vmm.ImageDir + ", signed with this machine's build key and pushed to the guest image registry at `agentlab platform`"
 }
 
 func loginCmd() *cobra.Command {
@@ -2142,7 +2149,7 @@ func vmManagerTestCmd() *cobra.Command {
 	var opts lab.VMManagerTestOptions
 	cmd := &cobra.Command{
 		Use:   "vm-manager-test [email]",
-		Short: "Headless vm-manager proof (the VM provisioner as a pod of the node): 401 anonymous -> the person's token accepted -> x_vm-manager_* through muster (annotations, get_host, images, networks) -> create_vm -> ready -> attestation -> delete_vm",
+		Short: "Headless vm-manager proof (the VM provisioner as a pod of the node): 401 anonymous (API and /metrics) -> the person's token accepted -> x_vm-manager_* through muster (annotations, get_host, images, networks) -> create_vm -> ready -> attestation -> delete_vm",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadProofLab()
@@ -2341,7 +2348,7 @@ func organizationsTestCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "organizations-test",
 		Aliases: []string{"tenants-test"},
-		Short:   "Headless Agent Platform organizations proof (platform.organizations): two AgentPlatformOrganizations in the lab's root namespace, one member each (alice and bob, bound by group as editors): each creates and runs an agent in their own organization and every surface (the Kubernetes API, the kagent API through the edge, Slack; the Dev Portal proven by the browser suite's organizations.spec.ts) lists the same agents -> the negative cross-organization tests, each naming its surface and boundary: Kubernetes (agents, sessions, connectors, models, Secrets, HelmReleases), the kagent API and A2A, muster's listing, the other organization's model, in-cluster endpoints on 443 through the egress gateway -> the management-cluster profile: the object-count ResourceQuota, a Kyverno PolicyException for agents-* that does not lift the sandbox admission policies, cleanup of an Orphaned organization with a member-owned running session, snapshot-prefix isolation and both proof organizations deleted at completion",
+		Short:   "Headless Agent Platform organizations proof (platform.organizations): two Organizations with the Agent Platform enabled, one member each (alice and bob, bound by group as editors): each creates and runs an agent in their own organization and every surface (the Kubernetes API, the kagent API through the edge, Slack; the Dev Portal proven by the browser suite's organizations.spec.ts) lists the same agents -> the negative cross-organization tests, each naming its surface and boundary: Kubernetes (agents, sessions, connectors, models, Secrets, HelmReleases), the kagent API and A2A, muster's listing, the other organization's model, in-cluster endpoints on 443 through the egress gateway -> the management-cluster profile: the object-count ResourceQuota, a Kyverno PolicyException for agents-* that does not lift the sandbox admission policies, cleanup of an Orphaned organization with a member-owned running session, snapshot-prefix isolation and both proof organizations deleted at completion",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadProofLab()
@@ -2354,7 +2361,8 @@ func organizationsTestCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.GatewayImage, "gateway-image", "", "the klaus-gateway image the Slack steps run on the host network (on macOS the kind network, HACKS.md U35; default: the release the lab's meta chart runs as its klaus-gateway component); the steps need one with giantswarm/klaus-gateway#486, 4.10.0 or later")
 	cmd.Flags().StringVar(&opts.GatewayBinary, "gateway-binary", "", "a local klaus-gateway build to run instead of the image")
 	cmd.Flags().BoolVar(&opts.SkipSlack, "skip-slack", false, "leave out the Slack surface (klaus-gateway on the host): its lines read SKIP")
-	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part: cleanup (erasure is an alias) or credentials (an organization admin's model without a key through muster, what each MCP client generation is answered, the save through agent-manager's credential API as a pull request opened as the person with the Secret SOPS-encrypted, Flux applying and decrypting it, the organization's erasure, and a tenant MCP server's sign-in attributed to its key; each missing prerequisite a SKIP naming its fix) or admins (a Giant Swarm Organization's admins, cluster-admin in its namespace only by rbac-operator's RoleBinding, create an organization alone through create_organization: created with its first admins, not pending; the operator's organizations-admin mirror of that binding, and none of a hand-written cluster-admin binding, a ServiceAccount or system: subject, or a binding being deleted; a hand-written binding's person and the other Giant Swarm Organization's admin refused with nothing written); empty runs every organization check")
+	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part: cleanup (erasure is an alias) or credentials (an organization admin's model without a key through muster, what each MCP client generation is answered, the save through agent-manager's credential API as a pull request opened as the person with the Secret SOPS-encrypted, Flux applying and decrypting it, the organization's erasure, and a tenant MCP server's sign-in attributed to its key; each missing prerequisite a SKIP naming its fix) or admins (an organization's admins are its spec.admins: create_organization writes them and no RoleBinding, agent-platform-operator binds them to agent-platform:admin and follows a change or an empty list through update_organization; nobody else binds agent-platform:admin, add_organization_member refuses the admin role, a person without create on Organizations is refused create_organization, nothing written, and nobody switches an organization's Agent Platform off) or public (each organization's public namespace: both namespaces labelled and the operator's everyone binding; a member of agentlab-a, who is no member of agentlab-b, lists agentlab-b's public agent with list_agents and public: true, starts a Session on it with organization and public: true, sees its public MCP server through muster, and an agent of agentlab-a whose toolset names that server calls it as the member; an editor of agentlab-b cannot publish; an empty public namespace is named nowhere; where the organizations run in mode commit into a proof repository, a public write is refused while agentlab-b's content path has no kustomization file, the part adds that kustomization.yaml through a pull request it merges, and the write lands under <content path>/public; with klaus-gateway the member's Slack start of the public agent; the move (move_agent, agent-manager "+lab.OrganizationPublicMoveFloor+" or later, else a SKIP): agentlab-b's admin moves a private agent to the public namespace, whose dry run names the admin's own Session and counts or states others', the member starts a Session on it, the admin moves it back and the member is refused, and an editor's move is refused by the API server with nothing deleted; needs agent-platform-operator "+lab.OrganizationPublicOperatorFloor+" and agent-manager "+lab.OrganizationPublicManagerFloor+" or later, and klaus-gateway "+lab.OrganizationPublicGatewayFloor+" or later for Slack); without --part the run is the organizations proof itself (the members' agents, every surface, the cross-organization tests and the management-cluster profile, the cleanup check included) and runs none of the parts")
+	cmd.Flags().StringVar(&opts.MCPFixtureBinary, "mcp-fixture-binary", "", "the static Linux agentlab the public part's MCP server fixture container runs on the kind network (default: this binary; on macOS build one with `GOOS=linux CGO_ENABLED=0 go build`)")
 	return cmd
 }
 
@@ -2377,6 +2385,44 @@ func a2aTestCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().DurationVar(&readyTimeout, "ready-timeout", 4*time.Minute, "how long the fixture agent's golden boot may take before the proof gives up")
+	return cmd
+}
+
+func a2aEntryTestCmd() *cobra.Command {
+	var opts lab.A2AEntryTestOptions
+	cmd := &cobra.Command{
+		Use:   "a2a-entry-test",
+		Short: "Headless proof of the A2A entry for outside applications (platform.klausGateway.a2aEntry): both issuers' tokens checked and exchanged at the edge, cards, refusals, turns with a tool call through muster, request metadata reaching tools/call only, and the permission matrix of two organizations through the entry and agent-manager (own, other, guessed, shared, revoked)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := loadProofLab()
+			if err != nil {
+				return err
+			}
+			return lab.A2AEntryTest(cfg, opts)
+		},
+	}
+	cmd.Flags().DurationVar(&opts.ReadyTimeout, "ready-timeout", 4*time.Minute, "how long each fixture agent's boot may take before the proof gives up")
+	cmd.Flags().StringVar(&opts.MCPBinary, "mcp-binary", "", "a static linux agentlab binary for the stand-in MCP server's container (default: this one)")
+	return cmd
+}
+
+// a2aEntryMCPCmd is the stand-in MCP server a2a-entry-test runs in a
+// container on the kind network: plumbing, hidden, never typed by a person.
+func a2aEntryMCPCmd() *cobra.Command {
+	var listen string
+	cmd := &cobra.Command{
+		Use:    "a2a-entry-mcp",
+		Short:  "Serve a2a-entry-test's stand-in MCP server (run by the proof, in a container)",
+		Args:   cobra.NoArgs,
+		Hidden: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return lab.ServeA2AEntryMCP(ctx, listen)
+		},
+	}
+	cmd.Flags().StringVar(&listen, "listen", "0.0.0.0:8080", "address to serve the MCP server on")
 	return cmd
 }
 
@@ -2426,6 +2472,34 @@ func signInTestCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.ModelConfig, "model-config", "", "the ModelConfig of the kagent and claude agents (default: the kagent namespace's default, as agent-manager reports it); codex runs on the lab's Responses model, else the mockllm")
 	cmd.Flags().StringVar(&opts.MockLLMBinary, "mockllm-binary", "", "the static linux agentlab binary the mockllm's container runs (default: this one)")
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 5*time.Minute, "how long an agent may take to become Ready")
+	return cmd
+}
+
+func approvalTestCmd() *cobra.Command {
+	var followUp bool
+	cmd := &cobra.Command{
+		Use:   "approval-test",
+		Short: "Prove Muster approvals through the live portal and kagent, including ownership, digest, one-use, decline and browser fallback",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := loadProofLab()
+			if err != nil {
+				return err
+			}
+			return lab.ApprovalTest(cfg, followUp)
+		},
+	}
+	cmd.Flags().BoolVar(&followUp, "follow-up", false, "request approval on a follow-up turn after a tool-free initial message")
+	return cmd
+}
+
+func approvalFixtureCmd() *cobra.Command {
+	var listen string
+	cmd := &cobra.Command{
+		Use: "approval-fixture", Hidden: true,
+		RunE: func(cmd *cobra.Command, args []string) error { return lab.ServeApprovalFixture(listen) },
+	}
+	cmd.Flags().StringVar(&listen, "listen", "0.0.0.0:8080", "HTTP listen address")
 	return cmd
 }
 
@@ -2615,76 +2689,6 @@ func decisionsTestCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.GatewayBinary, "gateway-binary", "", "a local klaus-gateway build to run instead of the image — the proof of a branch")
 	cmd.Flags().IntVar(&opts.Port, "gateway-port", 0, "host port of the gateway's endpoints; the admin endpoints take the next port, the fake Slack Web API the one after (default: the lab's own, 18090 plus ten per port its apiServerPort sits above 6443, so two labs never share one)")
 	cmd.Flags().StringVar(&opts.RunDir, "run-dir", "", "directory for the gateway's stores, keys and log, kept afterwards (default: a temporary directory, removed)")
-	return cmd
-}
-
-func beekeeperDecisionsTestCmd() *cobra.Command {
-	var opts lab.BeekeeperDecisionsTestOptions
-	cmd := &cobra.Command{
-		Use:   "beekeeper-decisions-test",
-		Short: "Headless proof of beekeeper's decisions in Slack: beekeeper serve on the host over the lab's beekeeper resources, behind muster with the person's token forwarded, klaus-gateway and the fake Slack Web API; a decision for a person answered by their Choose click after another user's click was refused, a team's answered by a thread reply, one closed with its default at its due time refusing a late click, one withdrawn, each outcome an Event",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			return lab.BeekeeperDecisionsTest(cfg, opts)
-		},
-	}
-	cmd.Flags().StringVar(&opts.Version, "beekeeper-version", lab.BeekeeperDecisionsVersionDefault, "the beekeeper release whose binary and CRDs run")
-	cmd.Flags().StringVar(&opts.Binary, "beekeeper-binary", "", "a local linux beekeeper build to run instead of the release's binary — the proof of a branch")
-	cmd.Flags().StringVar(&opts.GatewayImage, "gateway-image", "", "the klaus-gateway image to run on the host network (default: the release the lab's meta chart runs as its klaus-gateway component)")
-	cmd.Flags().BoolVar(&opts.GuideOnly, "guide-only", false, "run the guide's conversation steps (6 to 9) without the decisions (1 to 5)")
-	cmd.Flags().BoolVar(&opts.TeamGroup, "team-group", false, "make the team's Slack user group, the asker alone, who answers its decisions (serve.groups; beekeeper with serve.groups, a klaus-gateway with GET /groups/{group}/members/{email})")
-	cmd.Flags().StringVar(&opts.LocalBeekeeper, "local-beekeeper", "", "a host beekeeper build for step 9: the person's own machine, its standby watch delivering the Slack reply into a background Claude Code guide session (claude on PATH)")
-	cmd.Flags().StringVar(&opts.GatewayBinary, "gateway-binary", "", "a local klaus-gateway build to run instead of the image")
-	cmd.Flags().IntVar(&opts.Port, "gateway-port", 0, "host port of the gateway's endpoints; the next four take its admin endpoints, the fake Slack Web API, beekeeper serve and its Postgres (default: the lab's own, 18090 plus ten per port its apiServerPort sits above 6443, so two labs never share one)")
-	cmd.Flags().StringVar(&opts.RunDir, "run-dir", "", "directory for the stores, keys, serve's configuration and the logs, kept afterwards (default: a temporary directory, removed)")
-	return cmd
-}
-
-func beekeeperCentralTestCmd() *cobra.Command {
-	var opts lab.BeekeeperCentralTestOptions
-	cmd := &cobra.Command{
-		Use:   "beekeeper-central-test",
-		Short: "Headless proof of beekeeper's central resources: beekeeper serve behind muster (on the host, or in the lab cluster from its chart with --chart), two local beekeepers as two lab users through it; a lease one claims refused to the other with its holder, a central lane hold stopping the other's merges, two merges into one lane taking turns, a machine's agent on the central roster, an unreachable central instance refused with exit 69, a team note answered by the other, a decision one person's CLI files for the other answered on the other's machine and printed once by the filer's watch across a restart",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			return lab.BeekeeperCentralTest(cfg, opts)
-		},
-	}
-	cmd.Flags().StringVar(&opts.Version, "beekeeper-version", lab.BeekeeperCentralVersionDefault, "the beekeeper release whose binary and CRDs run")
-	cmd.Flags().StringVar(&opts.Binary, "beekeeper-binary", "", "a local static linux beekeeper build for serve and both machines instead of the release's binary — the proof of a branch")
-	cmd.Flags().IntVar(&opts.Port, "port", 18093, "beekeeper serve's port in the node's network; the next one takes its Postgres")
-	cmd.Flags().StringVar(&opts.Chart, "chart", "", "a beekeeper chart directory or oci:// reference (at --beekeeper-version): serve runs in the lab cluster from the chart, as an installation runs it, its Environment and lane from the chart's values and its mailboxes in a CloudNativePG database, instead of on the host")
-	cmd.Flags().StringVar(&opts.RunDir, "run-dir", "", "directory for serve's configuration, the two machines and the logs, kept afterwards (default: a temporary directory, removed)")
-	cmd.Flags().StringVar(&opts.Part, "part", "", "run one step instead of the proof: "+lab.CentralPartNotes+" (a decision the admin's CLI files with note add --for the other user is listed and queued as <context>#<n> on the other's machine, refused to its filer's answer and answered there with note answer; the filer's standby watch, down while it was answered, prints its answer.recorded line from the central feed exactly once across two restarts; a second decision is refused to its addressee's note done and withdrawn by its filer; the admin's agent folds a decision into an open central one and parks on it, and once it is answered the watch says AGENT RESUMABLE once with the answer)")
-	return cmd
-}
-
-func beekeeperSubscriptionsTestCmd() *cobra.Command {
-	var opts lab.BeekeeperSubscriptionsTestOptions
-	cmd := &cobra.Command{
-		Use:   "beekeeper-subscriptions-test",
-		Short: "Headless proof of resource subscriptions relayed per user by muster: beekeeper serve on the host behind muster, two lab users subscribed with subscriptions/listen (MCP 2026-07-28) to their own mailboxes; each message reaches its person's stream only, a subscription to the other's mailbox is refused",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			return lab.BeekeeperSubscriptionsTest(cfg, opts)
-		},
-	}
-	cmd.Flags().StringVar(&opts.Version, "beekeeper-version", lab.BeekeeperSubscriptionsVersionDefault, "the beekeeper release whose serve and CRDs run")
-	cmd.Flags().StringVar(&opts.Binary, "beekeeper-binary", "", "a local static linux beekeeper build for serve instead of the release's binary")
-	cmd.Flags().IntVar(&opts.Port, "port", 18095, "beekeeper serve's port in the node's network; the next one takes its Postgres")
-	cmd.Flags().StringVar(&opts.RunDir, "run-dir", "", "directory for serve's configuration and log, kept afterwards (default: a temporary directory, removed)")
 	return cmd
 }
 

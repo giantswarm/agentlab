@@ -23,6 +23,8 @@ import (
 
 const platformNamespace = "agent-platform"
 
+const backstageOIDCKey = "portal-dex-client-secret"
+
 // platformRelease is the platform's Helm release name. Also the name of the
 // muster installation Backstage surfaces: the chart's app-config registers
 // `gs.installations.<release name>` (backstage.installationName defaults to
@@ -68,13 +70,10 @@ const labCASecret = "dex-ca"
 // The platform's generated secrets (platformSecretsName): created once and
 // then left alone — regenerating the encryption key on every run would
 // invalidate every issued token. dex-client-secret must match the
-// `agent-platform` staticClient in the Dex config, portal-dex-client-secret
-// the portal's own (config.PortalClientID; the chart's backstage.oidcClientId
-// reads it under this key).
+// `agent-platform` staticClient in the Dex config.
 const (
 	platformSecretsName       = "agent-platform-secrets"
 	backstageSessionSecretKey = "backstage-session-secret"
-	portalClientSecretKey     = "portal-dex-client-secret" // #nosec G101 -- a Secret key name, not a credential
 )
 
 // The CoreDNS Deployment the Corefile rewrite rolls, in kube-system.
@@ -171,6 +170,11 @@ func PlatformUp(cfg *config.Config, offers Offers) error {
 func platformTopologyFor(cfg *config.Config) (platformTopology, error) {
 	var roster *platformRoster
 	if cfg.Platform.Enabled {
+		// The organizations' CRD switch on a chart without it is refused
+		// first, in the lab's words (organizationkind.go).
+		if err := checkOrganizationsChart(cfg); err != nil {
+			return platformTopology{}, err
+		}
 		chart := platformChartFor(cfg)
 		_, valuesPath, err := renderManifest(cfg, platformValuesTemplate)
 		if err == nil {
@@ -316,6 +320,11 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 	if err := cfg.CheckFamiliesChartFloor(); err != nil {
 		return err
 	}
+	// A chart that would refuse the organizations' CRD switch is refused
+	// here, before anything is applied (organizationkind.go).
+	if err := checkOrganizationsChart(cfg); err != nil {
+		return err
+	}
 	chart := platformChartFor(cfg)
 	// A dev build that waits for a component release is refused before the
 	// first object is applied (unreleased.go): `up` judged it before the
@@ -398,6 +407,15 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 		return err
 	}
 	if err := ensurePlatformSecrets(ctx); err != nil {
+		return err
+	}
+	// The A2A entry's outside issuer and exchange client Secret
+	// (a2aentry.go) — before the install: the chart's exchange policy reads
+	// the Secret, and the lab Dex's outside connector the issuer.
+	if err := ensureA2AEntry(ctx, cfg); err != nil {
+		return err
+	}
+	if err := waitA2AEntryIdP(ctx, cfg); err != nil {
 		return err
 	}
 	// The GitHub token (githubtoken.go) — before the install: the portal's
@@ -574,7 +592,7 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 			return err
 		}
 		if cfg.Platform.VMManager.ImageDir != "" {
-			step("Pushing the guest image of %s into the lab registry", cfg.Platform.VMManager.ImageDir)
+			step("Signing the guest image of %s with this machine's build key and pushing it to the guest image registry", cfg.Platform.VMManager.ImageDir)
 		}
 		if err := pushVMManagerGuestImage(context.Background(), cfg); err != nil {
 			return err
@@ -739,6 +757,31 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 			return err
 		}
 	}
+	// A vm-manager whose own NetworkPolicy is always on admits only the
+	// callers and in-cluster peers its values name: the lab's are muster,
+	// the probe pods, Dex and, for a local guest image, the guest image registry
+	// (vmmanagerpolicy.go). Into the values below.
+	var vmPolicy *vmManagerNetworkPolicy
+	if cfg.VMManagerEnabled() {
+		takes, err := vmManagerTakesPolicyPeers(cfg, roster)
+		if err != nil {
+			return err
+		}
+		if takes {
+			registryIP := ""
+			if cfg.Platform.VMManager.ImageDir != "" {
+				if registryIP, err = vmManagerGuestRegistryIP(cfg); err != nil {
+					return err
+				}
+			}
+			vmPolicy = vmManagerNetworkPolicyFor(cfg, registryIP)
+			peers := "muster, the probe pods, Dex"
+			if registryIP != "" {
+				peers += ", the guest image registry"
+			}
+			note("vm-manager's own network policy is always on: its values name the lab's callers and peers (%s)", peers)
+		}
+	}
 	// A chart whose render carries the workspace driver's CSIDriverConfig
 	// registers it with Substrate: the lab's own from an earlier install goes
 	// first, since Helm adopts no object another manager created. One that
@@ -807,6 +850,7 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 		clusterPins(t)
 		t.PostRenderers = postRenderers
 		t.VMManagerReleaseTimeout = vmGuestImage.timeoutValue()
+		t.VMManagerNetworkPolicy = vmPolicy
 	}); err != nil {
 		return err
 	}
@@ -1229,11 +1273,11 @@ func ensurePlatformSecrets(ctx context.Context) error {
 	if !exists {
 		if err := ensureSecret(platformNamespace, platformSecretsName, corev1.SecretTypeOpaque, map[string][]byte{
 			"dex-client-secret":       []byte(config.AgentPlatformClientSecret),
+			backstageOIDCKey:          []byte(config.BackstageClientSecret),
 			"registration-token":      []byte(randHex(32)),
 			"oauth-encryption-key":    []byte(randBase64(32)),
 			"valkey-password":         []byte(randHex(16)),
 			backstageSessionSecretKey: []byte(randBase64(32)),
-			portalClientSecretKey:     []byte(config.PortalClientSecret),
 		}); err != nil {
 			return err
 		}
@@ -1241,19 +1285,18 @@ func ensurePlatformSecrets(ctx context.Context) error {
 		return nil
 	}
 	note("%s already exists, leaving it alone", platformSecretsName)
+	if !secretHasKey(platformNamespace, platformSecretsName, backstageOIDCKey) {
+		patch := fmt.Sprintf(`{"stringData":{%q:%q}}`, backstageOIDCKey, config.BackstageClientSecret)
+		if err := patchObject(ctx, gvrSecrets, platformNamespace, platformSecretsName, types.MergePatchType, []byte(patch)); err != nil {
+			return err
+		}
+	}
 	if !secretHasKey(platformNamespace, platformSecretsName, backstageSessionSecretKey) {
 		patch := fmt.Sprintf(`{"stringData":{%q:%q}}`, backstageSessionSecretKey, randBase64(32))
 		if err := patchObject(ctx, gvrSecrets, platformNamespace, platformSecretsName, types.MergePatchType, []byte(patch)); err != nil {
 			return err
 		}
 		note("added %s to %s", backstageSessionSecretKey, platformSecretsName)
-	}
-	if !secretHasKey(platformNamespace, platformSecretsName, portalClientSecretKey) {
-		patch := fmt.Sprintf(`{"stringData":{%q:%q}}`, portalClientSecretKey, config.PortalClientSecret)
-		if err := patchObject(ctx, gvrSecrets, platformNamespace, platformSecretsName, types.MergePatchType, []byte(patch)); err != nil {
-			return err
-		}
-		note("added %s to %s", portalClientSecretKey, platformSecretsName)
 	}
 	return nil
 }

@@ -61,6 +61,14 @@ global:
     ca:
       secretName: dex-ca
       key: ca.crt
+{{- if .KubernetesAudiences }}
+    # The lab's API server checks the client id `{{ .KubernetesClientID }}`
+    # (--oidc-client-id), not the chart's default dex-k8s-authenticator: the
+    # chart's checks of the audiences muster needs read this list.
+    kubernetes:
+      audiences:
+        - {{ .KubernetesClientID }}
+{{- end }}
   observability:
     metrics:
       # Gates every monitor object the connectivity chart renders — the kagent
@@ -525,6 +533,21 @@ muster:
     # token for muster carries already.
     writesAsCaller:
       kubernetesAudience: kubernetes
+{{- with .MusterPrivateHosts }}
+    # platform.organizations (HACKS.md U53): muster calls an organization's
+    # MCPServer through its guarded outbound transport, which refuses an
+    # address in the cluster and plain http unless the platform lists the
+    # host here (muster 5.68.0-rc.1 on, its docs/operations/outbound.md
+    # "Private destinations"). The listed host is the Service of the MCP
+    # server fixture of `organizations-test --part public`
+    # (organizationstest_public.go), which it serves to an organization's
+    # namespaces.
+    outbound:
+      privateHosts:
+{{- range . }}
+        - "{{ . }}"
+{{- end }}
+{{- end }}
 {{- if .TenantsEnabled }}
     # The tenants mode of a chart before 4.175: muster also serves the
     # MCPServers of the org-* namespaces (the agent-permissions plan, D9).
@@ -766,18 +789,24 @@ tenants:
 {{- if .OrganizationsEnabled }}
 
 # platform.organizations: Agent Platform organizations. The meta chart
-# installs agent-platform-operator, which reconciles each
-# AgentPlatformOrganization into a namespace of its own
-# (agents-<name>-<random>), and the connectivity chart renders the
-# organizations' roles and admission policies and selects those namespaces
-# by the label agent-platform.giantswarm.io/organization (the credential
-# provider's grants, the workers' admission, kagent's authorizer). `agentlab
-# up` keeps the default organization (organizations.go); `agentlab
-# organizations-test` is the proof. The operator's values are the chart's
-# derivation: the lab's in-cluster snapshot store gives it the bucket
-# (snapshots.bucket from kagent.harness.snapshotLocation below).
+# installs agent-platform-operator, which reconciles each Organization
+# (security.giantswarm.io, cluster-scoped) with
+# spec.capabilities.agentPlatform.enabled into its namespace agents-<name>
+# and binds its spec.admins there, and the
+# connectivity chart renders the organizations' roles and admission policies
+# and selects those namespaces by the label
+# agent-platform.giantswarm.io/organization (the credential provider's
+# grants, the workers' admission, kagent's authorizer). The lab has no KaaS,
+# so the chart installs the Organization CRD itself (organizationCRD;
+# giantswarm/agent-platform#1489). `agentlab up` keeps the default
+# organization (organizations.go); `agentlab organizations-test` is the
+# proof. The operator's values are the chart's derivation: the lab's
+# in-cluster snapshot store gives it the bucket (snapshots.bucket from
+# kagent.harness.snapshotLocation below).
 agentPlatformOrganizations:
   enabled: true
+  organizationCRD:
+    enabled: true
 
 # The operator's object-count ResourceQuota counts ServiceAccounts under the
 # bare key serviceaccounts, which is no standard quota resource: the API
@@ -1384,12 +1413,13 @@ modelServing:
 # muster registration with the agent-platform tool group): the guest image
 # the pod's init container fetches — the lab registry's copy of a local build
 # (platform.vmManager.imageDir, pushed at `agentlab platform`, pinned by
-# digest so a rebuilt image rolls the pod) or, without one, the artifact the
-# chart's release published (the chart default) — and a state claim on the
-# node's local-path storage, so the fetched image and the golden PCR values
-# recorded into its policy.json survive a pod restart (the lab's VMs and their
-# disks with them). The devices come from the node, a privileged container
-# with the host's /dev; nothing is mounted from the node.
+# digest so a rebuilt image rolls the pod; guestImage.allowUnsigned where the
+# chart takes it, since no vm-manager release signed the build) or, without
+# one, the artifact the chart's release published (the chart default) — and a
+# state claim on the node's local-path storage, so the fetched image and the
+# golden PCR values recorded into its policy.json survive a pod restart (the
+# lab's VMs and their disks with them). The devices come from the node, a
+# privileged container with the host's /dev; nothing is mounted from the node.
 vm-manager:
 {{- with .VMManagerGuestImage }}
   guestImage:
@@ -1397,10 +1427,46 @@ vm-manager:
     repository: {{ .Repository }}
     tag: {{ .Tag }}
     digest: {{ .Digest }}
-    plainHTTP: true
+    registryCA:
+      configMap: {{ .CAConfigMap }}
 {{- end }}
   persistence:
     create: true
+{{- with .VMManagerNetworkPolicy }}
+  # The chart's own NetworkPolicy, always on where the chart takes these
+  # keys (vmmanagerpolicy.go): the API's callers in this namespace (muster,
+  # the proofs' probe pods) and, while it scrapes, the lab Prometheus; the
+  # lab Dex inside the cluster; for a local guest image, the lab registry's
+  # address on the kind network. Everything else private stays out, the
+  # guests' destinations included.
+  networkPolicy:
+    ingressPods:
+{{- range .IngressPods }}
+      - {{ .Key }}: {{ .Value }}
+{{- end }}
+{{- with .IngressNamespaces }}
+    ingressNamespaces:
+{{- range . }}
+      - {{ . }}
+{{- end }}
+{{- end }}
+    egressPeers:
+{{- range .EgressPeers }}
+      - namespace: {{ .Namespace }}
+        matchLabels:
+          {{ .Label.Key }}: {{ .Label.Value }}
+        ports:
+{{- range .Ports }}
+          - {{ . }}
+{{- end }}
+{{- end }}
+{{- with .PrivateCIDRs }}
+    privateCIDRs:
+{{- range . }}
+      - {{ . }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{- if .KlausGatewayEnabled }}
@@ -1445,6 +1511,9 @@ backstage:
   # chart app-config's baseUrl/CORS; it must match BackstageBaseURL, which
   # the Dex redirect URI and the lab overlay use.
   hostname: {{ .PortalHostname }}
+{{- if .DedicatedPortalClientChart }}
+  oidcClientId: {{ .BackstageClientID }}
+{{- end }}
   # The chart default requests the dex-k8s-authenticator cross-client
   # audience (Giant Swarm apiservers trust that client id). This lab's apiserver trusts client id `kubernetes`, so
   # that audience is added on top for the Kubernetes plugin's token minting;
@@ -1453,15 +1522,6 @@ backstage:
     - federated:id
     - audience:server:client_id:dex-k8s-authenticator
     - audience:server:client_id:kubernetes
-{{- if .PortalClient }}
-  # The portal's own Dex client (dex.yaml.tmpl): its secret is the key
-  # portal-dex-client-secret of agent-platform-secrets, the chart adds the
-  # agent-platform audience to the scopes above, and muster lists it alone in
-  # approval.handoffClients, so a click on Open in portal chat opens muster's
-  # approval page signed in. The lab's CLI helpers and proofs keep signing in
-  # with agent-platform, which muster never trusts for the handoff.
-  oidcClientId: {{ .PortalClientID }}
-{{- end }}
   # The vanilla UI hides the portal's HelmRelease pages, but the create
   # flow's scaffolder result links straight to
   # /deployments/<installation>/helmrelease/<ns>/<name> — without these the

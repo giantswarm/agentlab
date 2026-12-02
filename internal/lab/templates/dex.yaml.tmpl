@@ -53,16 +53,28 @@ stringData:
       # Enables the Resource Owner Password grant against the local connector.
       # This is what makes headless/CI testing a single token request. Lab only.
       passwordConnector: local
+{{- with .A2AEntry }}
+      # The A2A entry's grant types as giantswarm-platform-manager renders
+      # them (a2aentrygpm.go): the staff grants, token exchange and, with
+      # applications, client_credentials.
+      grantTypes:
+{{- range .Dex.GrantTypes }}
+        - {{ . }}
+{{- end }}
+{{- end }}
 
     frontend:
       issuer: Dex Lab
+{{- if or .GitHubSignIn .A2AEntry }}
+
+    connectors:
+{{- end }}
 {{- with .GitHubSignIn }}
 
     # GitHub as a second identity source (docs/github-signin.md): the person
     # signs in as their GitHub self, next to the local users below. The client
     # secret is the pod's environment variable, expanded by Dex — never a
     # literal here (githubsignin.go).
-    connectors:
       - type: github
         id: {{ .ConnectorID }}
         name: GitHub
@@ -79,6 +91,12 @@ stringData:
             - name: {{ . }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- with .A2AEntry }}
+
+      # The A2A entry's exchange connectors, as giantswarm-platform-manager
+      # renders them (a2aentrygpm.go), with the lab CA.
+{{ indent 6 .Dex.Connectors }}
 {{- end }}
 
     # ---------------------------------------------------------------------
@@ -118,32 +136,27 @@ stringData:
           - http://localhost:{{ .BrowserCallbackPort }}/callback
         trustedPeers:
           - agent-platform
-          - {{ .PortalClientID }}
-      # The ONE platform client, the chart's global.identity convention:
-      # muster (an OAuth *client* of Dex and an OAuth *server* towards MCP
-      # clients like Claude Code) and Backstage both authenticate with it, so
-      # a Backstage-forwarded token natively carries an audience muster
-      # trusts. The muster redirectURI must equal
-      # <muster.oauth.server.baseUrl>/oauth/callback — the public URL through
-      # the agentgateway edge. The Backstage callback path carries the
-      # provider name the chart's app-config registers (oidc-agent-platform;
-      # auth-backend-module-gs only registers providers with the oidc- prefix).
+{{- if .DedicatedPortalClientChart }}
+          - {{ .BackstageClientID }}
+{{- end }}
+{{- with .A2AEntry }}
+{{- range .Dex.APIServer.TrustedPeers }}
+          - {{ . }}
+{{- end }}
+        allowedConnectors: [{{ join .Dex.APIServer.AllowedConnectors ", " }}]
+{{- end }}
       - id: agent-platform
         name: Agent Platform
         secret: {{ .AgentPlatformClientSecret }}
         redirectURIs:
           - {{ .MusterBaseURL }}/oauth/callback
           - {{ .GatewayURL "mcp-kubernetes" }}/oauth/callback
-          # The portal's callbacks stay here for a chart without
-          # backstage.oidcClientId (the portal then signs in with this client);
-          # with it the portal uses its own client below.
+{{- if not .DedicatedPortalClientChart }}
           - {{ .BackstageBaseURL }}/api/auth/oidc-agent-platform/handler/frame
           {{- with .BackstageLocalDevURL }}
-          # A Backstage run with hot reload from a checkout on this machine
-          # (`agentlab portal dev`, backstage.localDevPort;
-          # docs/dev-environment.md "Hot reload: `agentlab portal dev`").
           - {{ . }}/api/auth/oidc-agent-platform/handler/frame
           {{- end }}
+{{- end }}
           # muster's OAuth *proxy* callback (its client role): the sign-in
           # fixture pins Dex as its authorization server with this very
           # client (oauth-fixture.yaml.tmpl), so a per-server sign-in can
@@ -151,23 +164,33 @@ stringData:
           # exactly, no DNS lookups -- unlike muster's own authorization
           # server, whose SSRF guards reject every lab hostname.
           - {{ .MusterBaseURL }}/oauth/proxy/callback
-        # The portal requests this client's audience (the chart adds
-        # audience:server:client_id:agent-platform for a dedicated portal
-        # client), so muster and the managers accept its tokens as before.
+{{- if or .DedicatedPortalClientChart (and .A2AEntry .A2AEntry.Dex.Muster.TrustedPeers) }}
         trustedPeers:
-          - {{ .PortalClientID }}
-      # The portal's own client (the chart's backstage.oidcClientId): only
-      # the portal's callbacks, so no CLI or proof can sign in with it, and
-      # muster trusts it alone for the sign-in handoff
-      # (muster.approval.handoffClients).
-      - id: {{ .PortalClientID }}
-        name: Agent Platform portal
-        secret: {{ .PortalClientSecret }}
+{{- if .DedicatedPortalClientChart }}
+          - {{ .BackstageClientID }}
+{{- end }}
+{{- with .A2AEntry }}
+{{- range .Dex.Muster.TrustedPeers }}
+          - {{ . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with .A2AEntry }}
+        allowedConnectors: [{{ join .Dex.Muster.AllowedConnectors ", " }}]
+{{- end }}
+{{- if .DedicatedPortalClientChart }}
+      - id: {{ .BackstageClientID }}
+        name: Backstage
+        secret: {{ .BackstageClientSecret }}
         redirectURIs:
           - {{ .BackstageBaseURL }}/api/auth/oidc-agent-platform/handler/frame
           {{- with .BackstageLocalDevURL }}
           - {{ . }}/api/auth/oidc-agent-platform/handler/frame
           {{- end }}
+{{- with .A2AEntry }}
+        allowedConnectors: [{{ join .Dex.Muster.AllowedConnectors ", " }}]
+{{- end }}
+{{- end }}
       # Cross-client audience target. Backstage's GS auth provider requests
       # the scope audience:server:client_id:dex-k8s-authenticator by default
       # (components.backstage.extraScopes); Dex only honors that when the
@@ -178,7 +201,18 @@ stringData:
         secret: {{ .KubernetesClientSecret }}
         trustedPeers:
           - agent-platform
-          - {{ .PortalClientID }}
+{{- if .DedicatedPortalClientChart }}
+          - {{ .BackstageClientID }}
+{{- end }}
+{{- with .A2AEntry }}
+      # The A2A entry's clients as giantswarm-platform-manager renders them
+      # (a2aentrygpm.go), then a client the entry does not accept, the
+      # proof's own.
+{{ indent 6 .Dex.Clients }}
+      - id: {{ .OtherApp.ID }}
+        name: {{ .OtherApp.Name }}
+        secret: {{ .OtherApp.Secret }}
+{{- end }}
 ---
 # Kubernetes storage needs its own identity: Dex creates its CRDs on first
 # boot and then CRUDs its resources (keys, auth codes, sessions) through the
@@ -260,6 +294,9 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /etc/dex/cfg, readOnly: true }
             - { name: tls, mountPath: /etc/dex/tls, readOnly: true }
+{{- with .A2AEntry }}
+            - { name: a2a-entry-ca, mountPath: {{ .DexCAMountDir }}, readOnly: true }
+{{- end }}
             # Dex expands its config through a temp file, so /tmp must be
             # writable even with a read-only root filesystem.
             - { name: tmp, mountPath: /tmp }
@@ -281,6 +318,10 @@ spec:
           secret: { secretName: dex-config }
         - name: tls
           secret: { secretName: dex-tls }
+{{- with .A2AEntry }}
+        - name: a2a-entry-ca
+          secret: { secretName: {{ .DexCASecret }} }
+{{- end }}
         - name: tmp
           emptyDir: {}
 ---

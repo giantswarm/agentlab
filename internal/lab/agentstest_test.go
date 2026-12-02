@@ -248,7 +248,7 @@ func TestAgentManagerGrants(t *testing.T) {
 }
 
 // Organization discovery replaces the legacy reconciler: require exactly
-// namespaces get/list while enabled, allow AgentPlatformOrganizations
+// namespaces get/list while enabled, allow Organizations
 // get/list beside it (agent-manager 2.24.0 on), and never inherit the
 // reconciler's write grants.
 func TestOrganizationDiscoveryGrants(t *testing.T) {
@@ -367,5 +367,41 @@ func TestAgentTemplateManagers(t *testing.T) {
 	}
 	if !agentTemplateExists(agentsTestAgent) || agentTemplateExists("absent") {
 		t.Error("agentTemplateExists disagrees with the store")
+	}
+}
+
+// agent-manager's Role for defaultAgentModel.agent is allowed and required
+// exactly while the Deployment carries --default-model-agent: get and patch
+// that one Agent and list the ModelConfigs; another Agent, another verb or a
+// write on the ModelConfigs stays granted.
+func TestDefaultModelAgentGrants(t *testing.T) {
+	held := []string{
+		kagentAgentsResource + "  []  [default-agent]  [get patch]",
+		kagentModelConfigsResource + "  []  []  [list]",
+	}
+	if got := defaultModelAgentArg([]string{"--readonly", "--default-model-agent=default-agent"}); got != "default-agent" {
+		t.Fatalf("defaultModelAgentArg = %q, want default-agent", got)
+	}
+	if got := defaultModelAgentArg([]string{"--readonly"}); got != "" {
+		t.Fatalf("defaultModelAgentArg without the flag = %q", got)
+	}
+	grants := defaultModelAgentGrants("default-agent")
+	if got, err := rulesBeyondGrants(held, grants); err != nil || len(got) != 0 {
+		t.Errorf("the Role's rows: remaining %v, error %v", got, err)
+	}
+	if _, err := rulesBeyondGrants(held[:1], grants); err == nil {
+		t.Error("a missing ModelConfigs list is not reported")
+	}
+	for _, row := range []string{
+		kagentAgentsResource + "  []  [other-agent]  [get patch]",
+		kagentAgentsResource + "  []  [default-agent]  [get patch delete]",
+		kagentModelConfigsResource + "  []  []  [list update]",
+	} {
+		if got, _ := rulesBeyondGrants(append(slices.Clone(held), row), grants); !slices.Contains(got, row) {
+			t.Errorf("%q is allowed: remaining %v", row, got)
+		}
+	}
+	if got, err := rulesBeyondGrants(held, defaultModelAgentGrants("")); err != nil || len(got) != len(held) {
+		t.Errorf("without the flag the rows stay granted: remaining %v, error %v", got, err)
 	}
 }

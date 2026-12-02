@@ -502,6 +502,17 @@ func (a *kagentAPI) listTemplates(ctx context.Context) ([]*apiv1alpha1.AgentTemp
 	return resp.GetAgentTemplates(), nil
 }
 
+// listTemplatesIn is AgentTemplateService/ListAgentTemplates of one
+// namespace, or of every namespace the caller may list when ns is empty —
+// listAgentsIn's twin, as klaus-gateway and the portal ask for the roster.
+func (a *kagentAPI) listTemplatesIn(ctx context.Context, ns string) ([]*apiv1alpha1.AgentTemplate, error) {
+	resp, err := a.templates.ListAgentTemplates(a.callCtx(ctx), &apiv1alpha1.ListAgentTemplatesRequest{Namespace: ns})
+	if err != nil {
+		return nil, fmt.Errorf("ListAgentTemplates: %w", err)
+	}
+	return resp.GetAgentTemplates(), nil
+}
+
 // listAgents is AgentService/ListAgents of the kagent namespace, the roster
 // call: every runnable definition (an AgentTemplate paired with a Harness) a
 // Session can be created of.
@@ -536,14 +547,26 @@ type agentListing struct {
 	Name, Namespace, Template, Harness, DisplayName, IconURL, Description, Unavailable string
 }
 
+// ref is the reference of the listed Agent, in its own namespace: the Agent
+// a Session of it is created of.
+func (l agentListing) ref() *apiv1alpha1.ResourceReference {
+	return &apiv1alpha1.ResourceReference{Namespace: l.Namespace, Name: l.Name}
+}
+
+// qualifiedName is the Agent as the roster names it: `<namespace>/<name>`.
+func (l agentListing) qualifiedName() string {
+	return l.Namespace + "/" + l.Name
+}
+
 // listingOf derives the roster entry from a listed Agent: the references
 // from its spec, the annotations from its metadata (the AgentTemplate's when
-// the Agent carries none, templates being the namespace's by name), the
-// readiness from its status. An Agent is selectable once it has a
+// the Agent carries none — its templateRef is a local reference, so the
+// template of that name in the Agent's own namespace), the readiness from
+// its status. An Agent is selectable once it has a
 // latestSuccessfulRevision: kagent starts new conversations on that revision
 // while a newer one prepares (Ready=False, ActorTemplatePending), as the
 // kagent UI does; one without falls back to Ready=True.
-func listingOf(agent *apiv1alpha1.Agent, templates map[string]*apiv1alpha1.AgentTemplate) agentListing {
+func listingOf(agent *apiv1alpha1.Agent, templates map[templateKey]*apiv1alpha1.AgentTemplate) agentListing {
 	resource := agent.GetResource().GetValue().AsMap()
 	spec := nestedMap(resource, crSpec)
 	l := agentListing{
@@ -555,7 +578,7 @@ func listingOf(agent *apiv1alpha1.Agent, templates map[string]*apiv1alpha1.Agent
 	annotations, _ := nestedMap(resource, crMetadata)["annotations"].(map[string]any)
 	l.DisplayName = stringOf(annotations[displayNameAnnotation])
 	l.IconURL = stringOf(annotations[iconURLAnnotation])
-	if template := templates[l.Template]; template != nil {
+	if template := templates[templateKey{namespace: l.Namespace, name: l.Template}]; template != nil {
 		l.Description = template.GetDescription()
 		templateAnnotations := nestedMap(nestedMap(template.GetResource().GetValue().AsMap(), crMetadata), "annotations")
 		if l.DisplayName == "" {
@@ -579,13 +602,20 @@ func listingOf(agent *apiv1alpha1.Agent, templates map[string]*apiv1alpha1.Agent
 	return l
 }
 
-// templatesByName indexes listed AgentTemplates by name.
-func templatesByName(templates []*apiv1alpha1.AgentTemplate) map[string]*apiv1alpha1.AgentTemplate {
-	byName := make(map[string]*apiv1alpha1.AgentTemplate, len(templates))
+// templateKey is a listed AgentTemplate's namespace and name.
+type templateKey struct {
+	namespace, name string
+}
+
+// templatesByRef indexes listed AgentTemplates by namespace and name, so a
+// roster of several namespaces pairs each Agent with the template of its own
+// namespace only.
+func templatesByRef(templates []*apiv1alpha1.AgentTemplate) map[templateKey]*apiv1alpha1.AgentTemplate {
+	byRef := make(map[templateKey]*apiv1alpha1.AgentTemplate, len(templates))
 	for _, t := range templates {
-		byName[t.GetRef().GetName()] = t
+		byRef[templateKey{namespace: t.GetRef().GetNamespace(), name: t.GetRef().GetName()}] = t
 	}
-	return byName
+	return byRef
 }
 
 // readyConditionOf reads the Ready condition of an Agent's
@@ -818,9 +848,10 @@ func deleteRetryable(err error) bool {
 
 // untilSettled runs call on the session until it answers anything settling
 // does not match, retrying with a pause growing from sessionSettleBackoff to
-// sessionSettleMaxBackoff, bounded by timeout; the wait is noted once. The
-// error names the method and the session, and, when the bound or the context
-// ends the wait, the attempts and the controller's last answer.
+// sessionSettleMaxBackoff, bounded by timeout; the wait is noted once, with
+// the answer that started it. The error names the method and the session,
+// and, when the bound or the context ends the wait, the attempts and the
+// last answer.
 func untilSettled(ctx context.Context, method, id string, timeout time.Duration, settling func(error) bool, call func() error) error {
 	deadline := time.Now().Add(timeout)
 	pause := sessionSettleBackoff
@@ -833,10 +864,10 @@ func untilSettled(ctx context.Context, method, id string, timeout time.Duration,
 			return fmt.Errorf("%s %s: %w", method, id, err)
 		}
 		if !time.Now().Add(pause).Before(deadline) {
-			return fmt.Errorf("%s %s: the Session did not settle within %s (%d attempts), last answer: %w", method, id, timeout, attempt, err)
+			return fmt.Errorf("%s %s: no final answer within %s (%d attempts), last answer: %w", method, id, timeout, attempt, err)
 		}
 		if attempt == 1 {
-			note("%s %s: the Session's runtime work is not yet settled; retrying for up to %s", method, id, timeout)
+			note("%s %s: %v; retrying for up to %s", method, id, err, timeout)
 		}
 		select {
 		case <-ctx.Done():
@@ -1397,19 +1428,15 @@ func (t *turn) completedText() (string, error) {
 // Shared steps of the proofs call this one; a turn that pauses for a
 // decision is an error (their agents bind nothing that requires approval).
 func agentTurnAs(cfg *config.Config, name, token, prompt string) (string, error) {
-	return agentTurnOf(cfg, agentRef(name), token, prompt)
-}
-
-// agentTurnOf is agentTurnAs for an Agent of any namespace: an organization
-// namespace's agent (organizations-test).
-func agentTurnOf(cfg *config.Config, agent *apiv1alpha1.ResourceReference, token, prompt string) (string, error) {
-	reply, _, err := agentSessionTurnOf(cfg, agent, token, prompt)
+	reply, _, err := agentSessionTurnOf(cfg, "", agentRef(name), token, prompt)
 	return reply, err
 }
 
-// agentSessionTurnOf is agentTurnOf that also returns the id of the Session
-// the turn ran in, which names its Substrate actor.
-func agentSessionTurnOf(cfg *config.Config, agent *apiv1alpha1.ResourceReference, token, prompt string) (reply, sessionID string, err error) {
+// agentSessionTurnOf is agentTurnAs for any Agent that also returns the id
+// of the Session the turn ran in, which names its Substrate actor.
+// organization names the organization whose agent it is (organizations-test),
+// "" for an agent of the installation's own namespace.
+func agentSessionTurnOf(cfg *config.Config, organization string, agent *apiv1alpha1.ResourceReference, token, prompt string) (reply, sessionID string, err error) {
 	name := agent.GetName()
 	api, err := dialKagentAPI(cfg, token)
 	if err != nil {
@@ -1424,7 +1451,7 @@ func agentSessionTurnOf(cfg *config.Config, agent *apiv1alpha1.ResourceReference
 	defer cancel()
 	sessions := &sessionSet{api: api, manager: ms}
 	defer sessions.removeAll()
-	session, err := startSessionOf(ctx, ms, api, sessions, agent, uuid.NewString())
+	session, err := startSessionOf(ctx, ms, api, sessions, organization, agent, uuid.NewString())
 	if err != nil {
 		return "", "", err
 	}
