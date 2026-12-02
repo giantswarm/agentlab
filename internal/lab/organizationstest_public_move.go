@@ -10,8 +10,12 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"github.com/google/uuid"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 
 	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+
+	"github.com/giantswarm/agentlab/internal/config"
 )
 
 // The move of the public part (giantswarm/agent-manager#531, move_agent):
@@ -33,9 +37,6 @@ const (
 	moveTo        = "to"
 	moveToPublic  = "public"
 	moveToPrivate = "private"
-	// nothingWrittenWords end agent-manager's refusal of a move the API
-	// server's dry run refused.
-	nothingWrittenWords = "nothing was written"
 	// organizationsMoveGone bounds the wait for a moved agent's source to go.
 	organizationsMoveGone = 3 * time.Minute
 )
@@ -140,7 +141,7 @@ func (pub *organizationsPublic) moveChecks() []organizationCheck {
 		{surface: surfaceAgentManager, skip: skip, run: pub.moveToPrivate,
 			boundary: "once the admin moves the agent back (to: private), the person cannot start a Session on it: their start with public: true is refused, with whatever code, and they hold no live Session of it; without public they are refused as for an organization that does not exist"},
 		{surface: surfaceAgentManager, skip: skip, run: pub.moveRefusedToEditor,
-			boundary: "an editor of the organization is refused the move by the API server, and nothing is written or deleted"},
+			boundary: "an editor of the organization is refused the move by the API server (forbidden, at whatever step), and nothing is written or deleted: the agent's HelmRelease is the same object, and the public namespace holds none"},
 	}
 }
 
@@ -453,9 +454,12 @@ func liveSessionsOf(sessions []*apiv1alpha1.Session, ns, name string) []string {
 }
 
 // moveRefusedToEditor: bob, an editor of agentlab-b, moves its private agent
-// to the public namespace: the API server's dry run refuses it, so
-// agent-manager writes and deletes nothing; the agent's HelmRelease is the
-// same object afterwards, and the public namespace holds none.
+// to the public namespace: the API server refuses him (forbidden, at whatever
+// step: agent-manager's read of the target as him, or its dry run), so
+// agent-manager writes and deletes nothing. The after-state is read right
+// after the call, before anything else, whatever the answer was: the agent's
+// HelmRelease is the same object, not being deleted, and the public
+// namespace holds none of it. The part's cleanup runs only after these reads.
 func (pub *organizationsPublic) moveRefusedToEditor() (string, error) {
 	p := pub.p
 	_, b, _, nsB, _, publicB := pub.names()
@@ -464,9 +468,12 @@ func (pub *organizationsPublic) moveRefusedToEditor() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
-	defer cancel()
+	read := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.Background(), kubeReadTimeout)
+	}
+	ctx, cancel := read()
 	before, err := getObject(ctx, gvr, nsB, organizationsPublicMoveAgent)
+	cancel()
 	if err != nil {
 		return "", fmt.Errorf("HelmRelease %s/%s before %s's move: %w", nsB, organizationsPublicMoveAgent, bob.Email, err)
 	}
@@ -474,20 +481,51 @@ func (pub *organizationsPublic) moveRefusedToEditor() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	refusal, err := refusedAs(env, codeForbidden, nothingWrittenWords)
-	if err != nil {
-		return "", fmt.Errorf("%s's move_agent %s of %s to public: %w", bob.Email, organizationsPublicMoveAgent, b, err)
+	// The after-state, on a context of its own: the call may outlast a read's
+	// timeout.
+	ctx, cancel = read()
+	defer cancel()
+	after, afterErr := getObject(ctx, gvr, nsB, organizationsPublicMoveAgent)
+	public, publicErr := objectExists(ctx, gvr, publicB, organizationsPublicMoveAgent)
+	state := editorMoveStateProblem(before.GetUID(), after, afterErr, public, publicErr)
+	refusal, err := editorMoveRefusal(env, bob)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("%s's move_agent %s of %s to public: %w; after it: %s", bob.Email, organizationsPublicMoveAgent, b, err, firstNonEmpty(state, "nothing changed"))
+	case state != "":
+		return "", fmt.Errorf("%s's move_agent %s of %s to public is refused (%s), but %s", bob.Email, organizationsPublicMoveAgent, b, excerpt(refusal, 200), state)
 	}
-	after, err := getObject(ctx, gvr, nsB, organizationsPublicMoveAgent)
-	if err != nil {
-		return "", fmt.Errorf("HelmRelease %s/%s after %s's refused move: %w", nsB, organizationsPublicMoveAgent, bob.Email, err)
+	return fmt.Sprintf("%s's move_agent of %s/%s to public is refused by the API server (%s); its HelmRelease is the same object (uid %s), not being deleted, and %s holds none (the admin's dry run of the same move was admitted)",
+		bob.Email, nsB, organizationsPublicMoveAgent, excerpt(refusal, 240), before.GetUID(), publicB), nil
+}
+
+// editorMoveRefusal judges the editor's move: refused with agent-manager's
+// forbidden, carrying the API server's own refusal of that person by name
+// (`is forbidden: User "oidc:<email>"`), at whatever step; it returns the
+// refusal's text.
+func editorMoveRefusal(env *toolEnvelope, editor *config.User) (string, error) {
+	return refusedAs(env, codeForbidden, `is forbidden: User "`+apiserverUserPrefix+editor.Email+`"`)
+}
+
+// editorMoveStateProblem words what a refused move changed, "" when nothing
+// did: the private HelmRelease read again (after, or the read's error) must
+// be the object of uid, not being deleted, and the public namespace must hold
+// none of it.
+func editorMoveStateProblem(uid types.UID, after *unstructured.Unstructured, afterErr error, public bool, publicErr error) string {
+	var problems []string
+	switch {
+	case afterErr != nil:
+		problems = append(problems, fmt.Sprintf("the private HelmRelease cannot be read (%v)", afterErr))
+	case after.GetUID() != uid:
+		problems = append(problems, fmt.Sprintf("the private HelmRelease is another object (uid %s, was %s)", after.GetUID(), uid))
+	case after.GetDeletionTimestamp() != nil:
+		problems = append(problems, "the private HelmRelease is being deleted")
 	}
-	if after.GetUID() != before.GetUID() || after.GetDeletionTimestamp() != nil {
-		return "", fmt.Errorf("HelmRelease %s/%s was replaced or is being deleted after %s's refused move", nsB, organizationsPublicMoveAgent, bob.Email)
+	switch {
+	case publicErr != nil:
+		problems = append(problems, fmt.Sprintf("the public namespace cannot be read (%v)", publicErr))
+	case public:
+		problems = append(problems, "the public namespace holds the agent's HelmRelease")
 	}
-	if exists, err := objectExists(ctx, gvr, publicB, organizationsPublicMoveAgent); err != nil || exists {
-		return "", fmt.Errorf("HelmRelease %s/%s after %s's refused move: exists %v (%v)", publicB, organizationsPublicMoveAgent, bob.Email, exists, err)
-	}
-	return fmt.Sprintf("%s's move_agent of %s/%s to public is refused (%s); its HelmRelease is the same object (uid %s), and %s holds none (the admin's dry run of the same move was admitted)",
-		bob.Email, nsB, organizationsPublicMoveAgent, excerpt(refusal, 200), before.GetUID(), publicB), nil
+	return strings.Join(problems, "; ")
 }

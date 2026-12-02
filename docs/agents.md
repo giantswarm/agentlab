@@ -974,9 +974,11 @@ binary, which must be a static Linux executable: on macOS build one
   agent-manager would answer `not_found`; the verdict names the code it saw.
   Without `public` her start reads word for word as for an organization that
   does not exist;
-- bob's move of the agent is refused by the API server's dry run
-  (`forbidden`, nothing written): its HelmRelease is the same object
-  afterwards, and the public namespace holds none.
+- bob's move of the agent is refused by the API server (`forbidden`, naming
+  him, at whatever step: agent-manager's read of the target as him, as in the
+  live run, or its dry run), with nothing written or deleted: read right after
+  the call, before the part's cleanup, its HelmRelease is the same object, not
+  being deleted, and the public namespace holds none.
 
 The turns and the Slack start need the model's key: on the lab's placeholder
 key they are a `SKIP` that says so. `--skip-slack` leaves Slack out. Every run

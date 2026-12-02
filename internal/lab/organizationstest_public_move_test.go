@@ -2,10 +2,17 @@ package lab
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+
 	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+
+	"github.com/giantswarm/agentlab/internal/config"
 )
 
 // The move's checks run on agent-manager from 4.2.0-rc.9, which has
@@ -152,5 +159,73 @@ func TestLiveSessionsOf(t *testing.T) {
 	}
 	if live := liveSessionsOf(sessions[:1], ns, name); len(live) != 0 {
 		t.Errorf("a DELETED Session reads as live: %v", live)
+	}
+}
+
+// The editor's move passes as agent-manager's forbidden carrying the API
+// server's refusal of the editor by name, at whatever step: the read of the
+// target as them, or the dry run; another refusal, or a refusal of someone
+// else, does not.
+func TestEditorMoveRefusal(t *testing.T) {
+	const editor = "bob@lab.local"
+	bob := &config.User{Email: editor}
+	envelope := func(isError bool, text string) *toolEnvelope {
+		env := &toolEnvelope{IsError: isError}
+		env.Content = append(env.Content, struct {
+			Text string `json:"text"`
+		}{Text: text})
+		return env
+	}
+	const apiServer = `helmreleases.helm.toolkit.fluxcd.io "agentlab-organizations-moved" is forbidden: User "oidc:` + editor + `" cannot `
+	for label, tc := range map[string]struct {
+		env    *toolEnvelope
+		passes bool
+	}{
+		"refused at the read of the target": {envelope(true, "forbidden: get helmrelease public-agents-agentlab-b/agentlab-organizations-moved: "+apiServer+`get resource "helmreleases"`), true},
+		"refused at the dry run":            {envelope(true, "forbidden: create HelmRelease public-agents-agentlab-b/agentlab-organizations-moved: "+apiServer+`create resource "helmreleases"; nothing was written`), true},
+		"agent-manager's own forbidden":     {envelope(true, "forbidden: the member tools do not give the admin role"), false},
+		"another person refused":            {envelope(true, "forbidden: get helmrelease x: "+strings.Replace(apiServer, editor, "alice@lab.local", 1)), false},
+		"a conflict":                        {envelope(true, "conflict: the target holds agentlab-organizations-moved"), false},
+		"the move answered":                 {envelope(false, `{"moved":true}`), false},
+	} {
+		_, err := editorMoveRefusal(tc.env, bob)
+		if (err == nil) != tc.passes {
+			t.Errorf("%s: passes %v (%v), want %v", label, err == nil, err, tc.passes)
+		}
+	}
+}
+
+// A refused move changed nothing when the private HelmRelease is the same
+// object, not being deleted, and the public namespace holds none of it; a
+// read that fails is no proof of that.
+func TestEditorMoveStateProblem(t *testing.T) {
+	const uid = types.UID("7a1c")
+	release := func(uid types.UID, deleting bool) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{Object: map[string]any{}}
+		u.SetUID(uid)
+		if deleting {
+			now := metav1.Now()
+			u.SetDeletionTimestamp(&now)
+		}
+		return u
+	}
+	for label, tc := range map[string]struct {
+		after     *unstructured.Unstructured
+		afterErr  error
+		public    bool
+		publicErr error
+		want      string
+	}{
+		"nothing changed":         {release(uid, false), nil, false, nil, ""},
+		"replaced":                {release("other", false), nil, false, nil, "another object"},
+		"deleting":                {release(uid, true), nil, false, nil, "being deleted"},
+		"gone":                    {nil, errors.New("not found"), false, nil, "cannot be read"},
+		"in the public namespace": {release(uid, false), nil, true, nil, "holds the agent's HelmRelease"},
+		"public unreadable":       {release(uid, false), nil, false, errors.New("timeout"), "public namespace cannot be read"},
+	} {
+		got := editorMoveStateProblem(uid, tc.after, tc.afterErr, tc.public, tc.publicErr)
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %q, want a problem naming %q", label, got, tc.want)
+		}
 	}
 }
