@@ -112,8 +112,39 @@ var organizationPublicFloors = map[string]*semver.Version{
 	agentManagerMCPServer: semver.MustParse(OrganizationPublicManagerFloor),
 }
 
-// publicMCPURL is the fixture's MCP endpoint as muster dials it.
-var publicMCPURL = fmt.Sprintf("http://%s.%s.svc.cluster.local%s", organizationsPublicMCPService, platformNamespace, proFakeMCPPath)
+// publicMCPHost is the fixture's Service as muster dials it, publicMCPURL
+// its MCP endpoint.
+var (
+	publicMCPHost = organizationsPublicMCPService + "." + platformNamespace + ".svc.cluster.local"
+	publicMCPURL  = "http://" + publicMCPHost + proFakeMCPPath
+)
+
+// musterPrivateHosts are the hosts muster may call for an organization's
+// MCPServer although they resolve in the cluster, over plain http
+// (muster.outbound.privateHosts, HACKS.md U53): the public part's fixture,
+// while the organizations are on and the chart runs a muster that takes the
+// key (config.MusterOutboundChartFloor on).
+func musterPrivateHosts(cfg *config.Config) []string {
+	if !cfg.OrganizationsEnabled() || !cfg.MusterOutboundChart() {
+		return nil
+	}
+	return []string{publicMCPHost}
+}
+
+// publicSlackSkip is why the part's Slack check does not run, "" when it
+// does: --skip-slack, or a lab that runs no klaus-gateway
+// (platform.klausGateway off) and names none with --gateway-image or
+// --gateway-binary.
+func publicSlackSkip(skipSlack, klausGateway bool, image, binary string) string {
+	switch {
+	case skipSlack:
+		return "--skip-slack"
+	case !klausGateway && image == "" && binary == "":
+		return "the lab runs no klaus-gateway (platform.klausGateway off): `agentlab configure --klaus-gateway`, then `agentlab platform`, runs one, " +
+			"or --gateway-image names one; the check needs klaus-gateway " + OrganizationPublicGatewayFloor + " or later"
+	}
+	return ""
+}
 
 // publicFloorProblem words the components whose image is a release before
 // its floor in organizationPublicFloors, with what installs a build from it;
@@ -160,9 +191,9 @@ func checkPublicNamespacesServed() error {
 	return nil
 }
 
-// checkPublicGateway refuses the gateway of the part's Slack check before
-// anything is written when it is a release before
-// OrganizationPublicGatewayFloor; a local binary is left to the run.
+// checkPublicGateway refuses the gateway of the part's Slack check (where it
+// runs, publicSlackSkip) before anything is written when it is a release
+// before OrganizationPublicGatewayFloor; a local binary is left to the run.
 func checkPublicGateway(cfg *config.Config, opts OrganizationsTestOptions) error {
 	image, err := resolveGatewayImage(cfg, opts.GatewayImage, opts.GatewayBinary)
 	if err != nil {
@@ -320,19 +351,22 @@ func contentKustomization(entries []string) string {
 	return ""
 }
 
-// kustomizationListsPublic reports whether a kustomization file lists the
-// public path among its resources or components, in any spelling of the
-// relative path.
+// kustomizationListsPublic reports whether a kustomization file takes in the
+// public path: an entry of its resources, bases (merged into resources by
+// Kustomize) or components that is the public path, or a path under it, in
+// any spelling of the relative path.
 func kustomizationListsPublic(raw []byte) (bool, error) {
 	var k struct {
 		Resources  []string `json:"resources"`
+		Bases      []string `json:"bases"`
 		Components []string `json:"components"`
 	}
 	if err := sigsyaml.Unmarshal(raw, &k); err != nil {
 		return false, fmt.Errorf("the kustomization: %w", err)
 	}
-	return slices.ContainsFunc(slices.Concat(k.Resources, k.Components), func(entry string) bool {
-		return path.Clean(entry) == publicSpaceValue
+	return slices.ContainsFunc(slices.Concat(k.Resources, k.Bases, k.Components), func(entry string) bool {
+		clean := path.Clean(entry)
+		return clean == publicSpaceValue || strings.HasPrefix(clean, publicSpaceValue+"/")
 	}), nil
 }
 
@@ -441,8 +475,9 @@ type organizationsPublic struct {
 	session *apiv1alpha1.Session
 }
 
-// runPublic is the public part: the namespaces' verdict, agentlab-b's
-// publications, then the other verdicts.
+// runPublic is the public part: the namespaces' verdict, whether muster
+// serves the fixture to agentlab-b's namespaces, agentlab-b's publications,
+// then the other verdicts.
 func (p *organizationsProof) runPublic() error {
 	pub := &organizationsPublic{p: p}
 	defer pub.close()
@@ -451,6 +486,9 @@ func (p *organizationsProof) runPublic() error {
 		return err
 	}
 	p.add(first)
+	if err := pub.musterServesFixture(); err != nil {
+		return err
+	}
 	if err := pub.publish(); err != nil {
 		return err
 	}
@@ -460,6 +498,27 @@ func (p *organizationsProof) runPublic() error {
 			return err
 		}
 		p.add(v)
+	}
+	return nil
+}
+
+// musterServesFixture refuses, with the fix, a muster that would not serve
+// the fixture to agentlab-b's namespaces: one whose namespace selector
+// leaves them out, or whose outbound guard refuses the fixture's host
+// (HACKS.md U53). muster reads both when it starts, so the part cannot set
+// them during a run.
+func (pub *organizationsPublic) musterServesFixture() error {
+	_, _, _, nsB, _, publicB := pub.names()
+	tenancy, err := readMusterTenancy()
+	if err != nil {
+		return err
+	}
+	nsLabels, err := namespaceLabels([]string{publicB, nsB})
+	if err != nil {
+		return err
+	}
+	if problem := firstNonEmpty(tenancy.problem(nsLabels, organizationMCPServerLabels), tenancy.privateHostProblem(publicMCPHost)); problem != "" {
+		return errors.New(problem)
 	}
 	return nil
 }
@@ -906,17 +965,6 @@ func (pub *organizationsPublic) publicTurn() (string, error) {
 func (pub *organizationsPublic) listsPublicServer() (string, error) {
 	p := pub.p
 	_, _, _, nsB, _, publicB := pub.names()
-	tenancy, err := readMusterTenancy()
-	if err != nil {
-		return "", err
-	}
-	nsLabels, err := namespaceLabels([]string{publicB, nsB})
-	if err != nil {
-		return "", err
-	}
-	if problem := tenancy.problem(nsLabels, organizationMCPServerLabels); problem != "" {
-		return "", errors.New(problem)
-	}
 	publicKey, privateKey := tenantServerKey(publicB, organizationsPublicMCPServer), tenantServerKey(nsB, organizationsPublicMCPServer)
 	alice, bob := p.members[0], p.members[1]
 	aliceSession, err := openMusterSession(p.cfg, p.tokens[0], organizationsPublicClient)
@@ -1007,6 +1055,7 @@ func (pub *organizationsPublic) toolsetResolves() (string, error) {
 	if env.IsError {
 		return "", fmt.Errorf("%s's call of %s under %s=%s was refused: %s", alice.Email, tool, toolsetHeader, selector, excerpt(envelopeText(env), 300))
 	}
+	until := time.Now()
 	after, err := pub.fixtureCalls()
 	if err != nil {
 		return "", err
@@ -1014,7 +1063,7 @@ func (pub *organizationsPublic) toolsetResolves() (string, error) {
 	if after <= before {
 		return "", fmt.Errorf("muster answered %s's call of %s, but the fixture recorded no %s call (%d before, %d after)", alice.Email, tool, proToolListIssues, before, after)
 	}
-	calls, err := waitMusterCalls(alice.Email, subject, since)
+	_, calls, err := waitMusterWindow(alice.Email, subject, since, until, false)
 	if err != nil {
 		return "", err
 	}
@@ -1070,18 +1119,37 @@ func (pub *organizationsPublic) agentCallsPublicServer() (string, error) {
 		return "", err
 	}
 	tool := tenantToolName(publicB, organizationsPublicMCPServer, proToolListIssues)
+	ms, err := openMusterSession(p.cfg, p.tokens[0], organizationsPublicClient)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
+	defer cancel()
+	// The Session is deleted after muster's log is judged, so that the
+	// proof's own delete_session as alice stays out of the turn's window.
+	sessions := &sessionSet{api: p.apis[0], manager: ms}
+	defer sessions.removeAll()
+	session, err := startSessionOf(ctx, ms, p.apis[0], sessions, a, &apiv1alpha1.ResourceReference{Namespace: nsA, Name: organizationsPublicToolsAgent}, uuid.NewString())
+	if err != nil {
+		return "", fmt.Errorf("%s's Session on %s/%s: %w", alice.Email, nsA, organizationsPublicToolsAgent, err)
+	}
 	before, err := pub.fixtureCalls()
 	if err != nil {
 		return "", err
 	}
+	// The turn's window opens once start_session's records are in the log:
+	// muster's records of alice in it are her agent's runtime's alone.
+	time.Sleep(organizationsTraceSettle)
 	since := time.Now()
-	reply, session, err := agentSessionTurnOf(p.cfg, a, &apiv1alpha1.ResourceReference{Namespace: nsA, Name: organizationsPublicToolsAgent}, p.tokens[0], publicToolPrompt(tool))
-	if session != "" {
-		p.sessions[0] = append(p.sessions[0], session)
-	}
+	t, err := p.apis[0].turn(ctx, session, userMessage(publicToolPrompt(tool)))
 	if err != nil {
 		return "", fmt.Errorf("%s's turn on %s/%s: %w", alice.Email, nsA, organizationsPublicToolsAgent, err)
 	}
+	reply, err := t.completedText()
+	if err != nil {
+		return "", fmt.Errorf("%s's turn on %s/%s: %w", alice.Email, nsA, organizationsPublicToolsAgent, err)
+	}
+	until := time.Now()
 	after, err := pub.fixtureCalls()
 	if err != nil {
 		return "", err
@@ -1089,11 +1157,12 @@ func (pub *organizationsPublic) agentCallsPublicServer() (string, error) {
 	if after <= before {
 		return "", fmt.Errorf("the turn on %s/%s answered %q, but the fixture recorded no %s call (%d before, %d after)", nsA, organizationsPublicToolsAgent, excerpt(reply, 120), proToolListIssues, before, after)
 	}
-	if err := assertMusterAttribution(alice.Email, subject, since); err != nil {
-		return "", err
+	accepted, calls, err := waitMusterWindow(alice.Email, subject, since, until, true)
+	if err != nil {
+		return "", fmt.Errorf("the turn on %s/%s called %s, but %w", nsA, organizationsPublicToolsAgent, tool, err)
 	}
-	return fmt.Sprintf("%s's turn on %s/%s called %s: the fixture recorded it (%d %s call(s) after, %d before), muster accepted %s's credential and logged the turn's tools/call under their subject; the agent answered %q",
-		alice.Email, nsA, organizationsPublicToolsAgent, tool, after, proToolListIssues, before, alice.Email, excerpt(reply, 80)), nil
+	return fmt.Sprintf("%s's turn on %s/%s (Session %s) called %s: the fixture recorded it (%d %s call(s) after, %d before); in the turn's window muster accepted %s's credential %d time(s) and logged %d tools/call under their subject; the agent answered %q",
+		alice.Email, nsA, organizationsPublicToolsAgent, session.GetId(), tool, after, proToolListIssues, before, alice.Email, accepted, calls, excerpt(reply, 80)), nil
 }
 
 // fixtureCalls counts the fixture's list_issues calls so far.
@@ -1121,10 +1190,43 @@ func tokenSubject(token string) (string, error) {
 	return subject, nil
 }
 
-// waitMusterCalls reads muster's log until it records a tools/call request
-// under the subject since, bounded, and returns how many.
-func waitMusterCalls(email, subject string, since time.Time) (int, error) {
-	var calls int
+// logLineTime is the time of a muster log line's JSON record, after any pod
+// prefix; false for a line without one.
+func logLineTime(line string) (time.Time, bool) {
+	start := strings.IndexByte(line, '{')
+	if start < 0 {
+		return time.Time{}, false
+	}
+	var rec struct {
+		Time string `json:"time"`
+	}
+	if json.Unmarshal([]byte(line[start:]), &rec) != nil {
+		return time.Time{}, false
+	}
+	stamp, err := time.Parse(time.RFC3339Nano, rec.Time)
+	return stamp, err == nil
+}
+
+// musterWindow is musterAttribution over the log lines stamped from since to
+// until: the person's accepted credentials and their tools/call requests in
+// a window that holds none of the calls the proof makes to muster as the
+// person before or after what it judges.
+func musterWindow(logs, email, subject string, since, until time.Time) (accepted, calls int) {
+	var kept []string
+	for _, line := range strings.Split(logs, "\n") {
+		if stamp, ok := logLineTime(line); ok && stamp.After(until) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	accepted, calls, _ = musterAttribution(strings.Join(kept, "\n"), email, subject, since)
+	return accepted, calls
+}
+
+// waitMusterWindow reads muster's log until musterWindow counts a tools/call
+// request under the subject, and with wantAccepted an accepted credential of
+// the person too, bounded; it returns both counts.
+func waitMusterWindow(email, subject string, since, until time.Time, wantAccepted bool) (accepted, calls int, err error) {
 	var readErr error
 	waitFor(klausGatewayMusterAttempt, pollInterval, func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -1135,16 +1237,19 @@ func waitMusterCalls(email, subject string, since time.Time) (int, error) {
 			return false
 		}
 		readErr = nil
-		_, calls, _ = musterAttribution(logs, email, subject, since)
-		return calls > 0
+		accepted, calls = musterWindow(logs, email, subject, since, until)
+		return calls > 0 && (accepted > 0 || !wantAccepted)
 	})
+	window := since.UTC().Format(time.RFC3339Nano) + " to " + until.UTC().Format(time.RFC3339Nano)
 	switch {
 	case readErr != nil:
-		return 0, fmt.Errorf("muster's log: %w", readErr)
+		return 0, 0, fmt.Errorf("muster's log: %w", readErr)
 	case calls == 0:
-		return 0, fmt.Errorf("muster's log since %s carries no tools/call request under %s's subject %.8s…", since.UTC().Format(time.RFC3339), email, subject)
+		return accepted, 0, fmt.Errorf("muster's log from %s carries no tools/call request under %s's subject %.8s…", window, email, subject)
+	case wantAccepted && accepted == 0:
+		return 0, calls, fmt.Errorf("muster's log from %s carries no %s record for %s and no %s record for subject %.8s…: the calls rode neither the person's id_token nor an actor bound to them", window, musterTokenAccepted, email, musterActorBearerAccepted, subject)
 	}
-	return calls, nil
+	return accepted, calls, nil
 }
 
 // commitLandsInPublicPath: where agent-manager runs the organizations in
@@ -1187,6 +1292,17 @@ func (pub *organizationsPublic) commitLandsInPublicPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A pull request the write opened is closed on every path, a failed
+	// verdict's too: an open one would refuse the next run's write.
+	var answer commitAnswer
+	if !env.IsError && json.Unmarshal([]byte(envelopeText(env)), &answer) == nil && answer.Commit.Number != 0 {
+		c := answer.Commit
+		defer func() {
+			if _, err := personGH("pr", "close", strconv.Itoa(c.Number), "--repo", c.Repository, "--delete-branch"); err != nil {
+				note("cleanup: closing %s: %v", c.PullRequest, err)
+			}
+		}()
+	}
 	if kustomization == "" {
 		refusal, err := refusedAs(env, codeConflict, contentNotKustomized)
 		if err != nil {
@@ -1198,16 +1314,10 @@ func (pub *organizationsPublic) commitLandsInPublicPath() (string, error) {
 	if env.IsError {
 		return "", fmt.Errorf("%s's create_agent %s with public: true in mode commit was refused: %s", p.admin.Email, organizationsPublicCommitAgent, excerpt(envelopeText(env), 400))
 	}
-	var answer commitAnswer
-	if err := json.Unmarshal([]byte(envelopeText(env)), &answer); err != nil || answer.Commit.Number == 0 {
+	if answer.Commit.Number == 0 {
 		return "", fmt.Errorf("create_agent in mode commit answered no pull request: %s", excerpt(envelopeText(env), 400))
 	}
 	c := answer.Commit
-	defer func() {
-		if _, err := personGH("pr", "close", strconv.Itoa(c.Number), "--repo", c.Repository, "--delete-branch"); err != nil {
-			note("cleanup: closing %s: %v", c.PullRequest, err)
-		}
-	}()
 	files, err := personGH("api", "--paginate", fmt.Sprintf("repos/%s/pulls/%d/files", c.Repository, c.Number), "--jq", ".[].filename")
 	if err != nil {
 		return "", err
@@ -1291,8 +1401,8 @@ func (pub *organizationsPublic) slackStart() (string, error) {
 	p := pub.p
 	_, b, _, _, _, publicB := pub.names()
 	alice := p.members[0]
-	if p.opts.SkipSlack {
-		return "", skipCheck("--skip-slack")
+	if skip := publicSlackSkip(p.opts.SkipSlack, p.cfg.KlausGatewayEnabled(), p.opts.GatewayImage, p.opts.GatewayBinary); skip != "" {
+		return "", skipCheck("%s", skip)
 	}
 	if skip, err := modelKeySkip(publicB); err != nil {
 		return "", err

@@ -879,7 +879,13 @@ publishes in its public namespace: the organization's model, the agent
 and the MCP server `agentlab-public-mcp`, which is also in `agentlab-b`'s
 organization namespace. The server is agentlab's fake pro (a fixed board) in a
 container on the `kind` network, answering without a bearer: muster gives a
-server outside its own namespace no identity. The container runs the agentlab
+server outside its own namespace no identity. muster calls an organization's
+server through its outbound guard, which refuses a Service of the cluster over
+plain http unless `muster.outbound.privateHosts` lists the host: the lab lists
+the fixture's Service there with `platform.organizations` on agent-platform
+4.190.0-rc.2 or later (HACKS.md U53), and the part refuses to start, naming
+the fix, while muster's configuration does not list it (`agentlab platform`
+renders it and rolls muster). The container runs the agentlab
 binary, which must be a static Linux executable: on macOS build one
 (`GOOS=linux CGO_ENABLED=0 go build -o agentlab-linux .`) and pass it with
 `--mcp-fixture-binary`. The verdicts:
@@ -917,8 +923,9 @@ binary, which must be a static Linux executable: on macOS build one
   toolset that names the server of `agentlab-b`'s organization namespace the
   call is refused for alice and answered for bob;
 - a turn on alice's agent calls the public server: the fixture records the
-  call, and muster accepts alice's credential and logs the turn's calls under
-  her subject;
+  call, and in the turn's own window (after her `start_session`, before her
+  `delete_session`) muster accepts her credential and logs the turn's calls
+  under her subject;
 - where agent-manager runs the organizations in mode commit (as for [The
   credentials part](#the-credentials-part)), the admin's `create_agent` with
   `public: true` in mode commit opens a pull request whose files are all under
@@ -928,9 +935,13 @@ binary, which must be a static Linux executable: on macOS build one
   has no kustomization file in git until a person adds one: agent-manager then
   refuses the public write (`conflict`), as it must, and the verdict is a
   `SKIP` that names the file to add;
-- with klaus-gateway (4.21.0-rc.3 or later, refused by name below it), alice's
-  Slack roster names the public agent's tenant `agentlab-b · Public`, and her
-  pick of it from the roster answers in a Session she created on it.
+- where the lab runs klaus-gateway (`platform.klausGateway`), or the run names
+  one with `--gateway-image` or `--gateway-binary`, and it is 4.21.0-rc.3 or
+  later (refused by name below it): alice's Slack roster names the public
+  agent's tenant `agentlab-b · Public`, and her pick of it from the roster
+  answers in a Session she created on it, through the host gateway of the
+  proof's Slack surface. Without klaus-gateway the verdict is a `SKIP` that
+  says so.
 
 The turns and the Slack start need the model's key: on the lab's placeholder
 key they are a `SKIP` that says so. `--skip-slack` leaves Slack out. The part

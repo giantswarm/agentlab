@@ -249,9 +249,12 @@ func OrganizationsTest(cfg *config.Config, opts OrganizationsTestOptions) error 
 		return err
 	}
 	opts.Part = part
+	// The public part's Slack check runs where the lab runs klaus-gateway or
+	// the run names one.
+	publicSlack := part == organizationPublicPart && publicSlackSkip(opts.SkipSlack, cfg.KlausGatewayEnabled(), opts.GatewayImage, opts.GatewayBinary) == ""
 	// The Slack half's gateway starts a thread's Session through muster: a
 	// binary that cannot verify muster would fail only at S3.
-	if (part == "" || part == organizationPublicPart) && !opts.SkipSlack {
+	if (part == "" && !opts.SkipSlack) || publicSlack {
 		if err := refuseUntrustedHostGateway(cfg, opts.GatewayBinary); err != nil {
 			return err
 		}
@@ -293,7 +296,7 @@ func OrganizationsTest(cfg *config.Config, opts OrganizationsTestOptions) error 
 		if err := checkPublicNamespacesServed(); err != nil {
 			return err
 		}
-		if !opts.SkipSlack {
+		if publicSlack {
 			if err := checkPublicGateway(cfg, opts); err != nil {
 				return err
 			}

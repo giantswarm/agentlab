@@ -753,6 +753,39 @@ func TestPlatformValuesOrganizations(t *testing.T) {
 	}
 }
 
+// muster's outbound.privateHosts lists the public part's MCP server fixture
+// while the organizations are on, on a chart whose muster takes the key
+// (HACKS.md U53); nothing below that chart, whose muster's closed schema may
+// refuse it, nor with the organizations off.
+func TestPlatformValuesMusterPrivateHosts(t *testing.T) {
+	privateHosts := func(cfg *config.Config) any {
+		out, err := renderTemplate(cfg, platformValuesTemplate, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var values map[string]any
+		if err := yaml.Unmarshal(out, &values); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return nestedValue(values, componentMuster, componentMuster, "outbound", "privateHosts")
+	}
+	on := config.Default()
+	on.Platform.ChartVersion = config.MusterOutboundChartFloor.String()
+	below := config.Default()
+	below.Platform.ChartVersion = config.OrganizationKindChartFloor.String()
+	off := config.Default()
+	off.Platform.ChartVersion = config.MusterOutboundChartFloor.String()
+	off.Platform.Organizations.Enabled = false
+	if got := privateHosts(on); !reflect.DeepEqual(got, []any{publicMCPHost}) {
+		t.Errorf("on agent-platform %s: muster.muster.outbound.privateHosts = %v, want [%s]", config.MusterOutboundChartFloor, got, publicMCPHost)
+	}
+	for name, cfg := range map[string]*config.Config{"below the chart": below, "organizations off": off} {
+		if got := privateHosts(cfg); got != nil {
+			t.Errorf("%s: muster.muster.outbound.privateHosts = %v, want none", name, got)
+		}
+	}
+}
+
 // agent-manager's --multi-tenant as the chart writes it.
 func TestMultiTenantArg(t *testing.T) {
 	for args, want := range map[string]bool{

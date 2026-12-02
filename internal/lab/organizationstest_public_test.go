@@ -1,9 +1,11 @@
 package lab
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	rbacv1 "k8s.io/api/rbac/v1"
 )
@@ -186,20 +188,22 @@ func TestOutsidePath(t *testing.T) {
 	}
 }
 
-// The content path's kustomization lists the public path in any spelling
-// of it, among resources or components; another entry that starts like it
-// does not.
+// The content path's kustomization takes in the public path when an entry
+// of its resources, bases or components is the public path or a path under
+// it, in any spelling; another entry that starts like it does not.
 func TestKustomizationListsPublic(t *testing.T) {
 	for name, tc := range map[string]struct {
 		file string
 		want bool
 	}{
-		"not listed":     {"resources:\n  - agent-manager\n  - modelconfig-anthropic.yaml\n", false},
-		"no resources":   {"apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n", false},
-		"a lookalike":    {"resources:\n  - public-old\n  - publication.yaml\n", false},
-		"listed":         {"resources:\n  - agent-manager\n  - public\n", true},
-		"listed with ./": {"resources:\n  - ./public/\n", true},
-		"as a component": {"components:\n  - public\n", true},
+		"not listed":          {"resources:\n  - agent-manager\n  - modelconfig-anthropic.yaml\n", false},
+		"no resources":        {"apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n", false},
+		"a lookalike":         {"resources:\n  - public-old\n  - publication.yaml\n", false},
+		"listed":              {"resources:\n  - agent-manager\n  - public\n", true},
+		"listed with ./":      {"resources:\n  - ./public/\n", true},
+		"as a component":      {"components:\n  - public\n", true},
+		"as a base":           {"bases:\n  - public\n", true},
+		"a path under public": {"resources:\n  - ./public/agent-manager\n", true},
 	} {
 		got, err := kustomizationListsPublic([]byte(tc.file))
 		if err != nil || got != tc.want {
@@ -208,5 +212,93 @@ func TestKustomizationListsPublic(t *testing.T) {
 	}
 	if _, err := kustomizationListsPublic([]byte("resources: [")); err == nil {
 		t.Error("an unreadable kustomization reads as not listing public")
+	}
+}
+
+// The Slack check runs where the lab runs klaus-gateway or the run names
+// one, and never with --skip-slack; each skip says why.
+func TestPublicSlackSkip(t *testing.T) {
+	for name, tc := range map[string]struct {
+		skipSlack, klausGateway bool
+		image, binary           string
+		want                    string
+	}{
+		"the lab's klaus-gateway":         {klausGateway: true},
+		"a named image":                   {image: "gsoci.azurecr.io/giantswarm/klaus-gateway:4.21.0"},
+		"a local binary":                  {binary: "/tmp/klaus-gateway"},
+		"no klaus-gateway":                {want: "platform.klausGateway off"},
+		"--skip-slack with klaus-gateway": {skipSlack: true, klausGateway: true, want: "--skip-slack"},
+	} {
+		got := publicSlackSkip(tc.skipSlack, tc.klausGateway, tc.image, tc.binary)
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: skip %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// The agent's turn is judged in its own window: the records of the proof's
+// own calls as the person before it (start_session) and after it
+// (delete_session) do not count, nor another person's calls in it.
+func TestMusterWindow(t *testing.T) {
+	const (
+		alice   = "alice@lab.local"
+		subject = "CiRhbGljZS1zdWJqZWN0LTEyMw"
+	)
+	since := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	until := since.Add(time.Minute)
+	accepted := func(stamp string) string {
+		return `{"time":"` + stamp + `","level":"INFO","msg":"security_audit","audit":{"event_type":"` + musterTokenAccepted + `","details":{"email":"` + alice + `"}}}`
+	}
+	actor := func(stamp, who string) string {
+		return `{"time":"` + stamp + `","level":"INFO","msg":"[AUDIT] ` + musterActorBearerAccepted + ` subject=` + who + `... target=muster","subsystem":"AUDIT"}`
+	}
+	call := func(stamp, who string) string {
+		return `{"time":"` + stamp + `","level":"INFO","msg":"tools/call request","subsystem":"MCP-Protocol","subject":"` + who + `...","tool":"call_tool"}`
+	}
+	lifecycle := []string{
+		accepted("2026-12-02T09:59:58Z"), call("2026-12-02T09:59:59Z", subject[:8]),
+		accepted("2026-12-02T10:01:05Z"), call("2026-12-02T10:01:06Z", subject[:8]),
+	}
+	for name, tc := range map[string]struct {
+		lines                   []string
+		wantAccepted, wantCalls int
+	}{
+		"the proof's own calls only": {lifecycle, 0, 0},
+		"another person's call in the window": {append(slices.Clone(lifecycle),
+			actor("2026-12-02T10:00:10Z", "Cg9ib2It"), call("2026-12-02T10:00:11Z", "Cg9ib2It")), 0, 0},
+		"the runtime's call as the person": {append(slices.Clone(lifecycle),
+			actor("2026-12-02T10:00:10Z", subject[:8]), call("2026-12-02T10:00:11Z", subject[:8])), 1, 1},
+	} {
+		gotAccepted, gotCalls := musterWindow(strings.Join(tc.lines, "\n"), alice, subject, since, until)
+		if gotAccepted != tc.wantAccepted || gotCalls != tc.wantCalls {
+			t.Errorf("%s: accepted %d, calls %d; want %d and %d", name, gotAccepted, gotCalls, tc.wantAccepted, tc.wantCalls)
+		}
+	}
+}
+
+// muster serves the fixture to an organization's namespaces only with its
+// host in outbound.privateHosts; the problem names the host and the fix.
+func TestMusterTenancyPrivateHostProblem(t *testing.T) {
+	listed, err := parseMusterTenancy("outbound:\n  privateHosts:\n    - " + publicMCPHost + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problem := listed.privateHostProblem(publicMCPHost); problem != "" {
+		t.Errorf("a listed host: %s", problem)
+	}
+	for name, file := range map[string]string{
+		"no outbound":  "aggregator: {}\n",
+		"another host": "outbound:\n  privateHosts:\n    - mcp.internal.example.com\n",
+	} {
+		tenancy, err := parseMusterTenancy(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		problem := tenancy.privateHostProblem(publicMCPHost)
+		for _, want := range []string{publicMCPHost, "HACKS.md U53", "`agentlab platform`"} {
+			if !strings.Contains(problem, want) {
+				t.Errorf("%s: the problem does not name %q: %q", name, want, problem)
+			}
+		}
 	}
 }
