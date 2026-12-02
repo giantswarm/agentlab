@@ -927,14 +927,25 @@ binary, which must be a static Linux executable: on macOS build one
   `delete_session`) muster accepts her credential and logs the turn's calls
   under her subject;
 - where agent-manager runs the organizations in mode commit (as for [The
-  credentials part](#the-credentials-part)), the admin's `create_agent` with
-  `public: true` in mode commit opens a pull request whose files are all under
-  `<content path>/public`, and the content path's kustomization file on its
-  branch does not list `public`; nothing is live, and the part closes the pull
-  request. The proof's organizations are applied live, so their content path
-  has no kustomization file in git until a person adds one: agent-manager then
-  refuses the public write (`conflict`), as it must, and the verdict is a
-  `SKIP` that names the file to add;
+  credentials part](#the-credentials-part)) into one of
+  `platform.workspaces.github.proofRepositories`, the part's only repository
+  to write in, two verdicts in this order:
+  - while `agentlab-b`'s content path (`<content prefix>/agentlab-b`) has no
+    kustomization file there, the admin's `create_agent` with `public: true` in
+    mode commit is refused (`conflict`), as agent-manager refuses it, with no
+    pull request and nothing live. The part then adds the content path's
+    `kustomization.yaml` through a pull request that it opens and merges with
+    this host's `gh` login, as the credentials part merges its own: it lists the
+    path's directories and YAML files and never `public`. The proof's
+    organizations are applied live, so their content path has no kustomization
+    file until the part adds it. The file starts with a marker comment, and the
+    next run removes it the same way before it proves the refusal again. A
+    kustomization file the part did not write is left as it is: the refusal is
+    then a `SKIP`, and the next verdict uses that file;
+  - with the content path's kustomization file, the same write opens a pull
+    request whose files are all under `<content path>/public`, and that
+    kustomization file on its branch does not list `public`. Nothing is live,
+    and the part closes that pull request;
 - where the lab runs klaus-gateway (`platform.klausGateway`), or the run names
   one with `--gateway-image` or `--gateway-binary`, and it is 4.21.0-rc.3 or
   later (refused by name below it): alice's Slack roster names the public

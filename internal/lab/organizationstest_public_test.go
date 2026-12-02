@@ -8,6 +8,7 @@ import (
 	"time"
 
 	rbacv1 "k8s.io/api/rbac/v1"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 // The public part stands on agent-platform-operator 0.7 and agent-manager
@@ -300,5 +301,64 @@ func TestMusterTenancyPrivateHostProblem(t *testing.T) {
 				t.Errorf("%s: the problem does not name %q: %q", name, want, problem)
 			}
 		}
+	}
+}
+
+// The kustomization.yaml the part writes into a content path without one,
+// from GitHub's listing of the path: every directory and YAML file of the
+// path, sorted, never the public path, a kustomization file, a hidden entry
+// or another file; marked as the part's own; and a kustomization that does
+// not list public.
+func TestContentKustomizationFile(t *testing.T) {
+	const (
+		// agents is the directory of agent-manager's files, kind the
+		// kustomization's.
+		agents, kind = "agent-manager", "Kustomization"
+	)
+	entries := parseRepoEntries("file modelconfig-anthropic.yaml\ndir public\ndir " + agents + "\nfile .gitkeep\nfile README.md\n" +
+		"file tenant-credential-anthropic-secret.enc.yaml\nfile " + kind + "\n\nnot-a-line\n")
+	file := contentKustomizationFile(entries)
+	var k struct {
+		Kind      string   `json:"kind"`
+		Resources []string `json:"resources"`
+	}
+	if err := sigsyaml.Unmarshal(file, &k); err != nil {
+		t.Fatalf("the file is no YAML: %v\n%s", err, file)
+	}
+	want := []string{agents, "modelconfig-anthropic.yaml", "tenant-credential-anthropic-secret.enc.yaml"}
+	if k.Kind != kind || !slices.Equal(k.Resources, want) {
+		t.Errorf("kind %q, resources %v; want %s and %v:\n%s", k.Kind, k.Resources, kind, want, file)
+	}
+	if lists, err := kustomizationListsPublic(file); err != nil || lists {
+		t.Errorf("the part's kustomization lists public %v (%v):\n%s", lists, err, file)
+	}
+	if !isProofKustomization(file) {
+		t.Errorf("the part's kustomization does not read as its own:\n%s", file)
+	}
+	if isProofKustomization([]byte("resources:\n  - " + agents + "\n")) {
+		t.Error("a person's kustomization reads as the part's own")
+	}
+	empty := contentKustomizationFile(nil)
+	if err := sigsyaml.Unmarshal(empty, &k); err != nil || len(k.Resources) != 0 || k.Kind != kind {
+		t.Errorf("an empty content path's kustomization: kind %q, resources %v (%v):\n%s", k.Kind, k.Resources, err, empty)
+	}
+}
+
+// The part writes only in a proof repository, whose name GitHub compares
+// without case.
+func TestIsProofRepository(t *testing.T) {
+	proofRepos := []string{"giantswarm/agentlab-proof", "giantswarm/agentlab-proof-still"}
+	for repo, want := range map[string]bool{
+		"giantswarm/agentlab-proof":       true,
+		"GiantSwarm/AgentLab-Proof":       true,
+		"giantswarm/agentlab-proof-other": false,
+		"giantswarm/giantswarm":           false,
+	} {
+		if got := isProofRepository(proofRepos, repo); got != want {
+			t.Errorf("%s: a proof repository %v, want %v", repo, got, want)
+		}
+	}
+	if isProofRepository(nil, "giantswarm/agentlab-proof") {
+		t.Error("a lab without proof repositories has one")
 	}
 }

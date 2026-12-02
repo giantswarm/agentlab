@@ -103,7 +103,18 @@ const (
 	// access reviews ask about.
 	kagentAgents   = "agents"
 	kagentSessions = "sessions"
+	// commitKustomizedAttempts bounds, in pollInterval steps, how long the
+	// landing's write is tried again while agent-manager still reads the
+	// content path without the kustomization file the part merged.
+	commitKustomizedAttempts = 10
+	// proofKustomizationMarker starts the kustomization file the part writes
+	// in a proof repository: a run finds its own file by it.
+	proofKustomizationMarker = "# Written by agentlab organizations-test --part public"
 )
+
+// kustomizationFiles are the names Kustomize reads a directory's
+// kustomization from, in agent-manager's order (agents.KustomizationFiles).
+var kustomizationFiles = []string{"kustomization.yaml", "kustomization.yml", "Kustomization"}
 
 // organizationPublicFloors are the components the public part stands on,
 // with their first builds that serve the public namespaces.
@@ -340,15 +351,84 @@ func outsidePath(files []string, dir string) []string {
 }
 
 // contentKustomization is the kustomization file among a directory's
-// entries, by the names Kustomize reads (agent-manager's
-// agents.KustomizationFiles, in its order); "" when there is none.
+// entries, by the names Kustomize reads (kustomizationFiles, in its order);
+// "" when there is none.
 func contentKustomization(entries []string) string {
-	for _, name := range []string{"kustomization.yaml", "kustomization.yml", "Kustomization"} {
+	for _, name := range kustomizationFiles {
 		if slices.Contains(entries, name) {
 			return name
 		}
 	}
 	return ""
+}
+
+// repoEntry is one entry of a repository directory: its name, and whether it
+// is a directory.
+type repoEntry struct {
+	name string
+	dir  bool
+}
+
+// parseRepoEntries reads the lines `<type> <name>` of GitHub's contents API
+// (type dir, file, symlink or submodule).
+func parseRepoEntries(out string) []repoEntry {
+	var entries []repoEntry
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		kind, name, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok || name == "" {
+			continue
+		}
+		entries = append(entries, repoEntry{name: name, dir: kind == "dir"})
+	}
+	return entries
+}
+
+// repoEntryNames are the entries' names.
+func repoEntryNames(entries []repoEntry) []string {
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.name)
+	}
+	return names
+}
+
+// contentKustomizationFile is the kustomization.yaml the part writes into an
+// organization's content path that has none: what Kustomize builds there —
+// every directory and YAML file, sorted — and never the public path, a
+// kustomization file or a hidden entry. It starts with
+// proofKustomizationMarker, so a later run knows it as the part's own.
+func contentKustomizationFile(entries []repoEntry) []byte {
+	var resources []string
+	for _, e := range entries {
+		switch {
+		case strings.HasPrefix(e.name, "."), e.name == publicSpaceValue, slices.Contains(kustomizationFiles, e.name):
+		case e.dir, strings.HasSuffix(e.name, ".yaml"), strings.HasSuffix(e.name, ".yml"):
+			resources = append(resources, e.name)
+		}
+	}
+	slices.Sort(resources)
+	var b strings.Builder
+	b.WriteString(proofKustomizationMarker + `: the content path's kustomization file, which a public write in mode commit needs
+# (agent-manager docs/organizations-commit-mode.md "The public path"). It lists the path's
+# files and directories and never public/. The part's next run removes it and writes it again.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+`)
+	if len(resources) == 0 {
+		b.WriteString("resources: []\n")
+		return []byte(b.String())
+	}
+	b.WriteString("resources:\n")
+	for _, r := range resources {
+		b.WriteString("  - " + r + "\n")
+	}
+	return []byte(b.String())
+}
+
+// isProofKustomization reports whether a kustomization file is the one the
+// part writes (contentKustomizationFile).
+func isProofKustomization(raw []byte) bool {
+	return strings.HasPrefix(string(raw), proofKustomizationMarker)
 }
 
 // kustomizationListsPublic reports whether a kustomization file takes in the
@@ -473,6 +553,17 @@ type organizationsPublic struct {
 	closers []func()
 	// session is alice's Session on agentlab-b's public agent, for the turn.
 	session *apiv1alpha1.Session
+	// commit is where the mode-commit checks write, nil until the first of
+	// them ran.
+	commit *publicCommit
+}
+
+// publicCommit is where the part's public writes in mode commit go: the
+// proof repository, its base branch, agentlab-b's content path, and the
+// kustomization file there that the landing is proven against; skip is why
+// the checks do not run, "" when they do.
+type publicCommit struct {
+	skip, repo, base, content, kustomization string
 }
 
 // runPublic is the public part: the namespaces' verdict, whether muster
@@ -565,7 +656,9 @@ func (pub *organizationsPublic) checks() []organizationCheck {
 			run: pub.toolsetResolves},
 		{surface: surfaceKagent, boundary: "an agent of the person's organization whose toolset names another organization's public server calls it in a turn, as the person at muster",
 			run: pub.agentCallsPublicServer},
-		{surface: surfaceGitHub, boundary: "a public write in mode commit lands under <content path>/public only, and the content path's kustomization file does not list public",
+		{surface: surfaceGitHub, boundary: "a public write in mode commit is refused (conflict) while the organization's content path has no kustomization file, nothing written; the part then adds that path's kustomization.yaml in the proof repository, listing what the path holds and not public",
+			run: pub.commitRefusedWithoutKustomization},
+		{surface: surfaceGitHub, boundary: "with the content path's kustomization.yaml, a public write in mode commit lands under <content path>/public only, and that kustomization.yaml does not list public",
 			run: pub.commitLandsInPublicPath},
 		{surface: surfaceSlack, boundary: "a person who is no member starts the organization's public agent from Slack: the roster row names the organization followed by Public, and the conversation answers in a Session they created",
 			run: pub.slackStart},
@@ -1252,64 +1345,184 @@ func waitMusterWindow(email, subject string, since, until time.Time, wantAccepte
 	return accepted, calls, nil
 }
 
-// commitLandsInPublicPath: where agent-manager runs the organizations in
-// mode commit and the admin holds their grant, the admin's create_agent with
-// public: true in mode commit opens a pull request whose files are all under
-// agentlab-b's public path, and the content path's kustomization file there
-// does not list public; the pull request is closed. A content path without a
-// kustomization file must refuse the write (conflict): then the landing is a
-// SKIP that names the file to add.
-func (pub *organizationsPublic) commitLandsInPublicPath() (string, error) {
+// commitTarget reads where the part's public writes in mode commit go, once:
+// agent-manager's organizations repository, which must be one of the lab's
+// proof repositories (platform.workspaces.github.proofRepositories), the
+// part's only repository to write in; its base branch and agentlab-b's
+// content path. A lab without the organizations commit mode, or without the
+// admin's grant, is a skip.
+func (pub *organizationsPublic) commitTarget() (*publicCommit, error) {
+	if pub.commit != nil {
+		return pub.commit, nil
+	}
 	p := pub.p
-	_, b, _, _, _, publicB := pub.names()
+	_, b, _, _, _, _ := pub.names()
 	flags, err := agentManagerFlags()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	pre := credentialPrerequisites{agentManager: flags}
 	if pre.agentManager[flagTokenExchange] != "" && pre.agentManager[flagOrgsRepository] != "" {
 		pre.grant = githubGrantProblem(p.cfg, p.admin)
 	}
-	if skip := pre.commitSkip(); skip != "" {
-		return "", skipCheck("%s", skip)
+	c := &publicCommit{repo: pre.agentManager[flagOrgsRepository], base: pre.orgsBranch(), content: path.Join(pre.orgsContentPrefix(), b)}
+	proofRepos := p.cfg.Platform.Workspaces.GitHub.ProofRepositories
+	switch {
+	case pre.commitSkip() != "":
+		c.skip = pre.commitSkip()
+	case !isProofRepository(proofRepos, c.repo):
+		c.skip = fmt.Sprintf("agent-manager's organizations repository %s is none of platform.workspaces.github.proofRepositories %v: the part writes agentlab-b's content path only in a proof repository", c.repo, proofRepos)
 	}
-	repo, base := pre.agentManager[flagOrgsRepository], pre.orgsBranch()
-	content := path.Join(pre.orgsContentPrefix(), b)
-	public := path.Join(content, publicSpaceValue)
-	entries, err := repoDirectory(repo, base, content)
-	if err != nil {
-		return "", err
-	}
-	kustomization := contentKustomization(entries)
+	pub.commit = c
+	return c, nil
+}
+
+// isProofRepository reports whether repo is one of the proof repositories,
+// <owner>/<name>, whose names GitHub compares without case.
+func isProofRepository(proofRepos []string, repo string) bool {
+	return slices.ContainsFunc(proofRepos, func(r string) bool { return strings.EqualFold(r, repo) })
+}
+
+// publicCommitWrite is the admin's create_agent of agentlab-b's public agent
+// in mode commit. A pull request it opened is closed when the caller's
+// closing function runs, on every path: an open one would refuse the next
+// run's write.
+func (pub *organizationsPublic) publicCommitWrite() (*toolEnvelope, commitAnswer, func(), error) {
+	p := pub.p
+	_, b, _, _, _, _ := pub.names()
+	var answer commitAnswer
 	s, err := openMusterSession(p.cfg, p.adminToken, organizationsPublicClient+"-commit")
 	if err != nil {
-		return "", err
+		return nil, answer, func() {}, err
 	}
 	env, err := s.callToolEnvelope(agentManagerToolPrefix+"create_agent", map[string]any{
 		organizationArg: b, publicArg: true, nameKey: organizationsPublicCommitAgent, modelConfigKey: organizationModel,
 		toolsetKey: []string{presetNone}, modeArg: modeCommit,
 	})
 	if err != nil {
-		return "", err
+		return nil, answer, func() {}, err
 	}
-	// A pull request the write opened is closed on every path, a failed
-	// verdict's too: an open one would refuse the next run's write.
-	var answer commitAnswer
+	closePR := func() {}
 	if !env.IsError && json.Unmarshal([]byte(envelopeText(env)), &answer) == nil && answer.Commit.Number != 0 {
 		c := answer.Commit
-		defer func() {
+		closePR = func() {
 			if _, err := personGH("pr", "close", strconv.Itoa(c.Number), "--repo", c.Repository, "--delete-branch"); err != nil {
 				note("cleanup: closing %s: %v", c.PullRequest, err)
 			}
-		}()
-	}
-	if kustomization == "" {
-		refusal, err := refusedAs(env, codeConflict, contentNotKustomized)
-		if err != nil {
-			return "", fmt.Errorf("%s@%s has no kustomization file in %s, the content path of %s, and the public write in mode commit was not refused as agent-manager refuses it: %w", repo, base, content, b, err)
 		}
-		return "", skipCheck("%s@%s has no kustomization file in %s, the content path of %s, and agent-manager refused the public write as it must (%s): to prove where it lands, add %s/kustomization.yaml that lists the path's files and directories and not %s/, then run again",
-			repo, base, content, b, excerpt(refusal, 160), content, publicSpaceValue)
+	}
+	return env, answer, closePR, nil
+}
+
+// commitRefusedWithoutKustomization: while agentlab-b's content path in the
+// proof repository has no kustomization file, the admin's public write in
+// mode commit is refused (conflict), as agent-manager refuses it, with
+// nothing written; then the part adds the path's kustomization.yaml through a
+// pull request it merges as the person, listing what the path holds and not
+// public (contentKustomizationFile). A kustomization file the part wrote in an
+// earlier run is removed first; one that it did not write is left as it is,
+// and the refusal is a skip.
+func (pub *organizationsPublic) commitRefusedWithoutKustomization() (string, error) {
+	p := pub.p
+	_, b, _, _, _, publicB := pub.names()
+	c, err := pub.commitTarget()
+	if err != nil {
+		return "", err
+	}
+	if c.skip != "" {
+		return "", skipCheck("%s", c.skip)
+	}
+	entries, err := repoDirectory(c.repo, c.base, c.content)
+	if err != nil {
+		return "", err
+	}
+	var removed string
+	if existing := contentKustomization(repoEntryNames(entries)); existing != "" {
+		file := path.Join(c.content, existing)
+		raw, err := repoFile(c.repo, c.base, file)
+		if err != nil {
+			return "", err
+		}
+		if !isProofKustomization(raw) {
+			c.kustomization = existing
+			return "", skipCheck("%s@%s holds %s, which the part did not write: the refusal of a public write without a kustomization file cannot be proven there, and the landing is proven against that file", c.repo, c.base, file)
+		}
+		step("Removing %s from %s@%s, which an earlier run of the part wrote", file, c.repo, c.base)
+		if removed, err = mergeRepoChange(c.repo, c.base, file, nil, "chore: remove agentlab-b's kustomization of agentlab organizations-test --part public"); err != nil {
+			return "", err
+		}
+		if entries, err = repoDirectory(c.repo, c.base, c.content); err != nil {
+			return "", err
+		}
+	}
+	env, _, closePR, err := pub.publicCommitWrite()
+	defer closePR()
+	if err != nil {
+		return "", err
+	}
+	refusal, err := refusedAs(env, codeConflict, contentNotKustomized)
+	if err != nil {
+		return "", fmt.Errorf("%s@%s has no kustomization file in %s, the content path of %s, and the public write in mode commit was not refused as agent-manager refuses it: %w", c.repo, c.base, c.content, b, err)
+	}
+	gvr, err := gvrFor(fluxHelmReleaseResource)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+	defer cancel()
+	if live, err := objectExists(ctx, gvr, publicB, organizationsPublicCommitAgent); err != nil || live {
+		return "", fmt.Errorf("HelmRelease %s/%s after the refused write: live %v (%v)", publicB, organizationsPublicCommitAgent, live, err)
+	}
+	file := path.Join(c.content, kustomizationFiles[0])
+	kustomization := contentKustomizationFile(entries)
+	step("Adding %s to %s@%s through a pull request merged with this host's gh login: the path's files and directories, not %s/", file, c.repo, c.base, publicSpaceValue)
+	added, err := mergeRepoChange(c.repo, c.base, file, kustomization, "chore: add agentlab-b's kustomization for agentlab organizations-test --part public")
+	if err != nil {
+		return "", err
+	}
+	c.kustomization = kustomizationFiles[0]
+	detail := fmt.Sprintf("without a kustomization file in %s of %s@%s, %s's create_agent %s with public: true in mode commit is refused (%s), no pull request, nothing live; then the merged %s added %s (%d resource(s), not %s)",
+		c.content, c.repo, c.base, p.admin.Email, organizationsPublicCommitAgent, excerpt(refusal, 160), added, file, strings.Count(string(kustomization), "\n  - "), publicSpaceValue)
+	if removed != "" {
+		detail = fmt.Sprintf("an earlier run's %s removed by %s; %s", file, removed, detail)
+	}
+	return detail, nil
+}
+
+// commitLandsInPublicPath: with agentlab-b's content path's kustomization file
+// in the proof repository, the admin's create_agent with public: true in mode
+// commit opens a pull request whose files are all under the public path, and
+// that kustomization file on its branch does not list public; nothing is
+// live, and the pull request is closed. agent-manager reads the content path
+// from GitHub, so a refusal for a missing kustomization file right after the
+// merge is tried again for a while.
+func (pub *organizationsPublic) commitLandsInPublicPath() (string, error) {
+	p := pub.p
+	_, _, _, _, _, publicB := pub.names()
+	cmt, err := pub.commitTarget()
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case cmt.skip != "":
+		return "", skipCheck("%s", cmt.skip)
+	case cmt.kustomization == "":
+		return "", errors.New("agentlab-b's content path has no kustomization file to prove the landing against: the check before it did not add one")
+	}
+	content, kustomization := cmt.content, cmt.kustomization
+	public := path.Join(content, publicSpaceValue)
+	var env *toolEnvelope
+	var answer commitAnswer
+	var writeErr error
+	// The pull request of the write judged is closed once the verdict is read.
+	closeJudged := func() {}
+	defer func() { closeJudged() }()
+	waitFor(commitKustomizedAttempts, pollInterval, func() bool {
+		env, answer, closeJudged, writeErr = pub.publicCommitWrite()
+		return writeErr != nil || !env.IsError || !strings.Contains(envelopeText(env), contentNotKustomized)
+	})
+	if writeErr != nil {
+		return "", writeErr
 	}
 	if env.IsError {
 		return "", fmt.Errorf("%s's create_agent %s with public: true in mode commit was refused: %s", p.admin.Email, organizationsPublicCommitAgent, excerpt(envelopeText(env), 400))
@@ -1372,17 +1585,68 @@ func agentManagerFlags() (map[string]string, error) {
 	return containerFlags(args), nil
 }
 
-// repoDirectory names the entries of a repository's directory at ref with
+// repoDirectory reads the entries of a repository's directory at ref with
 // the person's gh login; none when the directory does not exist.
-func repoDirectory(repo, ref, dir string) ([]string, error) {
-	out, err := personGH("api", "repos/"+repo+"/contents/"+dir+"?ref="+url.QueryEscape(ref), "--jq", ".[].name")
+func repoDirectory(repo, ref, dir string) ([]repoEntry, error) {
+	out, err := personGH("api", "repos/"+repo+"/contents/"+dir+"?ref="+url.QueryEscape(ref), "--jq", `.[] | "\(.type) \(.name)"`)
 	if err != nil {
 		if strings.Contains(err.Error(), "HTTP 404") {
 			return nil, nil
 		}
 		return nil, err
 	}
-	return strings.Fields(out), nil
+	return parseRepoEntries(out), nil
+}
+
+// mergeRepoChange writes file (content), or deletes it (nil), on base of
+// repo through a pull request that the person opens and merges with their gh
+// login, as the credentials part merges its own; it returns the pull
+// request's URL. A branch or pull request left by a failed step is removed.
+func mergeRepoChange(repo, base, file string, content []byte, title string) (string, error) {
+	branch := "agentlab/organizations-public-" + randomSuffix()
+	sha, err := personGH("api", "repos/"+repo+"/git/ref/heads/"+base, "--jq", ".object.sha")
+	if err != nil {
+		return "", err
+	}
+	if _, err := personGH("api", "-X", "POST", "repos/"+repo+"/git/refs", "-f", "ref=refs/heads/"+branch, "-f", "sha="+sha); err != nil {
+		return "", err
+	}
+	merged := false
+	pullRequest := ""
+	defer func() {
+		switch {
+		case merged:
+		case pullRequest != "":
+			if _, err := personGH("pr", "close", pullRequest, "--repo", repo, "--delete-branch"); err != nil {
+				note("cleanup: closing %s: %v", pullRequest, err)
+			}
+		default:
+			if _, err := personGH("api", "-X", "DELETE", "repos/"+repo+"/git/refs/heads/"+branch); err != nil {
+				note("cleanup: the branch %s of %s: %v", branch, repo, err)
+			}
+		}
+	}()
+	contents := "repos/" + repo + "/contents/" + file
+	if content != nil {
+		_, err = personGH("api", "-X", "PUT", contents, "-f", "message="+title, "-f", "content="+base64.StdEncoding.EncodeToString(content), "-f", "branch="+branch)
+	} else {
+		var blob string
+		if blob, err = personGH("api", contents+"?ref="+url.QueryEscape(branch), "--jq", ".sha"); err == nil {
+			_, err = personGH("api", "-X", "DELETE", contents, "-f", "message="+title, "-f", "sha="+blob, "-f", "branch="+branch)
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	if pullRequest, err = personGH("pr", "create", "--repo", repo, "--base", base, "--head", branch, "--title", title,
+		"--body", "Test setup of `agentlab organizations-test --part public`: "+file+"."); err != nil {
+		return "", err
+	}
+	if _, err := personGH("pr", "merge", pullRequest, "--repo", repo, "--squash", "--delete-branch"); err != nil {
+		return "", err
+	}
+	merged = true
+	return pullRequest, nil
 }
 
 // repoFile reads a repository's file at ref with the person's gh login.
