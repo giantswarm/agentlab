@@ -38,9 +38,6 @@ const (
 	nothingWrittenWords = "nothing was written"
 	// organizationsMoveGone bounds the wait for a moved agent's source to go.
 	organizationsMoveGone = 3 * time.Minute
-	// organizationsMoveNotFound bounds, after the move back, the starts with
-	// public: true until one is not_found.
-	organizationsMoveNotFound = 2 * time.Minute
 )
 
 // moveEnd and moveSessions are the parts of move_agent's answer the part
@@ -141,7 +138,7 @@ func (pub *organizationsPublic) moveChecks() []organizationCheck {
 		{surface: surfaceAgentManager, skip: skip, run: pub.moveToPublic,
 			boundary: "an organization's admin moves its private agent to the public namespace with move_agent (to: public), whose dry run names the admin's own Session and other people's (a count, or the statement that they go); a person who is no member then starts a Session on it with organization and public: true"},
 		{surface: surfaceAgentManager, skip: skip, run: pub.moveToPrivate,
-			boundary: "once the admin moves the agent back (to: private), the person cannot start a Session on it: their start with public: true starts none and ends as not_found within " + organizationsMoveNotFound.String() + ", they hold no live Session of it, and without public they are refused as for an organization that does not exist"},
+			boundary: "once the admin moves the agent back (to: private), the person cannot start a Session on it: their start with public: true is refused, with whatever code, and they hold no live Session of it; without public they are refused as for an organization that does not exist"},
 		{surface: surfaceAgentManager, skip: skip, run: pub.moveRefusedToEditor,
 			boundary: "an editor of the organization is refused the move by the API server, and nothing is written or deleted"},
 	}
@@ -337,11 +334,15 @@ func (pub *organizationsPublic) moveToPublic() (string, error) {
 }
 
 // moveToPrivate: the admin moves the agent back; alice then cannot start a
-// Session on it (the plan's criterion): her start with public: true is
-// refused, with whatever code (kagent may still know the agent and answer
-// conflict), and afterwards she holds no live Session of it, read as she
-// lists her own; without public her start reads as for an organization that
-// does not exist.
+// Session on it (the plan's criterion, decision (c) on
+// giantswarm/agentlab#1399): once its Agent is gone from the public
+// namespace, her start with public: true is refused, with whatever code, and
+// she holds no live Session of it, read as she lists her own. kagent still
+// knows a deleted Agent for a while and refuses it with conflict ("Agent does
+// not have a ready prepared revision", for at least two minutes in the live
+// runs) where agent-manager would say not_found; the verdict names the code it
+// saw. Without public her start reads as for an organization that does not
+// exist.
 func (pub *organizationsPublic) moveToPrivate() (string, error) {
 	p := pub.p
 	_, b, _, nsB, _, publicB := pub.names()
@@ -349,7 +350,6 @@ func (pub *organizationsPublic) moveToPrivate() (string, error) {
 	if _, err := pub.move(p.adminToken, moveToPrivate, false); err != nil {
 		return "", err
 	}
-	movedBack := time.Now()
 	if err := waitAgentGone(publicB, organizationsPublicMoveAgent); err != nil {
 		return "", err
 	}
@@ -362,48 +362,21 @@ func (pub *organizationsPublic) moveToPrivate() (string, error) {
 	if back, err := objectExists(ctx, gvr, nsB, organizationsPublicMoveAgent); err != nil || !back {
 		return "", fmt.Errorf("HelmRelease %s/%s after the move back: exists %v (%v)", nsB, organizationsPublicMoveAgent, back, err)
 	}
-	// alice's start with public: true, again until it is not_found: kagent may
-	// still know the agent for a moment after its objects went, and refuses
-	// it otherwise meanwhile (the window); no attempt may start a Session.
-	var attempts []startAttempt
-	var notFound bool
-	var window string
-	var judgeErr, callErr error
-	waitFor(int(organizationsMoveNotFound/pollInterval), pollInterval, func() bool {
-		env, err := pub.startAs(p.tokens[0], organizationsPublicMoveAgent, true)
-		if err != nil {
-			callErr = err
-			return false
-		}
-		callErr = nil
-		a := startAttempt{refused: env.IsError, text: envelopeText(env), at: time.Since(movedBack)}
-		if !a.refused {
-			if id, err := startedSession(alice.Email, env); err == nil {
-				p.sessions[0] = append(p.sessions[0], id)
-			}
-		}
-		attempts = append(attempts, a)
-		notFound, window, judgeErr = judgeMoveBackStarts(attempts)
-		return notFound || judgeErr != nil
-	})
-	switch {
-	case judgeErr != nil:
-		return "", fmt.Errorf("%s's start_session of %s with public: true: %w", alice.Email, organizationsPublicMoveAgent, judgeErr)
-	case len(attempts) == 0 && callErr != nil:
-		return "", callErr
-	case !notFound:
-		last := "no answer"
-		if len(attempts) > 0 {
-			last = attempts[len(attempts)-1].text
-		}
-		return "", fmt.Errorf("%s's start_session of %s with public: true is not not_found %s after the move back; the last answer: %q (%s)", alice.Email, organizationsPublicMoveAgent, organizationsMoveNotFound, excerpt(last, 300), firstNonEmpty(window, "no other refusal"))
+	env, err := pub.startAs(p.tokens[0], organizationsPublicMoveAgent, true)
+	if err != nil {
+		return "", err
 	}
-	refusal := attempts[len(attempts)-1].text
-	if window != "" {
-		note("the window after the move back: %s", window)
+	if !env.IsError {
+		if id, err := startedSession(alice.Email, env); err == nil {
+			p.sessions[0] = append(p.sessions[0], id)
+		}
+	}
+	refusal, err := moveBackRefusal(env)
+	if err != nil {
+		return "", fmt.Errorf("%s's start_session of %s with public: true after the move back: %w", alice.Email, organizationsPublicMoveAgent, err)
 	}
 	if err := pub.noLiveSessionOf(publicB, organizationsPublicMoveAgent); err != nil {
-		return "", fmt.Errorf("%s's start_session of %s with public: true after the move back is refused (%s), but %w", alice.Email, organizationsPublicMoveAgent, excerpt(refusal, 200), err)
+		return "", fmt.Errorf("%s's start_session of %s with public: true after the move back is %s, but %w", alice.Email, organizationsPublicMoveAgent, refusal, err)
 	}
 	s, err := openMusterSession(p.cfg, p.tokens[0], organizationsPublicClient+"-move")
 	if err != nil {
@@ -418,45 +391,24 @@ func (pub *organizationsPublic) moveToPrivate() (string, error) {
 	if !strings.Contains(missing, codeNotFound+": ") {
 		return "", fmt.Errorf("%s's start_session of %s without public was refused with %q, not agent-manager's %s", alice.Email, b, missing, codeNotFound)
 	}
-	return fmt.Sprintf("the move back wrote %s/%s and deleted %s/%s; %s's start with public: true is refused (%s) after %s, %s; she holds no live Session of %s/%s; without public it reads as for an organization that does not exist (%s)",
-		nsB, organizationsPublicMoveAgent, publicB, organizationsPublicMoveAgent, alice.Email, excerpt(refusal, 200), attempts[len(attempts)-1].at.Round(time.Second),
-		firstNonEmpty(window, "no other refusal before it"), publicB, organizationsPublicMoveAgent, missing), nil
+	return fmt.Sprintf("the move back wrote %s/%s and deleted %s/%s; %s's start with public: true is %s, and she holds no live Session of %s/%s; without public it reads as for an organization that does not exist (%s)",
+		nsB, organizationsPublicMoveAgent, publicB, organizationsPublicMoveAgent, alice.Email, refusal, publicB, organizationsPublicMoveAgent, missing), nil
 }
 
-// startAttempt is one of alice's starts with public: true after the move
-// back: refused or not, its answer, and when after the move back.
-type startAttempt struct {
-	refused bool
-	text    string
-	at      time.Duration
-}
-
-// judgeMoveBackStarts reads alice's starts after the move back, in order: one
-// that started a Session fails at once; the first not_found ends them
-// (notFound); the other refusals before it are the window, worded with their
-// count, how long after the move back they came and the first answer.
-func judgeMoveBackStarts(attempts []startAttempt) (notFound bool, window string, err error) {
-	var others []startAttempt
-	for _, a := range attempts {
-		switch {
-		case !a.refused:
-			return false, "", fmt.Errorf("the start %s after the move back started a Session: %s", a.at.Round(time.Second), excerpt(a.text, 200))
-		case strings.Contains(a.text, codeNotFound+": "):
-			return true, refusalWindow(others), nil
-		}
-		others = append(others, a)
+// moveBackRefusal judges alice's start with public: true after the move
+// back: one that started a Session fails; any refusal passes, worded with its
+// code and message, and a refusal other than agent-manager's not_found is
+// named as kagent's stale answer for an Agent it still knows after its
+// deletion.
+func moveBackRefusal(env *toolEnvelope) (string, error) {
+	text := envelopeText(env)
+	switch {
+	case !env.IsError:
+		return "", fmt.Errorf("it started a Session: %s", excerpt(text, 200))
+	case strings.Contains(text, codeNotFound+": "):
+		return fmt.Sprintf("refused (%s)", excerpt(text, 200)), nil
 	}
-	return false, refusalWindow(others), nil
-}
-
-// refusalWindow words the refusals before not_found: how many, until when
-// after the move back, and the first answer; "" for none.
-func refusalWindow(others []startAttempt) string {
-	if len(others) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("%d start(s) until %s after the move back were refused otherwise, starting no Session, first with %q",
-		len(others), others[len(others)-1].at.Round(time.Second), excerpt(others[0].text, 160))
+	return fmt.Sprintf("refused (%s), which is kagent's stale answer for a deleted Agent it still knows, not agent-manager's %s", excerpt(text, 200), codeNotFound), nil
 }
 
 // noLiveSessionOf waits until alice holds no live Session of the agent ns/name,

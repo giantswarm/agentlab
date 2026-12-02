@@ -965,13 +965,13 @@ binary, which must be a static Linux executable: on macOS build one
   `public: true`;
 - the admin moves it back (`to: private`), and alice cannot start a Session on
   it. Once its HelmRelease and Agent are gone from the public namespace, her
-  start with `public: true` is tried again every 2 seconds until it is
-  `not_found`, for 2 minutes at most, and no attempt may start a Session.
-  kagent may still know the agent for a moment and refuse otherwise (in the
-  first live run, for about 2 seconds: `conflict: ... Agent does not have a
-  ready prepared revision`); the verdict names that window. Afterwards she
-  holds no live Session of it, as she lists her own. Without `public` her
-  start reads word for word as for an organization that does not exist;
+  start with `public: true` must be refused, with whatever code, and she must
+  hold no live Session of it, as she lists her own. kagent still knows a
+  deleted Agent for a while and answers `conflict: ... Agent does not have a
+  ready prepared revision` (for at least two minutes in the live runs) where
+  agent-manager would answer `not_found`; the verdict names the code it saw.
+  Without `public` her start reads word for word as for an organization that
+  does not exist;
 - bob's move of the agent is refused by the API server's dry run
   (`forbidden`, nothing written): its HelmRelease is the same object
   afterwards, and the public namespace holds none.

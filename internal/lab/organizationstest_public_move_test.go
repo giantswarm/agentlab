@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
 )
@@ -99,37 +98,36 @@ func TestMoveSessionsProblem(t *testing.T) {
 	}
 }
 
-// After the move back, alice's starts with public: true end at the first
-// not_found; the refusals before it are the window, named with their count,
-// time and first answer; a start that started a Session fails at once; and
-// starts that never reach not_found are not done.
-func TestJudgeMoveBackStarts(t *testing.T) {
+// After the move back, alice's start with public: true passes as any
+// refusal (decision (c)): agent-manager's not_found, or kagent's stale
+// conflict for a deleted Agent, which the verdict names; a start that
+// started a Session fails.
+func TestMoveBackRefusal(t *testing.T) {
 	const (
 		conflict = "conflict: kagent: a session of agent public-agents-agentlab-b/agentlab-organizations-moved: Agent does not have a ready prepared revision"
 		missing  = "not_found: agent agentlab-organizations-moved not found"
 	)
-	refused := func(text string, at time.Duration) startAttempt {
-		return startAttempt{refused: true, text: text, at: at}
+	envelope := func(isError bool, text string) *toolEnvelope {
+		env := &toolEnvelope{IsError: isError}
+		env.Content = append(env.Content, struct {
+			Text string `json:"text"`
+		}{Text: text})
+		return env
 	}
 	for label, tc := range map[string]struct {
-		attempts     []startAttempt
-		notFound     bool
-		window, fail string
+		env        *toolEnvelope
+		named, err string
 	}{
-		"not_found at once":       {[]startAttempt{refused(missing, time.Second)}, true, "", ""},
-		"after kagent's conflict": {[]startAttempt{refused(conflict, time.Second), refused(conflict, 3*time.Second), refused(missing, 5*time.Second)}, true, "2 start(s) until 3s", ""},
-		"still refused otherwise": {[]startAttempt{refused(conflict, time.Second), refused(conflict, 3*time.Second)}, false, "first with", ""},
-		"a Session started": {[]startAttempt{refused(conflict, time.Second), {text: `{"session":{"id":"x"}}`, at: 3 * time.Second}, refused(missing, 5*time.Second)},
-			false, "", "started a Session"},
+		"not_found":         {envelope(true, missing), missing, ""},
+		"kagent's conflict": {envelope(true, conflict), "kagent's stale answer", ""},
+		"a Session started": {envelope(false, `{"session":{"id":"x"}}`), "", "started a Session"},
 	} {
-		notFound, window, err := judgeMoveBackStarts(tc.attempts)
+		line, err := moveBackRefusal(tc.env)
 		switch {
-		case tc.fail != "" && (err == nil || !strings.Contains(err.Error(), tc.fail)):
-			t.Errorf("%s: error %v, want one naming %q", label, err, tc.fail)
-		case tc.fail == "" && err != nil:
-			t.Errorf("%s: %v", label, err)
-		case notFound != tc.notFound || (tc.window == "") != (window == "") || !strings.Contains(window, tc.window):
-			t.Errorf("%s: not_found %v, window %q; want %v and a window naming %q", label, notFound, window, tc.notFound, tc.window)
+		case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+			t.Errorf("%s: error %v, want one naming %q", label, err, tc.err)
+		case tc.err == "" && (err != nil || !strings.Contains(line, tc.named)):
+			t.Errorf("%s: %q (%v), want a pass naming %q", label, line, err, tc.named)
 		}
 	}
 }
