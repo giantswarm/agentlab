@@ -89,15 +89,8 @@ func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessi
 	var session *apiv1alpha1.Session
 	created := sessionID == ""
 	if created {
-		listings, err := api.rosterListings(ctx)
-		if err != nil {
-			return err
-		}
-		agent, err := selectAgent(listings, namespace, template, harness)
-		if err != nil {
-			return err
-		}
-		if session, err = startSessionOf(ctx, ms, api, &sessionSet{api: api, manager: ms}, "", agent.ref(), uuid.NewString()); err != nil {
+		var agent agentListing
+		if agent, session, err = startTurnSession(ctx, ms, api, namespace, template, harness); err != nil {
 			return err
 		}
 		sessionID = session.GetId()
@@ -276,6 +269,26 @@ func (a *kagentAPI) rosterListings(ctx context.Context) ([]agentListing, error) 
 		listings = append(listings, listingOf(agent, byRef))
 	}
 	return listings, nil
+}
+
+// startTurnSession starts the Session of `turn --template`: of the Agent
+// selectAgent picks among the person's roster of every namespace, through
+// agent-manager's start_session as the person ms signs in as, in that
+// Agent's own namespace.
+func startTurnSession(ctx context.Context, ms *musterSession, api *kagentAPI, namespace, template, harness string) (agentListing, *apiv1alpha1.Session, error) {
+	listings, err := api.rosterListings(ctx)
+	if err != nil {
+		return agentListing{}, nil, err
+	}
+	agent, err := selectAgent(listings, namespace, template, harness)
+	if err != nil {
+		return agentListing{}, nil, err
+	}
+	session, err := startSessionOf(ctx, ms, api, &sessionSet{api: api, manager: ms}, "", agent.ref(), uuid.NewString())
+	if err != nil {
+		return agentListing{}, nil, err
+	}
+	return agent, session, nil
 }
 
 // selectAgent is the Agent a conversation with the named template is created

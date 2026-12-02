@@ -174,7 +174,10 @@ with Dex doing the logins.
   every part of `organizations-test` stop at once on a CRD, an operator or
   an agent-manager of the earlier shape (organizationkind.go). There
   agent-manager's tools take an organization by its name (`organization`),
-  never its namespace: the lab passes `namespace` only for `kagent`. The Slack surface
+  never its namespace: the lab passes `namespace` only for `kagent`, except
+  `turn`, which passes the namespace of the Agent it starts (agent-manager
+  takes `public-agents` too and refuses an organization's namespace, so
+  `turn` cannot start an organization's agent; docs/cli.md). The Slack surface
   of `organizations-test` needs klaus-gateway 4.18.10 or later, the first
   release with giantswarm/klaus-gateway#616, which starts a thread's Session
   by the organization's name (the lab takes the component's applied version,

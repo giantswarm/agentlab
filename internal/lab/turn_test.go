@@ -86,8 +86,8 @@ const (
 // TestSelectAgentAcrossNamespaces: a name whose Agents are in two
 // namespaces is refused without --namespace, naming both, also when a
 // Harness or the readiness could tell them apart; with --namespace the Agent
-// of that namespace is chosen, and its reference — the Session's agentRef —
-// is in its own namespace, as is an inline Agent's of public-agents.
+// of that namespace is chosen, and an inline Agent of public-agents by its
+// name.
 func TestSelectAgentAcrossNamespaces(t *testing.T) {
 	listings := []agentListing{
 		{Namespace: kagentNamespace, Name: testRosterTemplate, Template: testRosterTemplate, Harness: kagentHarness, Unavailable: "no ready revision"},
@@ -111,12 +111,42 @@ func TestSelectAgentAcrossNamespaces(t *testing.T) {
 			t.Errorf("selectAgent(--namespace %q, %s): %v", tc.namespace, tc.template, err)
 			continue
 		}
-		if ref := got.ref(); ref.GetNamespace() != tc.wantNamespace || ref.GetName() != tc.wantName {
-			t.Errorf("selectAgent(--namespace %q, %s) starts %s/%s, want %s/%s", tc.namespace, tc.template, ref.GetNamespace(), ref.GetName(), tc.wantNamespace, tc.wantName)
+		if got.Namespace != tc.wantNamespace || got.Name != tc.wantName {
+			t.Errorf("selectAgent(--namespace %q, %s) = %s, want %s/%s", tc.namespace, tc.template, got.qualifiedName(), tc.wantNamespace, tc.wantName)
 		}
 	}
 	if _, err := selectAgent(listings, kagentNamespace, testInlineAgent, ""); err == nil || !strings.Contains(err.Error(), "not in this user's roster in namespace "+kagentNamespace) {
 		t.Errorf("an Agent of another namespace than --namespace: %v", err)
+	}
+}
+
+// TestStartTurnSessionInTheAgentsNamespace: `turn --template --namespace
+// public-agents` starts its Session through start_session with the chosen
+// Agent's own namespace, not kagent, though an Agent of the same name is in
+// kagent too.
+func TestStartTurnSessionInTheAgentsNamespace(t *testing.T) {
+	controller := newFakeKagent()
+	controller.agents = []*apiv1alpha1.Agent{
+		fakeAgentIn(t, kagentNamespace, testRosterTemplate, testRosterTemplate, kagentHarness, nil, fakeReady(true, "")),
+		fakeAgentIn(t, testPublicNamespace, testRosterTemplate, testRosterTemplate, kagentHarness, nil, fakeReady(true, "")),
+	}
+	session := fakeSession(fakeSessionID, fakeToken, testRosterTemplate)
+	session.Agent.Namespace = testPublicNamespace
+	controller.sessions[fakeSessionID] = session
+	api := controller.serve(t, fakeToken)
+	server, captured := fakeMuster(t, agentManagerToolPrefix+"start_session", `{"session":{"id":"`+fakeSessionID+`"}}`, false)
+	ms := &musterSession{client: server.Client(), url: server.URL, token: fakeToken}
+
+	agent, started, err := startTurnSession(t.Context(), ms, api, testPublicNamespace, testRosterTemplate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if (*captured)[nameKey] != testRosterTemplate || (*captured)[namespaceKey] != testPublicNamespace {
+		t.Errorf("start_session arguments = %v, want name %s in namespace %s", *captured, testRosterTemplate, testPublicNamespace)
+	}
+	if agent.qualifiedName() != testPublicNamespace+"/"+testRosterTemplate || started.GetId() != fakeSessionID {
+		t.Errorf("started %s of %s, want %s of %s/%s", started.GetId(), agent.qualifiedName(), fakeSessionID, testPublicNamespace, testRosterTemplate)
 	}
 }
 
