@@ -395,17 +395,22 @@ func TestWaitServerListed(t *testing.T) {
 // Once listed, core_auth_login is tried again while muster answers exactly
 // that the server is not found, which another muster pod's cache can still
 // answer: one such answer before the elicitation passes on the second try;
-// answers that stay so until the budget ends fail naming the cache.
+// answers that stay so until the budget ends fail naming the cache; the
+// same sentence with muster's reason for the view (unseenError) is no cache
+// answer and is returned on the first try as muster gave it.
 func TestSignInWhenVisible(t *testing.T) {
-	notFound := coreToolAnswer(t, true, "Server '"+signInTestKey+"' not found. Use list_tools to see available servers.")
+	const notFoundText = "Server '" + signInTestKey + "' not found. Use list_tools to see available servers."
+	const reasoned = notFoundText + ". muster cannot read this session's token: sign in again"
+	notFound := coreToolAnswer(t, true, notFoundText)
 	elicitation := mcp.ElicitationParams{Mode: mcp.ElicitationModeURL, Message: "Sign in to " + signInTestKey + " to continue.", URL: "https://muster.example/oauth/start?state=s1", ElicitationID: "e1"}
 	elicited := mcpserver.NewInputRequestBuilder("state").Elicit("signin_e1", elicitation).ToolResult()
 	for _, tc := range []struct {
-		name  string
-		login func(n int) *mcp.CallToolResult
-		want  string
-		tries int
-		err   []string
+		name   string
+		login  func(n int) *mcp.CallToolResult
+		want   string
+		tries  int
+		result string
+		err    []string
 	}{
 		{
 			name: "one not found before the elicitation",
@@ -422,6 +427,13 @@ func TestSignInWhenVisible(t *testing.T) {
 			name:  "not found until the budget ends",
 			login: func(int) *mcp.CallToolResult { return notFound },
 			err:   []string{"core_auth_login still answers", visibilityCause, "giantswarm/muster#2026"},
+		},
+		{
+			name:   "not found with muster's reason",
+			login:  func(int) *mcp.CallToolResult { return coreToolAnswer(t, true, reasoned) },
+			want:   "core_auth_login answered on try 1",
+			tries:  1,
+			result: reasoned,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -447,6 +459,11 @@ func TestSignInWhenVisible(t *testing.T) {
 			require.NoError(t, err)
 			require.Contains(t, got, tc.want)
 			require.Equal(t, tc.tries, calls(authLoginTool))
+			if tc.result != "" {
+				require.NotNil(t, answer.result)
+				require.Equal(t, tc.result, answer.result.text())
+				return
+			}
 			e, err := oneURLElicitation(answer)
 			require.NoError(t, err)
 			require.Equal(t, elicitation.URL, e.URL)

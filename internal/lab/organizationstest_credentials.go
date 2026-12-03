@@ -1623,9 +1623,17 @@ func signInWhenVisible(ctx context.Context, m *musterMCP, key string, budget, in
 	case err != nil:
 		return nil, "", err
 	case answeredExactly(answer, notFound):
-		return nil, "", fmt.Errorf("%s, but core_auth_login still answers %q after %d tries within %s: muster's visibility cache keeps a namespace's first server out of a caller's view, each muster pod its own (giantswarm/muster#2026)", listed, notFound, tries, budget)
+		return nil, "", fmt.Errorf("%s, but core_auth_login still answers %q after %d tries within %s: %s", listed, notFound, tries, budget, visibilityCacheHint(key))
 	}
 	return answer, fmt.Sprintf("%s; core_auth_login answered on try %d", listed, tries), nil
+}
+
+// visibilityCacheHint is what a wait for the caller's view that runs out
+// says: the cache it waits out, which hides a server no longer than about
+// 10 s, and where to look past it.
+func visibilityCacheHint(key string) string {
+	ns, _, _ := strings.Cut(key, "/")
+	return fmt.Sprintf("muster's visibility cache keeps a namespace's first server out of a caller's view for about 10 s at most, each muster pod its own (giantswarm/muster#2026); past that, look at the admin's RBAC on mcpservers in %s, the client's toolset and each muster pod's registry", ns)
 }
 
 // answeredExactly says whether the answer is an error result whose text is
@@ -1659,10 +1667,14 @@ func waitServerListed(ctx context.Context, m *musterMCP, key string, budget, int
 	case readErr != nil:
 		return "", fmt.Errorf("waiting for the admin's core_mcpserver_list (showAll) to name %s: %w", key, readErr)
 	}
+	lists := "no server"
+	if len(servers) > 0 {
+		lists = servers.String()
+	}
 	if notice != "" {
 		notice = "; muster's notice: " + notice
 	}
-	return "", fmt.Errorf("the admin's core_mcpserver_list (showAll) does not name %s within %s (%d polls; it lists %s%s): muster's visibility cache keeps a namespace's first server out of every caller's view, and core_auth_login answers \"not found\" for it meanwhile (giantswarm/muster#2026)", key, budget, polls, servers, notice)
+	return "", fmt.Errorf("the admin's core_mcpserver_list (showAll) does not name %s within %s (%d polls; it lists %s%s): %s", key, budget, polls, lists, notice, visibilityCacheHint(key))
 }
 
 // listServers is the client's core_mcpserver_list with showAll: the servers
