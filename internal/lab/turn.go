@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,19 +23,22 @@ import (
 // Turn is `agentlab turn`: one conversation with an agent as a lab user, the
 // way the surfaces drive it — the person's Dex id_token on the kagent
 // controller's gRPC route through the edge. With no template it prints the
-// roster the person sees (ListAgents as that person, or the gRPC status when
+// roster the person sees in every namespace (ListAgents as that person with
+// no namespace, as klaus-gateway and the portal ask, or the gRPC status when
 // the controller refuses). With a template and a prompt it starts a Session,
 // through agent-manager's start_session as the person, of the Agent that
 // pairs the template with a Harness — the Agent named after
 // the template, or with harness set the one pairing the template with that
-// Harness — streams one turn, prints the answer and the terminal task state,
+// Harness, among the Agents of namespace when one is given and of every
+// namespace otherwise, in the Agent's own namespace —
+// streams one turn, prints the answer and the terminal task state,
 // and deletes the session — unless keep is set, which leaves the session for
 // a later turn, or sessionID names one to continue — after suspending it to
 // the snapshot store first when suspend is set, so the turn proves the
 // restore. A turn that pauses for tool approval prints the request and
 // stops, unless decide is "approve" or "reject": then every request is
 // answered that way until the task settles.
-func Turn(cfg *config.Config, email, template, harness, prompt, sessionID, decide, reason, eventsFile, shareWith string, shareTTL time.Duration, keep, suspend bool) error {
+func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessionID, decide, reason, eventsFile, shareWith string, shareTTL time.Duration, keep, suspend bool) error {
 	user := cfg.FindUser(email)
 	if user == nil {
 		return fmt.Errorf("no lab user %q in agentlab.yaml", email)
@@ -66,7 +70,7 @@ func Turn(cfg *config.Config, email, template, harness, prompt, sessionID, decid
 	defer cancel()
 
 	if template == "" {
-		agents, templates, err := api.roster(ctx)
+		listings, err := api.rosterListings(ctx)
 		if code := status.Code(err); err != nil && code != codes.Unknown {
 			fmt.Printf("roster refused for %s: %s: %s\n", user.Email, code, status.Convert(err).Message())
 			return nil
@@ -74,10 +78,9 @@ func Turn(cfg *config.Config, email, template, harness, prompt, sessionID, decid
 		if err != nil {
 			return err
 		}
-		fmt.Printf("roster for %s (%d agents):\n", user.Email, len(agents))
-		byName := templatesByName(templates)
-		for _, agent := range agents {
-			fmt.Println(rosterEntry(listingOf(agent, byName)))
+		fmt.Printf("roster for %s (%d agents):\n", user.Email, len(listings))
+		for _, l := range listings {
+			fmt.Println(rosterEntry(l))
 		}
 		return nil
 	}
@@ -86,24 +89,17 @@ func Turn(cfg *config.Config, email, template, harness, prompt, sessionID, decid
 	var session *apiv1alpha1.Session
 	created := sessionID == ""
 	if created {
-		agents, templates, err := api.roster(ctx)
-		if err != nil {
-			return err
-		}
-		agent, err := selectAgent(agents, templates, template, harness)
-		if err != nil {
-			return err
-		}
-		if session, err = startSessionOf(ctx, ms, api, &sessionSet{api: api, manager: ms}, "", agentRef(agent.Name), uuid.NewString()); err != nil {
+		var agent agentListing
+		if agent, session, err = startTurnSession(ctx, ms, api, namespace, template, harness); err != nil {
 			return err
 		}
 		sessionID = session.GetId()
-		fmt.Printf("session: %s of Agent %s on Harness %s (creator %s, %s)\n", sessionID, agent.Name, agent.Harness, session.GetCreator(), sessionState(session))
+		fmt.Printf("session: %s of Agent %s on Harness %s (creator %s, %s)\n", sessionID, agent.qualifiedName(), agent.Harness, session.GetCreator(), sessionState(session))
 	} else {
 		if session, err = api.getSession(ctx, sessionID); err != nil {
 			return err
 		}
-		fmt.Printf("session: %s of Agent %s (continued)\n", sessionID, session.GetAgent().GetName())
+		fmt.Printf("session: %s of Agent %s (continued)\n", sessionID, agentTenant(session.GetAgent()))
 		if suspend {
 			suspended, err := api.suspendSession(ctx, sessionID)
 			if err != nil {
@@ -254,29 +250,81 @@ func rosterEntry(l agentListing) string {
 	return line
 }
 
+// rosterListings is the roster `turn` prints and selects from: every Agent
+// the person may list, in every namespace — ListAgents and
+// ListAgentTemplates with no namespace, as klaus-gateway and the portal ask —
+// each read with the AgentTemplate of its own namespace.
+func (a *kagentAPI) rosterListings(ctx context.Context) ([]agentListing, error) {
+	agents, err := a.listAgentsIn(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	templates, err := a.listTemplatesIn(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	byRef := templatesByRef(templates)
+	listings := make([]agentListing, 0, len(agents))
+	for _, agent := range agents {
+		listings = append(listings, listingOf(agent, byRef))
+	}
+	return listings, nil
+}
+
+// startTurnSession starts the Session of `turn --template`: of the Agent
+// selectAgent picks among the person's roster of every namespace, through
+// agent-manager's start_session as the person ms signs in as, in that
+// Agent's own namespace.
+func startTurnSession(ctx context.Context, ms *musterSession, api *kagentAPI, namespace, template, harness string) (agentListing, *apiv1alpha1.Session, error) {
+	listings, err := api.rosterListings(ctx)
+	if err != nil {
+		return agentListing{}, nil, err
+	}
+	agent, err := selectAgent(listings, namespace, template, harness)
+	if err != nil {
+		return agentListing{}, nil, err
+	}
+	session, err := startSessionOf(ctx, ms, api, &sessionSet{api: api, manager: ms}, "", agent.ref(), uuid.NewString())
+	if err != nil {
+		return agentListing{}, nil, err
+	}
+	return agent, session, nil
+}
+
 // selectAgent is the Agent a conversation with the named template is created
-// of: among the Agents referencing the template (or named after it), the one
+// of: among the listed Agents referencing the template (or written inline
+// and named after it) — those of namespace when one is given — the one
 // referencing the named Harness, else the one that reports Ready, as the
 // roster reads it — the one the portal and Swarmgeist pick. A template the
 // person's roster does not list, or one no Harness runs yet, is refused with
-// the roster's reason.
-func selectAgent(agents []*apiv1alpha1.Agent, templates []*apiv1alpha1.AgentTemplate, template, harness string) (agentListing, error) {
-	byName := templatesByName(templates)
+// the roster's reason; so is a name whose Agents are in more than one
+// namespace when no namespace is given, before the Harness or the readiness
+// could pick one of them.
+func selectAgent(listings []agentListing, namespace, template, harness string) (agentListing, error) {
 	var candidates []agentListing
-	for _, agent := range agents {
-		l := listingOf(agent, byName)
+	for _, l := range listings {
+		if namespace != "" && l.Namespace != namespace {
+			continue
+		}
 		if l.Template == template || (l.Template == "" && l.Name == template) {
 			candidates = append(candidates, l)
 		}
 	}
 	if len(candidates) == 0 {
-		return agentListing{}, fmt.Errorf("AgentTemplate %s is not in this user's roster: no Agent pairs it with a Harness (agentlab turn --list)", template)
+		where := "this user's roster"
+		if namespace != "" {
+			where += " in namespace " + namespace
+		}
+		return agentListing{}, fmt.Errorf("AgentTemplate %s is not in %s: no Agent pairs it with a Harness (agentlab turn --list)", template, where)
+	}
+	if namespaces := namespacesOf(candidates); len(namespaces) > 1 {
+		return agentListing{}, fmt.Errorf("AgentTemplate %s has Agents in more than one namespace of this user's roster (%s): name one with --namespace", template, strings.Join(namespaces, ", "))
 	}
 	if harness != "" {
 		for _, l := range candidates {
 			if l.Harness == harness {
 				if l.Unavailable != "" {
-					return agentListing{}, fmt.Errorf("agent %s cannot start a conversation: %s", l.Name, l.Unavailable)
+					return agentListing{}, fmt.Errorf("agent %s cannot start a conversation: %s", l.qualifiedName(), l.Unavailable)
 				}
 				return l, nil
 			}
@@ -288,14 +336,26 @@ func selectAgent(agents []*apiv1alpha1.Agent, templates []*apiv1alpha1.AgentTemp
 			return l, nil
 		}
 	}
-	return agentListing{}, fmt.Errorf("agent %s cannot start a conversation: %s", candidates[0].Name, candidates[0].Unavailable)
+	return agentListing{}, fmt.Errorf("agent %s cannot start a conversation: %s", candidates[0].qualifiedName(), candidates[0].Unavailable)
 }
 
-// agentNames words the candidates as `name (harness)`.
+// namespacesOf is the namespaces of the listings, each once, in the order
+// first listed.
+func namespacesOf(listings []agentListing) []string {
+	var namespaces []string
+	for _, l := range listings {
+		if !slices.Contains(namespaces, l.Namespace) {
+			namespaces = append(namespaces, l.Namespace)
+		}
+	}
+	return namespaces
+}
+
+// agentNames words the candidates as `namespace/name (harness)`.
 func agentNames(listings []agentListing) string {
 	names := make([]string, 0, len(listings))
 	for _, l := range listings {
-		names = append(names, fmt.Sprintf("%s (Harness %s)", l.Name, l.Harness))
+		names = append(names, fmt.Sprintf("%s (Harness %s)", l.qualifiedName(), l.Harness))
 	}
 	return strings.Join(names, ", ")
 }

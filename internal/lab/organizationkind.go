@@ -122,22 +122,27 @@ func (c componentAccess) user() string {
 // left to the run.
 func (c componentAccess) shapeProblem() string {
 	floor, ok := organizationShapeFloors[c.component]
-	if !ok {
-		return ""
-	}
-	ref, _, _ := strings.Cut(c.image, "@")
-	_, tag, ok := strings.Cut(ref[strings.LastIndex(ref, "/")+1:], ":")
-	if !ok {
-		return ""
-	}
-	v, err := semver.StrictNewVersion(strings.TrimPrefix(tag, "v"))
-	if err != nil {
-		return ""
-	}
-	if isDevTag(v.Prerelease()) || !v.LessThan(floor) {
+	if !ok || !releaseBefore(c.image, floor) {
 		return ""
 	}
 	return fmt.Sprintf("a release before %s, the first that reconciles the Organization kind: an earlier release reconciles AgentPlatformOrganization", floor)
+}
+
+// releaseBefore reports whether the image's tag names a release (a release
+// candidate too) before floor. A tag that cannot tell — no semantic version
+// (a local build), a dev build, a digest alone — is false: the run judges
+// such a build.
+func releaseBefore(image string, floor *semver.Version) bool {
+	ref, _, _ := strings.Cut(image, "@")
+	_, tag, ok := strings.Cut(ref[strings.LastIndex(ref, "/")+1:], ":")
+	if !ok {
+		return false
+	}
+	v, err := semver.StrictNewVersion(strings.TrimPrefix(tag, "v"))
+	if err != nil {
+		return false
+	}
+	return !isDevTag(v.Prerelease()) && v.LessThan(floor)
 }
 
 // organizationKindProblem words the components whose ServiceAccount may not

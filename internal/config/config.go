@@ -154,7 +154,7 @@ const DefaultAPIServerPort = 6443
 // image is the major.minor components.substrate installs) — a chart that
 // leaves the kagent range open across a Substrate release boots no golden
 // actor (agentlab#187).
-const DefaultChartVersion = "4.188.0"
+const DefaultChartVersion = "4.189.0"
 
 // ChartRepository is where the agent-platform chart releases live.
 const ChartRepository = "oci://gsoci.azurecr.io/charts/giantswarm/agent-platform"
@@ -345,6 +345,21 @@ var dedicatedPortalClientChartFloor = semver.MustParse("4.188.0-rc.2")
 
 func (c *Config) DedicatedPortalClientChart() bool {
 	_, below := c.chartBelow(dedicatedPortalClientChartFloor)
+	return !below
+}
+
+// MusterOutboundChartFloor is the first agent-platform release whose muster
+// range starts at 5.68.0-rc.1, which guards an organization's MCPServer
+// destinations and takes muster.outbound.privateHosts (giantswarm/muster#1996,
+// the chart's agent-platform.muster.outboundSafetyFloor); an older release
+// may run a muster whose closed schema refuses the key.
+var MusterOutboundChartFloor = semver.MustParse("4.190.0-rc.2")
+
+// MusterOutboundChart reports whether the lab's meta chart runs a muster
+// that takes muster.outbound: a released chart from MusterOutboundChartFloor
+// on, a chart directory, a branch build.
+func (c *Config) MusterOutboundChart() bool {
+	_, below := c.chartBelow(MusterOutboundChartFloor)
 	return !below
 }
 
@@ -3385,6 +3400,18 @@ func (c *Config) BackstageLocalDevURL() string {
 		return ""
 	}
 	return fmt.Sprintf("http://localhost:%d", c.Backstage.LocalDevPort)
+}
+
+// BackstageLocalDevFrontendURL is where the hot-reload run's frontend serves
+// (the page a person's browser is on), "" when no hot-reload run is
+// configured (backstage.localDevPort unset). muster's approval page may only
+// return the browser to a page on its post-login return allowlist, so the
+// lab lists this origin's /sessions there.
+func (c *Config) BackstageLocalDevFrontendURL() string {
+	if c.Backstage.LocalDevPort == 0 {
+		return ""
+	}
+	return fmt.Sprintf("http://localhost:%d", BackstageFrontendPort)
 }
 
 func (c *Config) KagentUIBaseURL() string {
