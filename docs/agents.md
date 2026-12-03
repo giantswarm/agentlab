@@ -779,7 +779,16 @@ Secret existed before the refused write does a Secret without a value at
   `<namespace>/<name>` is a URL elicitation whose message names that key,
   either in muster's own sentence (`Sign in to <namespace>/<name> to
   continue`) or as the `[<namespace>/<name>]` prefix muster puts on a
-  backend's elicitation.
+  backend's elicitation. Before `core_auth_login` the part waits until the
+  admin's `core_mcpserver_list` (`showAll`) names the server, then tries
+  `core_auth_login` again while it answers exactly muster's "Server
+  '<namespace>/<name>' not found" (each muster pod keeps its own cache);
+  both take 15 s at most, and the verdict says how long the listing took
+  and how many login tries there were. muster caches each caller's view and
+  the set of namespaces with servers for 5 s, so a namespace's first server
+  is in nobody's view for up to about 10 s and `core_auth_login` answers
+  "not found" for it meanwhile (HACKS.md U54, giantswarm/muster#2026). A
+  wait that runs out fails, naming that cache.
 - `delete_organization` erases the organization (its `confirm` is the
   organization's name): without `confirm` it says
   what goes, the model and its credential Secret named among it once they

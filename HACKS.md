@@ -1221,3 +1221,22 @@ cannot list a host, and the rest of the guard stays on. A real destination
 would be served over https with a public address. The live
 `--part credentials` run shows whether the issuer's host is needed; if it is
 not, the lab drops it.
+
+### U54. `organizationstest_credentials.go`: the tenant sign-in waits until the admin's view sees the server — BLOCKED UPSTREAM
+muster 5.68.0 keeps each caller's view, and the set of namespaces with
+servers it is built from, for 5 s (`internal/mcpserver/visibility.go`). A
+namespace's first `MCPServer` is therefore in nobody's view for up to about
+10 s, and `core_auth_login` answers "Server '<namespace>/<name>' not found"
+for it meanwhile. The credentials part's sign-in fixture is the first server
+of a new organization namespace, and its `core_auth_login` came 2 s after
+the registration (giantswarm/agentlab#1410). **Fix:** after `Auth Required`
+the part polls the admin's `core_mcpserver_list` (`showAll`), the same view
+`core_auth_login` judges, until it names the server. Then it calls
+`core_auth_login` again while muster answers exactly that "not found": with
+`platform.musterPodNetwork` each of the two muster pods keeps its own cache,
+so a listing one pod answered does not prove the view of the pod that
+answers the login. Both together take 15 s at most; the verdict says how
+long the listing took and how many login tries there were, and a timeout
+fails naming the cache. **Exit:** giantswarm/muster#2026, muster dropping
+the cached namespace set when it registers a server of a namespace the set
+does not hold; then the wait and the retry go.

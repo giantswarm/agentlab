@@ -1,18 +1,24 @@
 package lab
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -248,6 +254,204 @@ func TestCredentialsSignInManifest(t *testing.T) {
 	require.Equal(t, oauthFixtureURL, obj.Spec.URL)
 	require.Equal(t, "oauth", obj.Spec.Auth.Type)
 	require.False(t, obj.Spec.Auth.ForwardToken)
+}
+
+// callToolMuster is a muster whose call_tool answers what the script picks
+// for the target tool, its arguments and the n-th call of that tool (from
+// 1); calls says how often a tool was called.
+func callToolMuster(t *testing.T, script func(tool string, args map[string]any, n int) *mcp.CallToolResult) (endpoint string, calls func(tool string) int) {
+	t.Helper()
+	var mu sync.Mutex
+	count := map[string]int{}
+	srv := mcpserver.NewMCPServer("fake-muster", "1", mcpserver.WithToolCapabilities(false))
+	srv.AddTool(mcp.NewTool(musterMetaCallTool), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		args := req.GetArguments()
+		tool, _ := args[nameKey].(string)
+		inner, _ := args[argumentsKey].(map[string]any)
+		mu.Lock()
+		count[tool]++
+		n := count[tool]
+		mu.Unlock()
+		return script(tool, inner, n), nil
+	})
+	ts := httptest.NewServer(mcpserver.NewStreamableHTTPServer(srv))
+	t.Cleanup(ts.Close)
+	return ts.URL + "/mcp", func(tool string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return count[tool]
+	}
+}
+
+// coreToolAnswer is muster's call_tool answer around a core tool's text
+// result.
+func coreToolAnswer(t *testing.T, isError bool, text string) *mcp.CallToolResult {
+	envelope, err := json.Marshal(toolResult(text, isError, nil))
+	if err != nil {
+		t.Error(err)
+	}
+	result := mcp.NewToolResultText(string(envelope))
+	result.IsError = isError
+	return result
+}
+
+// serverListing is core_mcpserver_list's answer naming a server of the
+// platform namespace and the given namespace/name keys.
+func serverListing(t *testing.T, keys ...string) *mcp.CallToolResult {
+	servers := []map[string]string{{nameKey: "workspace-manager", namespaceKey: platformNamespace}}
+	for _, key := range keys {
+		ns, name, _ := strings.Cut(key, "/")
+		servers = append(servers, map[string]string{nameKey: name, namespaceKey: ns})
+	}
+	listing, err := json.Marshal(map[string]any{"mcpServers": servers, "total": len(servers)})
+	if err != nil {
+		t.Error(err)
+	}
+	return coreToolAnswer(t, false, string(listing))
+}
+
+// dialSignInClient is the tenant sign-in's client of the fake muster: MCP
+// 2026-07-28 with URL elicitation.
+func dialSignInClient(t *testing.T, endpoint string) *musterMCP {
+	t.Helper()
+	m, err := dialMCPAt(t.Context(), endpoint, http.DefaultClient, "token", musterMCPOptions{name: "signin-wait", protocol: mcp.ProtocolVersion20260728, urlElicitation: true})
+	require.NoError(t, err)
+	t.Cleanup(m.close)
+	return m
+}
+
+const (
+	signInTestKey     = "agents-agentlab-credentials/" + credentialsSignInServer
+	mcpServerListTool = "core_mcpserver_list"
+	authLoginTool     = "core_auth_login"
+	// visibilityCause is what a wait that runs out blames.
+	visibilityCause = "visibility cache"
+)
+
+// The tenant sign-in waits until the admin's listing names the new server
+// (giantswarm/agentlab#1410): it goes on once a later poll names it; a
+// listing that never names it fails naming muster's visibility cache and
+// giantswarm/muster#2026; a refused listing fails with muster's refusal.
+func TestWaitServerListed(t *testing.T) {
+	const refusal = "tool core_mcpserver_list not found"
+	for _, tc := range []struct {
+		name    string
+		listing func(t *testing.T, n int) *mcp.CallToolResult
+		want    string
+		polls   int
+		err     []string
+		notErr  string
+	}{
+		{
+			name: "named on the third poll",
+			listing: func(t *testing.T, n int) *mcp.CallToolResult {
+				if n < 3 {
+					return serverListing(t)
+				}
+				return serverListing(t, signInTestKey)
+			},
+			want:  "(listing, 3 polls)",
+			polls: 3,
+		},
+		{
+			name:    "never named",
+			listing: func(t *testing.T, _ int) *mcp.CallToolResult { return serverListing(t) },
+			polls:   5,
+			err:     []string{"does not name " + signInTestKey + " within", visibilityCause, "giantswarm/muster#2026"},
+		},
+		{
+			name:    "the listing refused",
+			listing: func(*testing.T, int) *mcp.CallToolResult { return mcp.NewToolResultError(refusal) },
+			polls:   5,
+			err:     []string{refusal},
+			notErr:  visibilityCause,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			endpoint, calls := callToolMuster(t, func(tool string, args map[string]any, n int) *mcp.CallToolResult {
+				if tool != mcpServerListTool || args["showAll"] != true {
+					t.Errorf("unexpected call_tool %s %v", tool, args)
+					return mcp.NewToolResultError("unexpected call")
+				}
+				return tc.listing(t, n)
+			})
+			got, err := waitServerListed(t.Context(), dialSignInClient(t, endpoint), signInTestKey, 5*time.Millisecond, time.Millisecond)
+			require.Equal(t, tc.polls, calls(mcpServerListTool))
+			if tc.err == nil {
+				require.NoError(t, err)
+				require.Contains(t, got, tc.want)
+				return
+			}
+			for _, want := range tc.err {
+				require.ErrorContains(t, err, want)
+			}
+			if tc.notErr != "" {
+				require.NotContains(t, err.Error(), tc.notErr)
+			}
+		})
+	}
+}
+
+// Once listed, core_auth_login is tried again while muster answers exactly
+// that the server is not found, which another muster pod's cache can still
+// answer: one such answer before the elicitation passes on the second try;
+// answers that stay so until the budget ends fail naming the cache.
+func TestSignInWhenVisible(t *testing.T) {
+	notFound := coreToolAnswer(t, true, "Server '"+signInTestKey+"' not found. Use list_tools to see available servers.")
+	elicitation := mcp.ElicitationParams{Mode: mcp.ElicitationModeURL, Message: "Sign in to " + signInTestKey + " to continue.", URL: "https://muster.example/oauth/start?state=s1", ElicitationID: "e1"}
+	elicited := mcpserver.NewInputRequestBuilder("state").Elicit("signin_e1", elicitation).ToolResult()
+	for _, tc := range []struct {
+		name  string
+		login func(n int) *mcp.CallToolResult
+		want  string
+		tries int
+		err   []string
+	}{
+		{
+			name: "one not found before the elicitation",
+			login: func(n int) *mcp.CallToolResult {
+				if n == 1 {
+					return notFound
+				}
+				return elicited
+			},
+			want:  "core_auth_login answered on try 2",
+			tries: 2,
+		},
+		{
+			name:  "not found until the budget ends",
+			login: func(int) *mcp.CallToolResult { return notFound },
+			err:   []string{"core_auth_login still answers", visibilityCause, "giantswarm/muster#2026"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			endpoint, calls := callToolMuster(t, func(tool string, _ map[string]any, n int) *mcp.CallToolResult {
+				switch tool {
+				case mcpServerListTool:
+					return serverListing(t, signInTestKey)
+				case authLoginTool:
+					return tc.login(n)
+				}
+				t.Errorf("unexpected call_tool %s", tool)
+				return mcp.NewToolResultError("unexpected call")
+			})
+			answer, got, err := signInWhenVisible(t.Context(), dialSignInClient(t, endpoint), signInTestKey, 200*time.Millisecond, 5*time.Millisecond)
+			require.Equal(t, 1, calls(mcpServerListTool))
+			if tc.err != nil {
+				for _, want := range tc.err {
+					require.ErrorContains(t, err, want)
+				}
+				require.Greater(t, calls(authLoginTool), 1)
+				return
+			}
+			require.NoError(t, err)
+			require.Contains(t, got, tc.want)
+			require.Equal(t, tc.tries, calls(authLoginTool))
+			e, err := oneURLElicitation(answer)
+			require.NoError(t, err)
+			require.Equal(t, elicitation.URL, e.URL)
+		})
+	}
 }
 
 func TestWithArgs(t *testing.T) {

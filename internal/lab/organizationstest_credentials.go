@@ -66,6 +66,11 @@ const (
 	// credentialsSignInServer is the tenant namespace's MCPServer that needs
 	// a per-server sign-in.
 	credentialsSignInServer = "agentlab-credentials-signin" // #nosec G101 -- an MCPServer name, not a credential
+	// signInVisibleWait bounds the wait for the admin's view to see the
+	// sign-in fixture, its listing and its core_auth_login tries together:
+	// muster's visibility cache keeps a namespace's first server out of
+	// every caller's view for up to about 10 s (giantswarm/muster#2026).
+	signInVisibleWait = 15 * time.Second
 	// credentialsRESTPort is agent-manager's listener: REST under /api/v1
 	// and MCP, one port.
 	credentialsRESTPort      = 8080
@@ -1551,7 +1556,8 @@ func (p *credentialsProof) tenantSignInCheck() organizationCheck {
 }
 
 // tenantSignIn applies an OAuth MCPServer in the organization namespace and
-// has the admin ask for its sign-in on a client declaring URL elicitation.
+// has the admin ask for its sign-in on a client declaring URL elicitation,
+// once the admin's view sees the server.
 func (p *credentialsProof) tenantSignIn() (string, error) {
 	if err := applyOrganizationManifest(credentialsSignInManifest(p.namespace)); err != nil {
 		return "", err
@@ -1573,7 +1579,7 @@ func (p *credentialsProof) tenantSignIn() (string, error) {
 		return "", err
 	}
 	defer m.close()
-	answer, err := m.call(ctx, "core_auth_login", map[string]any{serverKey: key}, mcp.MultiRoundTripParams{})
+	answer, waited, err := signInWhenVisible(ctx, m, key, signInVisibleWait, pollInterval)
 	if err != nil {
 		return "", err
 	}
@@ -1588,7 +1594,90 @@ func (p *credentialsProof) tenantSignIn() (string, error) {
 	if !strings.Contains(e.URL, oauthProxyStartPath) {
 		return "", fmt.Errorf("the sign-in link %q is not muster's %s", e.URL, oauthProxyStartPath)
 	}
-	return fmt.Sprintf("MCPServer %s %s; core_auth_login on %s elicits %q (%s) to muster's %s", key, state, m.protocol(), excerpt(e.Message, 160), how, oauthProxyStartPath), nil
+	return fmt.Sprintf("MCPServer %s %s; %s; core_auth_login on %s elicits %q (%s) to muster's %s", key, state, waited, m.protocol(), excerpt(e.Message, 160), how, oauthProxyStartPath), nil
+}
+
+// signInWhenVisible is core_auth_login's answer for key once the caller's
+// view sees the server, within budget in all: it waits until the caller's
+// listing names the server (waitServerListed), then calls core_auth_login,
+// again interval apart while muster answers exactly that the server is not
+// found. Each muster pod keeps its own visibility cache, so a listing
+// answered by one pod does not prove the view of the pod that answers the
+// login (giantswarm/muster#2026). It says how long the listing took and
+// how many tries the login took.
+func signInWhenVisible(ctx context.Context, m *musterMCP, key string, budget, interval time.Duration) (*musterAnswer, string, error) {
+	deadline := time.Now().Add(budget)
+	listed, err := waitServerListed(ctx, m, key, budget, interval)
+	if err != nil {
+		return nil, "", err
+	}
+	notFound := fmt.Sprintf("Server '%s' not found. Use list_tools to see available servers.", key)
+	var answer *musterAnswer
+	tries := 0
+	waitFor(max(1, int(time.Until(deadline)/interval)), interval, func() bool {
+		tries++
+		answer, err = m.call(ctx, "core_auth_login", map[string]any{serverKey: key}, mcp.MultiRoundTripParams{})
+		return err != nil || !answeredExactly(answer, notFound)
+	})
+	switch {
+	case err != nil:
+		return nil, "", err
+	case answeredExactly(answer, notFound):
+		return nil, "", fmt.Errorf("%s, but core_auth_login still answers %q after %d tries within %s: muster's visibility cache keeps a namespace's first server out of a caller's view, each muster pod its own (giantswarm/muster#2026)", listed, notFound, tries, budget)
+	}
+	return answer, fmt.Sprintf("%s; core_auth_login answered on try %d", listed, tries), nil
+}
+
+// answeredExactly says whether the answer is an error result whose text is
+// text.
+func answeredExactly(a *musterAnswer, text string) bool {
+	return a.result != nil && a.result.IsError && strings.TrimSpace(a.result.text()) == text
+}
+
+// waitServerListed polls the client's core_mcpserver_list (showAll) until it
+// names key, for at most budget, interval apart, and says how long that took.
+// core_auth_login judges the same caller's view: muster 5.68.0 keeps each
+// caller's view, and the set of namespaces with servers it is built from, for
+// 5 s, so a namespace's first server is in no view for up to about 10 s and
+// core_auth_login answers "not found" for it meanwhile (giantswarm/muster#2026).
+// A listing that fails is that failure, not the cache.
+func waitServerListed(ctx context.Context, m *musterMCP, key string, budget, interval time.Duration) (string, error) {
+	start := time.Now()
+	polls := 0
+	var servers refSet
+	var notice string
+	var readErr error
+	found := waitFor(int(budget/interval), interval, func() bool {
+		polls++
+		servers, notice, readErr = listServers(ctx, m)
+		return readErr == nil && servers[key]
+	})
+	took := time.Since(start).Round(100 * time.Millisecond)
+	switch {
+	case found:
+		return fmt.Sprintf("the admin's core_mcpserver_list (showAll) named it after %s (listing, %d polls)", took, polls), nil
+	case readErr != nil:
+		return "", fmt.Errorf("waiting for the admin's core_mcpserver_list (showAll) to name %s: %w", key, readErr)
+	}
+	if notice != "" {
+		notice = "; muster's notice: " + notice
+	}
+	return "", fmt.Errorf("the admin's core_mcpserver_list (showAll) does not name %s within %s (%d polls; it lists %s%s): muster's visibility cache keeps a namespace's first server out of every caller's view, and core_auth_login answers \"not found\" for it meanwhile (giantswarm/muster#2026)", key, budget, polls, servers, notice)
+}
+
+// listServers is the client's core_mcpserver_list with showAll: the servers
+// its caller sees, as namespace/name, and muster's notice.
+func listServers(ctx context.Context, m *musterMCP) (refSet, string, error) {
+	answer, err := m.call(ctx, "core_mcpserver_list", map[string]any{"showAll": true}, mcp.MultiRoundTripParams{})
+	switch {
+	case err != nil:
+		return nil, "", err
+	case answer.result == nil:
+		return nil, "", errors.New("core_mcpserver_list answered an elicitation, not a listing")
+	case answer.result.IsError:
+		return nil, "", fmt.Errorf("core_mcpserver_list: %s", excerpt(answer.result.text(), 300))
+	}
+	return parseServerListing(answer.result.text())
 }
 
 // credentialsSignInManifest is the tenant namespace's MCPServer that needs a
