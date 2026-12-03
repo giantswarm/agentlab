@@ -2,6 +2,8 @@ package lab
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
@@ -1243,6 +1245,62 @@ func TestPlatformValuesKlausGateway(t *testing.T) {
 	if len(patches) != 3 || !strings.Contains(fmt.Sprint(patches[0]), slackAPIBaseEnv) || !strings.Contains(fmt.Sprint(patches[1]), sslCertFileEnv) ||
 		!strings.Contains(fmt.Sprint(patches[2]), "imagePullPolicy: IfNotPresent") || !strings.Contains(fmt.Sprint(patches[2]), "name: klaus-gateway") {
 		t.Errorf("klaus-gateway Slack Web API, lab CA and pull-policy patches: %v", kustomize["patches"])
+	}
+}
+
+// The change-over to public-agents (platformPublicNamespace.changeOver in a
+// platform.valuesFiles overlay): the values the meta chart receives — the
+// lab's render with the overlays merged over it — carry no
+// klausGateway.a2a.namespace, which the chart sets itself and refuses when it
+// differs, and no a2a.defaultAgent, which it derives. The same holds for
+// the render that turns the component on for itself (chartGatewayVersion)
+// on a lab whose agentlab.yaml has it off. The overlays merge in order: a
+// later changeOver: false keeps today's namespace and default agent.
+func TestPlatformValuesKlausGatewayChangeOver(t *testing.T) {
+	dir := t.TempDir()
+	overlay := func(name string, on bool) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, fmt.Appendf(nil, "platformPublicNamespace:\n  changeOver: %t\n", on), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	on, off := overlay("change-over.yaml", true), overlay("back.yaml", false)
+	for _, c := range []struct {
+		name              string
+		overlays          []string
+		componentInConfig bool
+		changedOver       bool
+	}{
+		{"the change-over", []string{on}, true, true},
+		{"the component on for the render only", []string{on}, false, true},
+		{"a later overlay turns it off", []string{on, off}, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Platform.KlausGateway.Enabled = c.componentInConfig
+			cfg.Platform.ValuesFiles = c.overlays
+			values, err := platformValuesWith(cfg, func(d *tmplData) { d.KlausGatewayEnabled = true })
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := lookupPath(values, []string{"klausGateway", "a2a"})
+			a2a, _ := raw.(map[string]any)
+			if a2a["enabled"] != true || a2a["url"] != klausGatewayInClusterTarget {
+				t.Fatalf("klausGateway.a2a = %v, want it on at the in-cluster target", raw)
+			}
+			namespace, hasNamespace := a2a["namespace"]
+			defaultAgent, hasDefault := a2a["defaultAgent"]
+			if c.changedOver {
+				if hasNamespace || hasDefault {
+					t.Errorf("under the change-over klausGateway.a2a names namespace %v and defaultAgent %v, want neither", namespace, defaultAgent)
+				}
+				return
+			}
+			if namespace != kagentNamespace || defaultAgent != klausGatewayTestAgent {
+				t.Errorf("klausGateway.a2a namespace %v defaultAgent %v, want %s and the proof's fixture %s", namespace, defaultAgent, kagentNamespace, klausGatewayTestAgent)
+			}
+		})
 	}
 }
 
