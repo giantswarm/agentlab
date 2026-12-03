@@ -94,6 +94,9 @@ type a2aEntryProof struct {
 	// sessions is every Session the run started, each with the muster
 	// session of the caller that owns it.
 	sessions []*sessionSet
+	// dexShortened is set while the lab Dex issues the token lifetime
+	// stage's short tokens (a2aentrylifetime.go).
+	dexShortened bool
 }
 
 // A2AEntryTest is the proof described at the top of this file.
@@ -131,6 +134,7 @@ func A2AEntryTest(cfg *config.Config, opts A2AEntryTestOptions) error {
 		{"request metadata", "Request metadata reaches the MCP server's tools/call and nothing else; the next request inherits none; MCP's reserved prefixes are refused", p.metadata},
 		{"follow-ups", "The same messageId is one conversation; a follow-up continues by contextId and by taskId; a contextId that is not the task's is refused", p.followUps},
 		{"matrix", "giantswarm/giantswarm#39574: own, other, guessed, shared and revoked, through the entry and through agent-manager over muster", p.matrix},
+		{"token lifetime", fmt.Sprintf("klaus-gateway refuses an exchanged token with less than its minimum lifetime left: the lab Dex issues %s tokens for this stage only", a2aEntryShortExpiry), p.tokenLifetime},
 	} {
 		p.stages.begin(s.name, "%s", s.line)
 		p.failures = nil
@@ -165,6 +169,9 @@ func (p *a2aEntryProof) fixtures() error {
 	p.stages.begin("fixtures", "The fixtures: the stand-in MCP server, the relay agent in %s, organizations %s and %s with an agent and an application each", defaultOrganization, a2aEntryOrgA, a2aEntryOrgB)
 	binary, err := a2aEntryMCPBinary(p.opts.MCPBinary)
 	if err != nil {
+		return err
+	}
+	if err := restoreLeftoverDexExpiry(p.cfg); err != nil {
 		return err
 	}
 	if err := p.resolveNamespaces(); err != nil {
@@ -242,6 +249,9 @@ func removeLeftoverFixtures(ns string) error {
 
 // cleanup removes what the run wrote; the organizations stay.
 func (p *a2aEntryProof) cleanup() {
+	if err := p.restoreDex(); err != nil {
+		warn("cleanup: the lab Dex still issues %s tokens: %v; `agentlab reload` restores it", a2aEntryShortExpiry, err)
+	}
 	p.deleteSessions()
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()

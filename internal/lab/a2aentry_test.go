@@ -45,10 +45,22 @@ type dexConfigDoc struct {
 		TrustedPeers      []string `yaml:"trustedPeers"`
 		AllowedConnectors []string `yaml:"allowedConnectors"`
 	} `yaml:"staticClients"`
+	Expiry struct {
+		IDTokens string `yaml:"idTokens"`
+	} `yaml:"expiry"`
 }
 
 // configOf decodes the config.yaml of the named Secret in a rendered stream.
 func configOf(t *testing.T, rendered []byte, secret string) dexConfigDoc {
+	t.Helper()
+	raw := rawConfigOf(t, rendered, secret)
+	var cfg dexConfigDoc
+	require.NoError(t, yaml.Unmarshal([]byte(raw), &cfg), raw)
+	return cfg
+}
+
+// rawConfigOf is the config.yaml of the named Secret in a rendered stream.
+func rawConfigOf(t *testing.T, rendered []byte, secret string) string {
 	t.Helper()
 	for _, doc := range splitYAMLDocs(t, rendered) {
 		var obj struct {
@@ -62,12 +74,10 @@ func configOf(t *testing.T, rendered []byte, secret string) dexConfigDoc {
 		if obj.Kind != kindSecret || obj.Metadata.Name != secret {
 			continue
 		}
-		var cfg dexConfigDoc
-		require.NoError(t, yaml.Unmarshal([]byte(obj.StringData["config.yaml"]), &cfg), obj.StringData["config.yaml"])
-		return cfg
+		return obj.StringData["config.yaml"]
 	}
 	t.Fatalf("no Secret %s in the render", secret)
-	return dexConfigDoc{}
+	return ""
 }
 
 func splitYAMLDocs(t *testing.T, rendered []byte) [][]byte {
