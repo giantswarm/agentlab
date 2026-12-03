@@ -168,8 +168,35 @@ func (s *organizationsSlack) run() ([]organizationVerdict, [2]refSet, error) {
 	return out, rosterSets, err
 }
 
-// steps are S1 to S4.
-func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict, error) {
+// organizationsGateway is a host gateway of the Slack surface that runs,
+// with both members linked: the proof driving it, the members' Slack users
+// and kagent API clients.
+type organizationsGateway struct {
+	gw         *gatewayProcess
+	p          *slackProof
+	slackUsers [2]string
+	apis       [2]*kagentAPI
+	// closers stop what start made, in the order they are run.
+	closers []func()
+}
+
+// close stops the gateway and everything start made, the last made first.
+func (g *organizationsGateway) close() {
+	for i := len(g.closers) - 1; i >= 0; i-- {
+		g.closers[i]()
+	}
+}
+
+// start runs the gateway on the host against the edge and the fake Slack,
+// both members linked, a thread's agent defaultAgent (namespace/name). What
+// it made is stopped again when it fails.
+func (s *organizationsSlack) start(defaultAgent string) (_ *organizationsGateway, err error) {
+	g := &organizationsGateway{}
+	defer func() {
+		if err != nil {
+			g.close()
+		}
+	}()
 	opts := s.opts
 	opts.Port = gatewayTestPort(s.cfg)
 	opts = opts.withDefaults()
@@ -185,19 +212,17 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 	if err != nil {
 		return nil, err
 	}
-	defer cleanRunDir()
+	g.closers = append(g.closers, cleanRunDir)
 	keys, err := writeGatewayFiles(runDir)
 	if err != nil {
 		return nil, err
 	}
 
 	run := strings.ToUpper(randomSuffix())
-	var slackUsers [2]string
-	var apis [2]*kagentAPI
 	emails := map[string]string{}
 	for i, u := range s.users {
-		slackUsers[i] = slackUserPrefix + run + strconv.Itoa(i)
-		emails[slackUsers[i]] = u.Email
+		g.slackUsers[i] = slackUserPrefix + run + strconv.Itoa(i)
+		emails[g.slackUsers[i]] = u.Email
 		token, err := passwordGrant(s.cfg, config.AgentPlatformClientID, config.AgentPlatformClientSecret, u.Email, u.Password, musterLoginScopes)
 		if err != nil {
 			return nil, err
@@ -206,19 +231,21 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 		if err != nil {
 			return nil, fmt.Errorf("the id_token of %s: %w", u.Email, err)
 		}
-		if err := seedBoltLink(filepath.Join(runDir, gatewayLinksFile), keys.store, slackUsers[i], identity.link(u.Email, token)); err != nil {
+		if err := seedBoltLink(filepath.Join(runDir, gatewayLinksFile), keys.store, g.slackUsers[i], identity.link(u.Email, token)); err != nil {
 			return nil, err
 		}
-		if apis[i], err = dialKagentAPI(s.cfg, token); err != nil {
+		api, err := dialKagentAPI(s.cfg, token)
+		if err != nil {
 			return nil, err
 		}
-		defer apis[i].close()
+		g.apis[i] = api
+		g.closers = append(g.closers, api.close)
 	}
 	fake, err := startFakeSlack(net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.Port+2)), emails, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer fake.close()
+	g.closers = append(g.closers, fake.close)
 	edge, err := edgeHostPort(s.cfg.AgentgatewayBaseURL())
 	if err != nil {
 		return nil, err
@@ -228,6 +255,7 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 		return nil, err
 	}
 	gw := newGatewayProcess(opts, runDir, caFile, "grpcs://"+edge, fake.baseURL(), s.cfg.MusterBaseURL())
+	g.gw = gw
 	// The gateway names an organization's tenant by its namespace's label,
 	// read through the API server (organizationTenant): on the host (the
 	// binary, or the image on the host network) the lab kubeconfig as it is,
@@ -246,20 +274,31 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 	// A thread's Session starts through agent-manager's start_session, a
 	// muster call the gateway makes as the person.
 	gw.trustLabCA = true
-	gw.defaultAgent = s.namespaces[0] + "/" + organizationsTestAgent
-	defer func() { _ = gw.stop() }()
+	gw.defaultAgent = defaultAgent
+	g.closers = append(g.closers, func() { _ = gw.stop() })
 	step("S. klaus-gateway %s against the edge at %s, Slack on the fake at %s; %s and %s linked as Slack users %s and %s",
-		gw.describe(), gw.target, gw.slackAPI, s.users[0].Email, s.users[1].Email, slackUsers[0], slackUsers[1])
+		gw.describe(), gw.target, gw.slackAPI, s.users[0].Email, s.users[1].Email, g.slackUsers[0], g.slackUsers[1])
 	if err := gw.start(); err != nil {
 		return nil, err
 	}
 	note("ready: %s", gw.version())
 	channel := "CAGENTLAB" + run
-	p := &slackProof{
+	g.p = &slackProof{
 		driver: newSlackDriver(gw.baseURL(), keys.signing, fake, channel),
 		fake:   fake, channel: channel,
 		logs: func() (string, error) { return gw.logs(), nil },
 	}
+	return g, nil
+}
+
+// steps are S1 to S4.
+func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict, error) {
+	g, err := s.start(s.namespaces[0] + "/" + organizationsTestAgent)
+	if err != nil {
+		return nil, err
+	}
+	defer g.close()
+	gw, p, slackUsers, apis := g.gw, g.p, g.slackUsers, g.apis
 	var out []organizationVerdict
 
 	step("[%s] S1. `@bot %s` as %s and as %s at the same time: each roster lists their organization's agent, the row naming its tenant, nothing of the other organization", surfaceSlack, slackAgentsWord, s.users[0].Email, s.users[1].Email)

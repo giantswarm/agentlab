@@ -150,6 +150,39 @@ func TestOrganizationReady(t *testing.T) {
 	}
 }
 
+// agent-platform-operator 0.7 reports an organization's public namespace in
+// status.capabilities.agentPlatform.publicNamespace, beside the
+// organization namespace of status.namespaces; an earlier one reports none.
+func TestOrganizationPublicNamespace(t *testing.T) {
+	const (
+		public                                  = "public-agents-agentlab-a"
+		statusKey, namespacesKey, capabilityKey = "status", "namespaces", "capability"
+		capabilitiesKey, publicNamespaceKey     = "capabilities", "publicNamespace"
+	)
+	org := func(status map[string]any) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{Object: map[string]any{statusKey: status}}
+		u.SetName(organizationsTestA)
+		return u
+	}
+	namespaces := []any{map[string]any{nameKey: orgAlpha, capabilityKey: organizationCapabilityAgentPlatform}}
+	for name, tc := range map[string]struct {
+		status map[string]any
+		want   string
+	}{
+		"reported": {map[string]any{namespacesKey: namespaces,
+			capabilitiesKey: map[string]any{organizationCapabilityAgentPlatform: map[string]any{publicNamespaceKey: public}}}, public},
+		"an operator before 0.7": {map[string]any{namespacesKey: namespaces}, ""},
+	} {
+		state, err := organizationStateFrom(org(tc.status))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if state.publicNamespace != tc.want || state.namespace != orgAlpha {
+			t.Errorf("%s: namespace %q, public namespace %q; want %q and %q", name, state.namespace, state.publicNamespace, orgAlpha, tc.want)
+		}
+	}
+}
+
 // The default organization and the proof's are cluster-scoped Organizations
 // with the Agent Platform on, the platform Harness, one worker and their
 // admins in spec.admins.
@@ -716,6 +749,39 @@ func TestPlatformValuesOrganizations(t *testing.T) {
 		}
 		if sub, _ := values["substrate"].(map[string]any); sub["credentialProvider"] != nil {
 			t.Errorf("%s: the lab lists credential policies by hand: %v", name, sub["credentialProvider"])
+		}
+	}
+}
+
+// muster's outbound.privateHosts lists the public part's MCP server fixture
+// while the organizations are on, on a chart whose muster takes the key
+// (HACKS.md U53); nothing below that chart, whose muster's closed schema may
+// refuse it, nor with the organizations off.
+func TestPlatformValuesMusterPrivateHosts(t *testing.T) {
+	privateHosts := func(cfg *config.Config) any {
+		out, err := renderTemplate(cfg, platformValuesTemplate, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var values map[string]any
+		if err := yaml.Unmarshal(out, &values); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return nestedValue(values, componentMuster, componentMuster, "outbound", "privateHosts")
+	}
+	on := config.Default()
+	on.Platform.ChartVersion = config.MusterOutboundChartFloor.String()
+	below := config.Default()
+	below.Platform.ChartVersion = config.OrganizationKindChartFloor.String()
+	off := config.Default()
+	off.Platform.ChartVersion = config.MusterOutboundChartFloor.String()
+	off.Platform.Organizations.Enabled = false
+	if got := privateHosts(on); !reflect.DeepEqual(got, []any{publicMCPHost}) {
+		t.Errorf("on agent-platform %s: muster.muster.outbound.privateHosts = %v, want [%s]", config.MusterOutboundChartFloor, got, publicMCPHost)
+	}
+	for name, cfg := range map[string]*config.Config{"below the chart": below, "organizations off": off} {
+		if got := privateHosts(cfg); got != nil {
+			t.Errorf("%s: muster.muster.outbound.privateHosts = %v, want none", name, got)
 		}
 	}
 }

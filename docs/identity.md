@@ -315,7 +315,13 @@ the portal callback on the shared platform client.
 The Backstage redirect path carries the **provider name** from the app-config,
 not the literal word `oidc` — Backstage serves each provider at
 `/api/auth/<provider>/handler/frame`, and the chart names it
-`oidc-agent-platform`. More clients means editing the Dex template
+`oidc-agent-platform`.
+
+`agentlab portal dev` passes the `backstage` client's secret (key
+`portal-dex-client-secret` of `agent-platform/agent-platform-secrets`) as
+`AGENT_PLATFORM_PORTAL_OIDC_CLIENT_SECRET`.
+
+More clients means editing the Dex template
 (`internal/lab/templates/dex.yaml.tmpl`), rebuilding and `agentlab reload`.
 
 ### `trustedPeers` points the other way round

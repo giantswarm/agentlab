@@ -74,7 +74,10 @@ chart version), then a generated overlay that swaps every in-cluster address
 for one this machine reaches — the frontend on `http://localhost:3000`, the
 backend on `backstage.localDevPort` (both bound to localhost, nothing on the
 network), the apiserver on its published port with
-the cluster CA, muster and the kagent API through the edge. The OIDC client
+the cluster CA, muster and the kagent API through the edge, and with
+`platform.observability` the lab Prometheus too
+(`gs.installations.agent-platform.mimir.url`), so the portal's metrics and
+the Usage page's model cost read it as the in-cluster portal does. The OIDC client
 and session secrets come from the lab's `agent-platform-secrets`, and the lab
 CA through `NODE_EXTRA_CA_CERTS`. All of it is written to
 `state/backstage-dev/`; the checkout is never written to.
@@ -94,6 +97,24 @@ first `portal dev` records it — 7017, or `--port` — and re-applies Dex; late
 runs reuse it. It cannot be `backstage.port` (7007), which kind publishes for
 the in-cluster Backstage. Removing the key and running `agentlab reload`
 unregisters it.
+
+**Approving tool calls from `portal dev`.** Lab only.
+
+- *Return from muster's approval page:* muster returns only to origins on
+  `oauth.mcpClient.postLoginRedirectAllowlist`. While `backstage.localDevPort`
+  is set the lab adds `http://localhost:3000/sessions` to muster's list. It is
+  part of the platform values: run `agentlab platform` once after the first
+  `portal dev` (or after removing the key). Without it muster logs `Ignoring a
+  return not in oauth.mcpClient.postLoginRedirectAllowlist` and shows its own
+  page.
+- *Inline decisions:* muster takes them only with the portal backend's workload
+  token beside the person's (audience `muster`, reviewed for verb `decide` on
+  `toolapprovals`). Every `portal dev` mints one for the lab portal's
+  ServiceAccount (`agent-platform/backstage`, 12 hours) with the lab's admin
+  kubeconfig, writes it to `state/backstage-dev/muster-workload-token` (0600)
+  and points `muster.workloadTokenFile` at it. Without that ServiceAccount (no
+  portal in the lab) approvals open muster's own pages. Restart `portal dev`
+  after 12 hours.
 
 **Limits.**
 

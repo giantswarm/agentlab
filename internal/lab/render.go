@@ -136,6 +136,10 @@ type tmplData struct {
 	// KubernetesAudiences mirrors cfg.KubernetesAudiencesChart(): the chart
 	// takes global.identity.kubernetes.audiences.
 	KubernetesAudiences bool
+	// MusterPrivateHosts are the hosts of organizations' MCPServer
+	// destinations in the cluster that muster may call over plain http
+	// (muster.outbound.privateHosts, musterPrivateHosts).
+	MusterPrivateHosts []string
 	// ClusterManagerEnabled mirrors cfg.ClusterManagerEnabled(): the chart's
 	// cluster-manager component on, because platform.devImages names its
 	// image — the roster block renders then, with its patches.
@@ -388,6 +392,7 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		DevctlEnabled:                cfg.DevctlEnabled(),
 		RefusalNotices:               cfg.RefusalNoticesChart(),
 		KubernetesAudiences:          cfg.KubernetesAudiencesChart(),
+		MusterPrivateHosts:           musterPrivateHosts(cfg),
 		KlausGateway:                 klausGatewayValuesFor(cfg),
 		A2AEntry:                     a2aEntry,
 		ClusterManagerEnabled:        cfg.ClusterManagerEnabled() || cfg.Platform.ManagerGitHubProof,

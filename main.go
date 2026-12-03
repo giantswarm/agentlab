@@ -204,6 +204,7 @@ func slackFakeCmd() *cobra.Command {
 // network, where muster reaches it: plumbing, hidden, never typed by a person.
 func proFakeCmd() *cobra.Command {
 	var listen string
+	var anonymous bool
 	cmd := &cobra.Command{
 		Use:    "pro-fake",
 		Short:  "Serve roadmap-test's fake pro, a fixture board over MCP (run by the proof, in a container)",
@@ -212,10 +213,11 @@ func proFakeCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return lab.ServeFakePro(ctx, listen)
+			return lab.ServeFakePro(ctx, listen, anonymous)
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", "0.0.0.0:8080", "address to serve the fake pro on")
+	cmd.Flags().BoolVar(&anonymous, "anonymous", false, "answer requests without a bearer too: organizations-test's public part serves it as an organization namespace's MCP server, which muster calls with no identity")
 	return cmd
 }
 
@@ -1267,12 +1269,12 @@ func podsCmd() *cobra.Command {
 // turnCmd is `agentlab turn`: one conversation with an agent as a lab user
 // through the edge, or the roster that user sees.
 func turnCmd() *cobra.Command {
-	var user, template, harness, session, decide, reason, events, shareWith string
+	var user, namespace, template, harness, session, decide, reason, events, shareWith string
 	var shareTTL time.Duration
 	var list, keep, suspend, del bool
 	cmd := &cobra.Command{
-		Use:   "turn (--list | --template <name> <prompt> | --session <id> --delete)",
-		Short: "One turn with an agent as a lab user through the edge, the roster that user sees (--list), or the delete of a kept Session (--delete)",
+		Use:   "turn (--list | --template <name> [--namespace <ns>] <prompt> | --session <id> --delete)",
+		Short: "One turn with an agent as a lab user through the edge, the roster that user sees in every namespace (--list), or the delete of a kept Session (--delete)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadConfig()
@@ -1289,10 +1291,13 @@ func turnCmd() *cobra.Command {
 				switch {
 				case session == "":
 					return fmt.Errorf("--delete needs --session")
-				case list || template != "" || len(args) == 1 || keep || suspend || shareWith != "" || decide != "" || events != "":
+				case list || namespace != "" || template != "" || len(args) == 1 || keep || suspend || shareWith != "" || decide != "" || events != "":
 					return fmt.Errorf("--delete takes only --session and --user")
 				}
 				return lab.DeleteSession(cfg, user, session)
+			}
+			if namespace != "" && (list || session != "") {
+				return fmt.Errorf("--namespace picks the Agent a new Session is created of: it goes with --template, not with --list or --session")
 			}
 			switch {
 			case list && (template != "" || len(args) == 1):
@@ -1316,11 +1321,12 @@ func turnCmd() *cobra.Command {
 			if decide != "" && decide != "approve" && decide != "reject" {
 				return fmt.Errorf("--decide takes approve or reject, not %q", decide)
 			}
-			return lab.Turn(cfg, user, template, harness, prompt, session, decide, reason, events, shareWith, shareTTL, keep, suspend)
+			return lab.Turn(cfg, user, namespace, template, harness, prompt, session, decide, reason, events, shareWith, shareTTL, keep, suspend)
 		},
 	}
 	cmd.Flags().StringVar(&user, "user", "", "the lab user to act as (default: the first admin in agentlab.yaml)")
-	cmd.Flags().StringVar(&template, "template", "", "the AgentTemplate in the kagent namespace to converse with (the Session is created of the Agent that pairs it with a Harness)")
+	cmd.Flags().StringVar(&template, "template", "", "the AgentTemplate to converse with, in any namespace the user may list (the Session is created, in the Agent's own namespace, of the Agent that pairs it with a Harness, or of the inline Agent of that name); a name with Agents in more than one namespace needs --namespace")
+	cmd.Flags().StringVar(&namespace, "namespace", "", "with --template: choose among the Agents of this namespace only (default: every namespace the user may list)")
 	cmd.Flags().StringVar(&harness, "harness", "", "the Harness the Agent must reference: the conversation runs on the Agent pairing the template with it (default: the Agent of the template that reports Ready, as the portal picks it)")
 	cmd.Flags().StringVar(&session, "session", "", "continue this Session instead of creating one (from a previous --keep)")
 	cmd.Flags().StringVar(&session, "instance", "", "the former name of --session")
@@ -1333,7 +1339,7 @@ func turnCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&shareTTL, "share-ttl", 0, "with --share-with: how long the share's token grants access (default: until it is revoked)")
 	cmd.Flags().StringVar(&events, "events", "", "write every streamed A2A event of the turn to this file, one JSON object per line")
 	cmd.Flags().StringVar(&reason, "reason", "", "with --decide reject: the reason sent with the rejection")
-	cmd.Flags().BoolVar(&list, "list", false, "print the roster this user sees instead of a turn")
+	cmd.Flags().BoolVar(&list, "list", false, "print the roster this user sees, every Agent of every namespace the user may list as <namespace>/<name>, instead of a turn")
 	return cmd
 }
 
@@ -2355,7 +2361,8 @@ func organizationsTestCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.GatewayImage, "gateway-image", "", "the klaus-gateway image the Slack steps run on the host network (on macOS the kind network, HACKS.md U35; default: the release the lab's meta chart runs as its klaus-gateway component); the steps need one with giantswarm/klaus-gateway#486, 4.10.0 or later")
 	cmd.Flags().StringVar(&opts.GatewayBinary, "gateway-binary", "", "a local klaus-gateway build to run instead of the image")
 	cmd.Flags().BoolVar(&opts.SkipSlack, "skip-slack", false, "leave out the Slack surface (klaus-gateway on the host): its lines read SKIP")
-	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part: cleanup (erasure is an alias) or credentials (an organization admin's model without a key through muster, what each MCP client generation is answered, the save through agent-manager's credential API as a pull request opened as the person with the Secret SOPS-encrypted, Flux applying and decrypting it, the organization's erasure, and a tenant MCP server's sign-in attributed to its key; each missing prerequisite a SKIP naming its fix) or admins (an organization's admins are its spec.admins: create_organization writes them and no RoleBinding, agent-platform-operator binds them to agent-platform:admin and follows a change or an empty list through update_organization; nobody else binds agent-platform:admin, add_organization_member refuses the admin role, a person without create on Organizations is refused create_organization, nothing written, and nobody switches an organization's Agent Platform off); without --part the run is the organizations proof itself (the members' agents, every surface, the cross-organization tests and the management-cluster profile, the cleanup check included) and runs neither the credentials part nor the admins part")
+	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part: cleanup (erasure is an alias) or credentials (an organization admin's model without a key through muster, what each MCP client generation is answered, the save through agent-manager's credential API as a pull request opened as the person with the Secret SOPS-encrypted, Flux applying and decrypting it, the organization's erasure, and a tenant MCP server's sign-in attributed to its key; each missing prerequisite a SKIP naming its fix) or admins (an organization's admins are its spec.admins: create_organization writes them and no RoleBinding, agent-platform-operator binds them to agent-platform:admin and follows a change or an empty list through update_organization; nobody else binds agent-platform:admin, add_organization_member refuses the admin role, a person without create on Organizations is refused create_organization, nothing written, and nobody switches an organization's Agent Platform off) or public (each organization's public namespace: both namespaces labelled and the operator's everyone binding; a member of agentlab-a, who is no member of agentlab-b, lists agentlab-b's public agent with list_agents and public: true, starts a Session on it with organization and public: true, sees its public MCP server through muster, and an agent of agentlab-a whose toolset names that server calls it as the member; an editor of agentlab-b cannot publish; an empty public namespace is named nowhere; where the organizations run in mode commit into a proof repository, a public write is refused while agentlab-b's content path has no kustomization file, the part adds that kustomization.yaml through a pull request it merges, and the write lands under <content path>/public; with klaus-gateway the member's Slack start of the public agent; the move (move_agent, agent-manager "+lab.OrganizationPublicMoveFloor+" or later, else a SKIP): agentlab-b's admin moves a private agent to the public namespace, whose dry run names the admin's own Session and counts or states others', the member starts a Session on it, the admin moves it back and the member is refused, and an editor's move is refused by the API server with nothing deleted; needs agent-platform-operator "+lab.OrganizationPublicOperatorFloor+" and agent-manager "+lab.OrganizationPublicManagerFloor+" or later, and klaus-gateway "+lab.OrganizationPublicGatewayFloor+" or later for Slack); without --part the run is the organizations proof itself (the members' agents, every surface, the cross-organization tests and the management-cluster profile, the cleanup check included) and runs none of the parts")
+	cmd.Flags().StringVar(&opts.MCPFixtureBinary, "mcp-fixture-binary", "", "the static Linux agentlab the public part's MCP server fixture container runs on the kind network (default: this binary; on macOS build one with `GOOS=linux CGO_ENABLED=0 go build`)")
 	return cmd
 }
 

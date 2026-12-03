@@ -578,9 +578,9 @@ func edgePostWithoutToken(cfg *config.Config, contentType string, body []byte) (
 // findListing is the roster entry of one Agent among the listed ones.
 func findListing(agents []*apiv1alpha1.Agent, templates []*apiv1alpha1.AgentTemplate, name string) (agentListing, error) {
 	var names []string
-	byName := templatesByName(templates)
+	byRef := templatesByRef(templates)
 	for _, agent := range agents {
-		l := listingOf(agent, byName)
+		l := listingOf(agent, byRef)
 		if l.Name == name {
 			return l, nil
 		}
