@@ -47,9 +47,14 @@ platform:
   `state/agent-platform-values.yaml`: `a2a` on the in-cluster target,
   `namespace: kagent`, the proof's fixture `agentlab-klaus-gateway-test` as
   `defaultAgent` (the Slack adapter refuses to start without one; the name
-  resolves on a turn, never at start); `slack.enabled` in `events` mode on
-  the placeholder Secret (no `web` key: the Slack-only chart's closed schema
-  has none); `obo.enabled` with
+  resolves on a turn, never at start) — except on a lab whose
+  `platform.valuesFiles` turn on `platformPublicNamespace.changeOver` (the
+  overlays merged in order, as `helm -f` reads them): the block then names
+  neither key, because the chart sets `a2a.namespace` to `public-agents` and
+  fails the render on any other value, and derives `a2a.defaultAgent`,
+  `public-agents/default-agent` while the default agent runs;
+  `slack.enabled` in `events` mode on the placeholder Secret (no `web` key:
+  the Slack-only chart's closed schema has none); `obo.enabled` with
   `store: secret`, `musterUrl` the lab muster's public URL, `callbackBaseUrl`
   `https://agentgateway.<domain>` (no port: the connectivity chart derives
   the hostname of the OBO route it renders on the edge from it, and a

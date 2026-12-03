@@ -1483,8 +1483,14 @@ klausGateway:
   a2a:
     enabled: true
     url: {{ .KlausGateway.A2ATarget }}
+{{- if .PlatformChangeOver }}
+    # The overlays turn on platformPublicNamespace.changeOver: the chart sets
+    # the namespace to public-agents (it refuses another one) and derives the
+    # default agent there, so neither is written (klausgateway.go).
+{{- else }}
     namespace: {{ .KlausGateway.AgentNamespace }}
     defaultAgent: {{ .KlausGateway.DefaultAgent }}
+{{- end }}
   slack:
     enabled: true
     mode: events
