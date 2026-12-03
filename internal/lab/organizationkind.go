@@ -133,16 +133,23 @@ func (c componentAccess) shapeProblem() string {
 // (a local build), a dev build, a digest alone — is false: the run judges
 // such a build.
 func releaseBefore(image string, floor *semver.Version) bool {
+	v, ok := imageRelease(image)
+	return ok && v.LessThan(floor)
+}
+
+// imageRelease is the release (a release candidate too) the image's tag
+// names; false for a tag that cannot tell (releaseBefore).
+func imageRelease(image string) (*semver.Version, bool) {
 	ref, _, _ := strings.Cut(image, "@")
 	_, tag, ok := strings.Cut(ref[strings.LastIndex(ref, "/")+1:], ":")
 	if !ok {
-		return false
+		return nil, false
 	}
 	v, err := semver.StrictNewVersion(strings.TrimPrefix(tag, "v"))
-	if err != nil {
-		return false
+	if err != nil || isDevTag(v.Prerelease()) {
+		return nil, false
 	}
-	return !isDevTag(v.Prerelease()) && v.LessThan(floor)
+	return v, true
 }
 
 // organizationKindProblem words the components whose ServiceAccount may not

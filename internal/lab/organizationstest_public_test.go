@@ -1,6 +1,9 @@
 package lab
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -238,15 +241,18 @@ func TestPublicSlackSkip(t *testing.T) {
 }
 
 // The agent's turn is judged in its own window: the records of the proof's
-// own calls as the person before it (start_session) and after it
-// (delete_session) do not count, nor another person's calls in it.
+// own calls as the person before it (start_session) and well after it
+// (delete_session) do not count, nor another person's calls in it. muster's
+// clock, the kind VM's, may run a few seconds ahead of this host's: the
+// records of a short turn stamped two seconds after its end by the host's
+// clock count, and the proof's start_session stamped eight seconds ahead
+// does not.
 func TestMusterWindow(t *testing.T) {
 	const (
 		alice   = "alice@lab.local"
 		subject = "CiRhbGljZS1zdWJqZWN0LTEyMw"
 	)
 	since := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
-	until := since.Add(time.Minute)
 	accepted := func(stamp string) string {
 		return `{"time":"` + stamp + `","level":"INFO","msg":"security_audit","audit":{"event_type":"` + musterTokenAccepted + `","details":{"email":"` + alice + `"}}}`
 	}
@@ -256,24 +262,39 @@ func TestMusterWindow(t *testing.T) {
 	call := func(stamp, who string) string {
 		return `{"time":"` + stamp + `","level":"INFO","msg":"tools/call request","subsystem":"MCP-Protocol","subject":"` + who + `...","tool":"call_tool"}`
 	}
+	// The proof's start_session before a turn of a minute, and its
+	// delete_session half a minute after it.
 	lifecycle := []string{
 		accepted("2026-12-02T09:59:58Z"), call("2026-12-02T09:59:59Z", subject[:8]),
-		accepted("2026-12-02T10:01:05Z"), call("2026-12-02T10:01:06Z", subject[:8]),
+		accepted("2026-12-02T10:01:30Z"), call("2026-12-02T10:01:31Z", subject[:8]),
 	}
 	for name, tc := range map[string]struct {
 		lines                   []string
+		turn                    time.Duration
 		wantAccepted, wantCalls int
 	}{
-		"the proof's own calls only": {lifecycle, 0, 0},
+		"the proof's own calls only": {lifecycle, time.Minute, 0, 0},
 		"another person's call in the window": {append(slices.Clone(lifecycle),
-			actor("2026-12-02T10:00:10Z", "Cg9ib2It"), call("2026-12-02T10:00:11Z", "Cg9ib2It")), 0, 0},
+			actor("2026-12-02T10:00:10Z", "Cg9ib2It"), call("2026-12-02T10:00:11Z", "Cg9ib2It")), time.Minute, 0, 0},
 		"the runtime's call as the person": {append(slices.Clone(lifecycle),
-			actor("2026-12-02T10:00:10Z", subject[:8]), call("2026-12-02T10:00:11Z", subject[:8])), 1, 1},
+			actor("2026-12-02T10:00:10Z", subject[:8]), call("2026-12-02T10:00:11Z", subject[:8])), time.Minute, 1, 1},
+		"a short turn, muster's clock two seconds ahead": {append(slices.Clone(lifecycle),
+			actor("2026-12-02T10:00:02.2Z", subject[:8]), call("2026-12-02T10:00:02.3Z", subject[:8])), 400 * time.Millisecond, 1, 1},
 	} {
-		gotAccepted, gotCalls := musterWindow(strings.Join(tc.lines, "\n"), alice, subject, since, until)
+		gotAccepted, gotCalls := musterWindow(strings.Join(tc.lines, "\n"), alice, subject, since, since.Add(tc.turn))
 		if gotAccepted != tc.wantAccepted || gotCalls != tc.wantCalls {
 			t.Errorf("%s: accepted %d, calls %d; want %d and %d", name, gotAccepted, gotCalls, tc.wantAccepted, tc.wantCalls)
 		}
+	}
+	// The proof's start_session ends at setup by this host's clock, and
+	// muster's clock runs eight seconds ahead: the window opens after its
+	// records, which do not count for a short turn that made no call as the
+	// person.
+	setup := time.Date(2026, 12, 2, 11, 0, 0, 0, time.UTC)
+	opens := turnWindowOpens(setup)
+	ahead := strings.Join([]string{accepted("2026-12-02T11:00:08Z"), call("2026-12-02T11:00:08.5Z", subject[:8])}, "\n")
+	if gotAccepted, gotCalls := musterWindow(ahead, alice, subject, opens, opens.Add(2*time.Second)); gotAccepted != 0 || gotCalls != 0 {
+		t.Errorf("the proof's start_session stamped eight seconds ahead: accepted %d, calls %d in the window from %s; want none", gotAccepted, gotCalls, opens.Format(time.RFC3339))
 	}
 }
 
@@ -305,19 +326,41 @@ func TestMusterTenancyPrivateHostProblem(t *testing.T) {
 }
 
 // The kustomization.yaml the part writes into a content path without one,
-// from GitHub's listing of the path: every directory and YAML file of the
-// path, sorted, never the public path, a kustomization file, a hidden entry
-// or another file; marked as the part's own; and a kustomization that does
-// not list public.
+// from GitHub's listings of the path and its subdirectories, takes in what
+// Flux's generated one did: every YAML file of the path and of its plain
+// subdirectories at any depth (models/modelconfig-local.yaml), and a
+// subdirectory as a whole only where it holds a kustomization file, since
+// Kustomize refuses a resource directory without one; sorted, never the
+// public path, a kustomization file, a hidden entry or another file; marked
+// as the part's own; and a kustomization that does not list public. A
+// directory that cannot be read fails the walk instead of shortening it.
 func TestContentKustomizationFile(t *testing.T) {
 	const (
-		// agents is the directory of agent-manager's files, kind the
-		// kustomization's.
+		// agents is the directory of agent-manager's files, which holds a
+		// kustomization; kind is the kustomization's.
 		agents, kind = "agent-manager", "Kustomization"
 	)
-	entries := parseRepoEntries("file modelconfig-anthropic.yaml\ndir public\ndir " + agents + "\nfile .gitkeep\nfile README.md\n" +
-		"file tenant-credential-anthropic-secret.enc.yaml\nfile " + kind + "\n\nnot-a-line\n")
-	file := contentKustomizationFile(entries)
+	listings := map[string]string{
+		"": "file modelconfig-anthropic.yaml\ndir public\ndir " + agents + "\ndir models\ndir .flux\nfile .gitkeep\nfile README.md\n" +
+			"file tenant-credential-anthropic-secret.enc.yaml\nfile " + kind + "\n\nnot-a-line\n",
+		agents:         "file kustomization.yaml\nfile helmrelease-triage.yaml\n",
+		"models":       "file modelconfig-local.yaml\nfile notes.txt\ndir local\n",
+		"models/local": "file secret.enc.yml\n",
+	}
+	// The public path and a hidden directory have no listing: the walk fails
+	// if it enters them.
+	list := func(dir string) ([]repoEntry, error) {
+		out, ok := listings[dir]
+		if !ok {
+			return nil, errors.New("no listing of " + dir)
+		}
+		return parseRepoEntries(out), nil
+	}
+	resources, err := contentResources(list)
+	if err != nil {
+		t.Fatalf("the walk: %v", err)
+	}
+	file := contentKustomizationFile(resources)
 	var k struct {
 		Kind      string   `json:"kind"`
 		Resources []string `json:"resources"`
@@ -325,9 +368,13 @@ func TestContentKustomizationFile(t *testing.T) {
 	if err := sigsyaml.Unmarshal(file, &k); err != nil {
 		t.Fatalf("the file is no YAML: %v\n%s", err, file)
 	}
-	want := []string{agents, "modelconfig-anthropic.yaml", "tenant-credential-anthropic-secret.enc.yaml"}
+	want := []string{agents, "modelconfig-anthropic.yaml", "models/local/secret.enc.yml", "models/modelconfig-local.yaml", "tenant-credential-anthropic-secret.enc.yaml"}
 	if k.Kind != kind || !slices.Equal(k.Resources, want) {
 		t.Errorf("kind %q, resources %v; want %s and %v:\n%s", k.Kind, k.Resources, kind, want, file)
+	}
+	delete(listings, "models/local")
+	if _, err := contentResources(list); err == nil {
+		t.Error("a subdirectory that cannot be read leaves the walk without an error")
 	}
 	if lists, err := kustomizationListsPublic(file); err != nil || lists {
 		t.Errorf("the part's kustomization lists public %v (%v):\n%s", lists, err, file)
@@ -341,6 +388,73 @@ func TestContentKustomizationFile(t *testing.T) {
 	empty := contentKustomizationFile(nil)
 	if err := sigsyaml.Unmarshal(empty, &k); err != nil || len(k.Resources) != 0 || k.Kind != kind {
 		t.Errorf("an empty content path's kustomization: kind %q, resources %v (%v):\n%s", k.Kind, k.Resources, err, empty)
+	}
+}
+
+// The setup's pull request merges where the proof repository's base requires
+// a merge queue: gh refuses --delete-branch there, and its merge only queues
+// the pull request. The part merges without it and deletes the branch only
+// once the pull request reads MERGED; one that reads CLOSED fails at once,
+// and the part's close removes its branch.
+func TestMergeRepoChangeMergeQueue(t *testing.T) {
+	const (
+		repo        = "giantswarm/agentlab-proof"
+		pullRequest = "https://github.com/" + repo + "/pull/7"
+		branchRef   = "api -X DELETE repos/" + repo + "/git/refs/heads/"
+	)
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	// gh on a base that requires a merge queue, in shell builtins only: the
+	// PATH holds nothing else. The pull request reads AGENTLAB_FAKE_PR_STATE.
+	script := "#!/bin/sh\necho \"$*\" >> '" + calls + "'\n" + `case "$1 $2" in
+"pr merge")
+	case "$*" in *--delete-branch*) echo 'X Cannot use ` + "`-d` or `--delete-branch`" + ` when merge queue enabled' >&2; exit 1;; esac
+	echo '! The merge strategy for main is set by the merge queue';;
+"pr create") echo ` + pullRequest + `;;
+"pr view") echo "$AGENTLAB_FAKE_PR_STATE";;
+"api repos/` + repo + `/git/ref/heads/main") echo 0123abcd;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil { // #nosec G306 -- a test's fake CLI
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	run := func(state string) ([]string, string, error) {
+		t.Setenv("AGENTLAB_FAKE_PR_STATE", state)
+		if err := os.RemoveAll(calls); err != nil {
+			t.Fatal(err)
+		}
+		got, err := mergeRepoChange(repo, "main", "agent-platform/organizations/agentlab-b/kustomization.yaml", []byte("resources: []\n"), "chore: test setup")
+		raw, readErr := os.ReadFile(calls) // #nosec G304 -- the test's own file in its temporary directory
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return strings.Split(strings.TrimSpace(string(raw)), "\n"), got, err
+	}
+	index := func(lines []string, prefix string) int {
+		return slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, prefix) })
+	}
+
+	lines, got, err := run("MERGED")
+	if err != nil || got != pullRequest {
+		t.Fatalf("merged by the queue: %q, %v; want %s\n%s", got, err, pullRequest, strings.Join(lines, "\n"))
+	}
+	merge, view, deleted := index(lines, "pr merge "), index(lines, "pr view "), index(lines, branchRef)
+	switch {
+	case merge < 0 || strings.Contains(lines[merge], "--delete-branch"):
+		t.Errorf("the merge is not one without --delete-branch:\n%s", strings.Join(lines, "\n"))
+	case view < merge || deleted < view:
+		t.Errorf("the branch is not deleted after the pull request reads merged:\n%s", strings.Join(lines, "\n"))
+	case index(lines, "pr close ") >= 0:
+		t.Errorf("a merged pull request is closed:\n%s", strings.Join(lines, "\n"))
+	}
+
+	lines, _, err = run("CLOSED")
+	if err == nil || !strings.Contains(err.Error(), "closed without a merge") {
+		t.Errorf("closed without a merge: %v, want the closed pull request named", err)
+	}
+	if index(lines, "pr close "+pullRequest) < 0 {
+		t.Errorf("the closed pull request's branch is not removed through its close:\n%s", strings.Join(lines, "\n"))
 	}
 }
 

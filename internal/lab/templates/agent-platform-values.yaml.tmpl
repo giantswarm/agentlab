@@ -538,10 +538,12 @@ muster:
     # MCPServer through its guarded outbound transport, which refuses an
     # address in the cluster and plain http unless the platform lists the
     # host here (muster 5.68.0-rc.1 on, its docs/operations/outbound.md
-    # "Private destinations"). The listed host is the Service of the MCP
+    # "Private destinations"). The listed hosts are the Service of the MCP
     # server fixture of `organizations-test --part public`
     # (organizationstest_public.go), which it serves to an organization's
-    # namespaces.
+    # namespaces, and muster's own Service and public host: the tenant
+    # sign-in fixture of `organizations-test --part credentials` is muster
+    # itself, at its Service, with its public host as the issuer.
     outbound:
       privateHosts:
 {{- range . }}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,8 @@ const (
 	moveToPrivate = "private"
 	// organizationsMoveGone bounds the wait for a moved agent's source to go.
 	organizationsMoveGone = 3 * time.Minute
+	// moveAgentTool is agent-manager's move_agent as muster lists it.
+	moveAgentTool = agentManagerToolPrefix + "move_agent"
 )
 
 // moveEnd and moveSessions are the parts of move_agent's answer the part
@@ -68,15 +71,37 @@ type moveAnswer struct {
 	Sessions moveSessions `json:"sessions"`
 }
 
-// moveSkip is why the move's checks do not run on agent-manager's image, ""
-// when they do: a release before OrganizationPublicMoveFloor. A tag that
-// cannot tell (a local or dev build) runs them.
-func moveSkip(image string) string {
-	if !releaseBefore(image, semver.MustParse(OrganizationPublicMoveFloor)) {
+// moveSkip is why the move's checks do not run, "" when they do: muster
+// lists no move_agent of agent-manager (listed false). agent-manager's image
+// only shapes the wording: a release before OrganizationPublicMoveFloor is
+// named as such, a later release as one that should list the tool, and a
+// tag that cannot tell (a digest, a local or dev build) as a build whose
+// catalogue lacks it.
+func moveSkip(image string, listed bool) string {
+	if listed {
 		return ""
 	}
-	return fmt.Sprintf("agent-manager %s has no move_agent: the move needs agent-manager %s or later (giantswarm/agent-manager#531); admit it with the platform.valuesFiles overlay of %s (gitops.prereleases), then `agentlab platform`",
-		image, OrganizationPublicMoveFloor, organizationKindDocs)
+	fix := fmt.Sprintf("the move needs agent-manager %s or later (giantswarm/agent-manager#531); admit it with the platform.valuesFiles overlay of %s (gitops.prereleases), then `agentlab platform`",
+		OrganizationPublicMoveFloor, organizationKindDocs)
+	switch v, ok := imageRelease(image); {
+	case ok && v.LessThan(semver.MustParse(OrganizationPublicMoveFloor)):
+		return fmt.Sprintf("agent-manager %s has no move_agent: %s", image, fix)
+	case ok:
+		return fmt.Sprintf("agent-manager %s is a release from %s, which should list move_agent (giantswarm/agent-manager#531), but muster lists no %s to agentlab-b's admin: the release lost the tool, or muster's catalogue lacks it",
+			image, OrganizationPublicMoveFloor, moveAgentTool)
+	}
+	return fmt.Sprintf("muster lists no %s to agentlab-b's admin, and agent-manager's image %s does not tell its release: %s", moveAgentTool, image, fix)
+}
+
+// moveToolListed reads whether move_agent is among the names muster lists
+// of agent-manager's tools. A listing without any of agent-manager's tools
+// is an error: muster has not connected agent-manager, so it cannot tell
+// whether agent-manager's build has the tool.
+func moveToolListed(names []string) (bool, error) {
+	if !slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(name, agentManagerToolPrefix) }) {
+		return false, fmt.Errorf("muster lists none of agent-manager's tools (%s*) to agentlab-b's admin: it has not connected agent-manager, so whether agent-manager has %s cannot be told", agentManagerToolPrefix, moveAgentTool)
+	}
+	return slices.Contains(names, moveAgentTool), nil
 }
 
 // moveProblem words what is wrong with a move's answer, "" when nothing is:
@@ -127,22 +152,52 @@ func othersLine(s moveSessions) string {
 }
 
 // moveChecks are the move's verdicts, in the order they run; each is a skip
-// on an agent-manager without move_agent.
+// where muster lists no move_agent of agent-manager to agentlab-b's admin,
+// whatever agent-manager's image tag says, and fails where muster's
+// catalogue or agent-manager's image cannot be read.
 func (pub *organizationsPublic) moveChecks() []organizationCheck {
-	var skip string
-	if image, err := agentManagerImage(); err != nil {
-		skip = fmt.Sprintf("agent-manager's image cannot be read (%v)", err)
-	} else {
-		skip = moveSkip(image)
-	}
-	return []organizationCheck{
-		{surface: surfaceAgentManager, skip: skip, run: pub.moveToPublic,
+	skip, err := pub.moveToolSkip()
+	checks := []organizationCheck{
+		{surface: surfaceAgentManager, run: pub.moveToPublic,
 			boundary: "an organization's admin moves its private agent to the public namespace with move_agent (to: public), whose dry run names the admin's own Session and other people's (a count, or the statement that they go); a person who is no member then starts a Session on it with organization and public: true"},
-		{surface: surfaceAgentManager, skip: skip, run: pub.moveToPrivate,
+		{surface: surfaceAgentManager, run: pub.moveToPrivate,
 			boundary: "once the admin moves the agent back (to: private), the person cannot start a Session on it: their start with public: true is refused, with whatever code, and they hold no live Session of it; without public they are refused as for an organization that does not exist"},
-		{surface: surfaceAgentManager, skip: skip, run: pub.moveRefusedToEditor,
+		{surface: surfaceAgentManager, run: pub.moveRefusedToEditor,
 			boundary: "an editor of the organization is refused the move by the API server (forbidden, at whatever step), and nothing is written or deleted: the agent's HelmRelease is the same object, and the public namespace holds none"},
 	}
+	for i := range checks {
+		checks[i].skip = skip
+		if err != nil {
+			checks[i].run = func() (string, error) { return "", err }
+		}
+	}
+	return checks
+}
+
+// moveToolSkip asks muster, as agentlab-b's admin, for agent-manager's tools
+// (filter_tools with the pattern x_agent-manager_*, a page that holds them
+// all) and whether move_agent is among them; only when it is not, it reads
+// agent-manager's image for the skip's wording (moveSkip).
+func (pub *organizationsPublic) moveToolSkip() (string, error) {
+	s, err := openMusterSession(pub.p.cfg, pub.p.adminToken, organizationsPublicClient+"-move")
+	if err != nil {
+		return "", err
+	}
+	tools, err := s.filterTools(map[string]any{"pattern": agentManagerToolPrefix + "*"})
+	if err != nil {
+		return "", fmt.Errorf("muster's listing of agent-manager's tools, asked for %s: %w", moveAgentTool, err)
+	}
+	listed, err := moveToolListed(tools.names())
+	if err != nil {
+		return "", err
+	}
+	image := ""
+	if !listed {
+		if image, err = agentManagerImage(); err != nil {
+			return "", fmt.Errorf("muster lists no %s, and agent-manager's image cannot be read: %w", moveAgentTool, err)
+		}
+	}
+	return moveSkip(image, listed), nil
 }
 
 // agentManagerImage is agent-manager's Deployment's image.
@@ -170,7 +225,7 @@ func (pub *organizationsPublic) callMove(token, to string, dryRun bool) (*toolEn
 	if dryRun {
 		args[dryRunArg] = true
 	}
-	return s.callToolEnvelope(agentManagerToolPrefix+"move_agent", args)
+	return s.callToolEnvelope(moveAgentTool, args)
 }
 
 // move calls move_agent as the person and reads its answer, which must be

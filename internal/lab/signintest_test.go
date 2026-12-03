@@ -28,16 +28,21 @@ func TestCallAnswered(t *testing.T) {
 	}
 }
 
-func TestFixtureCallsIn(t *testing.T) {
+// muster's successful dispatches of one tool as the person from the instant
+// on: not one before it, refused or failed, of another person, or of another
+// tool the person called in the same time (the proof's own get_agent).
+func TestMusterDispatchesIn(t *testing.T) {
+	const tool = "x_lab-oauth-fixture_filter_tools"
 	since := time.Date(2026, 10, 27, 18, 44, 0, 0, time.UTC)
 	logs := `{"time":"2026-10-27T18:43:59Z","msg":"tool dispatched","subject":"CiRjNGNl...","tool":"x_lab-oauth-fixture_filter_tools","outcome":"ok"}
 {"time":"2026-10-27T18:44:45Z","msg":"tool dispatched","subject":"CiRjNGNl...","tool":"x_lab-oauth-fixture_filter_tools","outcome":"ok"}
+{"time":"2026-10-27T18:44:45.5Z","msg":"tool dispatched","subject":"CiRjNGNl...","server":"agent-manager","tool":"x_agent-manager_get_agent","outcome":"ok"}
 {"time":"2026-10-27T18:44:46Z","msg":"tool dispatched","subject":"CiRjNGNl...","tool":"x_lab-oauth-fixture_filter_tools","outcome":"error"}
 {"time":"2026-10-27T18:44:47Z","msg":"tool dispatched","subject":"Ab12...","tool":"x_lab-oauth-fixture_filter_tools","outcome":"ok"}
 {"time":"2026-10-27T18:44:48Z","msg":"call_tool refused: tool \\"x_lab-oauth-fixture_filter_tools\\" is outside the toolset","subject":"CiRjNGNl...","tool":"x_lab-oauth-fixture_filter_tools"}
 {"time":"2026-10-27T18:44:49Z","msg":"tools/call request","subject":"CiRjNGNl...","tool":"filter_tools"}`
-	got := fixtureCallsIn(logs, since, "CiRjNGNlYTBhMS01ODk5")
+	got := musterDispatchesIn(logs, since, "CiRjNGNlYTBhMS01ODk5", tool)
 	if len(got) != 1 || got[0] != "2026-10-27T18:44:45Z" {
-		t.Errorf("fixtureCallsIn = %v, want the one successful dispatch as the person after the instant", got)
+		t.Errorf("musterDispatchesIn = %v, want the one successful dispatch of %s as the person after the instant", got, tool)
 	}
 }

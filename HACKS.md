@@ -1190,19 +1190,34 @@ add a per-machine setup step and change every other container on the
 machine. `agentlab status` shows each node's `pids.current/pids.max`. On
 Docker the nodes have no limit and nothing changes.
 
-### U53. `agent-platform-values.yaml.tmpl`: muster may call the public part's MCP server fixture over plain http — ACCEPTED
+### U53. `agent-platform-values.yaml.tmpl`: muster may call the organizations proof's MCP server fixtures at addresses in the cluster — ACCEPTED
 From muster 5.68.0-rc.1 (giantswarm/muster#1996; agent-platform 4.190.0-rc.2
-on) every call to an organization's `MCPServer` goes through a guarded
-outbound transport that refuses an address in the cluster and plain http
-unless the platform lists the host in `muster.outbound.privateHosts`.
-`organizations-test --part public` serves its MCP server fixture (the fake
-pro, anonymous, in a container on the `kind` network) to an organization's
-namespaces at the Service `agentlab-public-mcp` of the platform namespace,
-plain http, so muster would never connect to it. **Fix:** with
-`platform.organizations` on a chart from 4.190.0-rc.2 (`config.MusterOutboundChartFloor`;
-an older muster's closed schema refuses the key), the lab renders that one
-host into `muster.outbound.privateHosts`; the part refuses to start, naming
-the fix, when muster's `config.yaml` does not list it. The exception is the
-lab's own fixture Service: an organization's writer cannot list a host, and
-the rest of the guard stays on. A real destination would be served over
-https with a public address.
+on) every call to an organization's `MCPServer`, its first 401 probe
+included, and to the authorization server behind it (its metadata,
+registration and token endpoints) goes through a guarded outbound transport
+that refuses an address in the cluster and plain http unless the platform
+lists the host in `muster.outbound.privateHosts`. Two fixtures of
+`organizations-test` are such servers, so muster would never connect to them:
+- `--part public` serves its MCP server fixture (the fake pro, anonymous, in
+  a container on the `kind` network) to an organization's namespaces at the
+  Service `agentlab-public-mcp` of the platform namespace, plain http;
+- `--part credentials` applies a tenant sign-in fixture in the organization
+  namespace that is muster itself: it points at muster's own protected `/mcp`
+  through muster's Service (`muster.agent-platform.svc.cluster.local`,
+  `oauthFixtureURL`), plain http, and its issuer is muster's public host
+  (`muster.<platform.domain>`, `config.MusterBaseURL` without the port), which
+  in the lab resolves to the edge's cluster IP. Without the Service host it
+  never reads `Auth Required`; without the public host muster cannot read
+  the issuer's metadata or register for the sign-in.
+
+**Fix:** with `platform.organizations` on a chart from 4.190.0-rc.2
+(`config.MusterOutboundChartFloor`; an older muster's closed schema refuses
+the key), the lab renders those three hosts into `muster.outbound.privateHosts`.
+When muster's `config.yaml` does not list them, the public part refuses to
+start and the credentials part's sign-in verdict fails, each naming the fix.
+The exception is the lab's own: its fixture Service, and muster's own hosts
+because the sign-in fixture is muster itself. An organization's writer
+cannot list a host, and the rest of the guard stays on. A real destination
+would be served over https with a public address. The live
+`--part credentials` run shows whether the issuer's host is needed; if it is
+not, the lab drops it.
