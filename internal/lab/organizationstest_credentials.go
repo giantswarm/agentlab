@@ -1458,12 +1458,12 @@ func (p *credentialsProof) fluxApplied() (string, error) {
 	if err := sopsRuleFor(sopsFile, secretPath, recipient); err != nil {
 		return "", fmt.Errorf("%w — commit to %s@%s's .sops.yaml:\n%s", err, c.Repository, c.Base, sopsRuleHint(p.pre.orgsContentPrefix(), recipient))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), credentialsFluxWait+2*kubeReadTimeout)
-	defer cancel()
-	if err := placeCredentialsAgeSecret(ctx, fluxNS, decryption, keyPath); err != nil {
+	setup, cancelSetup := context.WithTimeout(context.Background(), 2*kubeReadTimeout)
+	defer cancelSetup()
+	if err := placeCredentialsAgeSecret(setup, fluxNS, decryption, keyPath); err != nil {
 		return "", err
 	}
-	kustomization, err := getObject(ctx, kustomizationGVR, fluxNS, p.namespace)
+	kustomization, err := getObject(setup, kustomizationGVR, fluxNS, p.namespace)
 	if err != nil {
 		return "", fmt.Errorf("the organization's Kustomization %s/%s: %w", fluxNS, p.namespace, err)
 	}
@@ -1488,6 +1488,10 @@ func (p *credentialsProof) fluxApplied() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Flux's allowance starts after the merge: a merge queue's wait does not
+	// take from it.
+	ctx, cancel := context.WithTimeout(context.Background(), credentialsFluxWait+2*kubeReadTimeout)
+	defer cancel()
 	if err := requestFluxReconcile(ctx, source, fluxNS, p.pre.operator[flagFluxSourceName]); err != nil {
 		return "", err
 	}

@@ -74,29 +74,34 @@ type moveAnswer struct {
 // moveSkip is why the move's checks do not run, "" when they do: muster
 // lists no move_agent of agent-manager (listed false). agent-manager's image
 // only shapes the wording: a release before OrganizationPublicMoveFloor is
-// named as such, and any other image, a tag that cannot tell (a digest, a
-// local or dev build) or a later release, as a build whose catalogue lacks
-// the tool.
+// named as such, a later release as one that should list the tool, and a
+// tag that cannot tell (a digest, a local or dev build) as a build whose
+// catalogue lacks it.
 func moveSkip(image string, listed bool) string {
 	if listed {
 		return ""
 	}
 	fix := fmt.Sprintf("the move needs agent-manager %s or later (giantswarm/agent-manager#531); admit it with the platform.valuesFiles overlay of %s (gitops.prereleases), then `agentlab platform`",
 		OrganizationPublicMoveFloor, organizationKindDocs)
-	if releaseBefore(image, semver.MustParse(OrganizationPublicMoveFloor)) {
+	switch v, ok := imageRelease(image); {
+	case ok && v.LessThan(semver.MustParse(OrganizationPublicMoveFloor)):
 		return fmt.Sprintf("agent-manager %s has no move_agent: %s", image, fix)
+	case ok:
+		return fmt.Sprintf("agent-manager %s is a release from %s, which should list move_agent (giantswarm/agent-manager#531), but muster lists no %s to agentlab-b's admin: the release lost the tool, or muster's catalogue lacks it",
+			image, OrganizationPublicMoveFloor, moveAgentTool)
 	}
-	return fmt.Sprintf("muster's catalogue lists no %s, so agent-manager (image %s) has no move_agent: %s", moveAgentTool, image, fix)
+	return fmt.Sprintf("muster lists no %s to agentlab-b's admin, and agent-manager's image %s does not tell its release: %s", moveAgentTool, image, fix)
 }
 
-// moveToolListed reports whether muster lists move_agent of agent-manager
-// in the session's catalogue.
-func moveToolListed(s *musterSession) (bool, error) {
-	tools, err := s.filterTools(nil)
-	if err != nil {
-		return false, fmt.Errorf("muster's catalogue, asked for %s: %w", moveAgentTool, err)
+// moveToolListed reads whether move_agent is among the names muster lists
+// of agent-manager's tools. A listing without any of agent-manager's tools
+// is an error: muster has not connected agent-manager, so it cannot tell
+// whether agent-manager's build has the tool.
+func moveToolListed(names []string) (bool, error) {
+	if !slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(name, agentManagerToolPrefix) }) {
+		return false, fmt.Errorf("muster lists none of agent-manager's tools (%s*) to agentlab-b's admin: it has not connected agent-manager, so whether agent-manager has %s cannot be told", agentManagerToolPrefix, moveAgentTool)
 	}
-	return slices.Contains(tools.names(), moveAgentTool), nil
+	return slices.Contains(names, moveAgentTool), nil
 }
 
 // moveProblem words what is wrong with a move's answer, "" when nothing is:
@@ -169,21 +174,28 @@ func (pub *organizationsPublic) moveChecks() []organizationCheck {
 	return checks
 }
 
-// moveToolSkip asks muster, as agentlab-b's admin, whether agent-manager's
-// move_agent is listed, and reads agent-manager's image for the skip's
-// wording (moveSkip).
+// moveToolSkip asks muster, as agentlab-b's admin, for agent-manager's tools
+// (filter_tools with the pattern x_agent-manager_*, a page that holds them
+// all) and whether move_agent is among them; only when it is not, it reads
+// agent-manager's image for the skip's wording (moveSkip).
 func (pub *organizationsPublic) moveToolSkip() (string, error) {
 	s, err := openMusterSession(pub.p.cfg, pub.p.adminToken, organizationsPublicClient+"-move")
 	if err != nil {
 		return "", err
 	}
-	listed, err := moveToolListed(s)
+	tools, err := s.filterTools(map[string]any{"pattern": agentManagerToolPrefix + "*"})
+	if err != nil {
+		return "", fmt.Errorf("muster's listing of agent-manager's tools, asked for %s: %w", moveAgentTool, err)
+	}
+	listed, err := moveToolListed(tools.names())
 	if err != nil {
 		return "", err
 	}
-	image, err := agentManagerImage()
-	if err != nil {
-		return "", fmt.Errorf("agent-manager's image: %w", err)
+	image := ""
+	if !listed {
+		if image, err = agentManagerImage(); err != nil {
+			return "", fmt.Errorf("muster lists no %s, and agent-manager's image cannot be read: %w", moveAgentTool, err)
+		}
 	}
 	return moveSkip(image, listed), nil
 }

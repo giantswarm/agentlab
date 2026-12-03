@@ -33,6 +33,7 @@ func TestMoveSkip(t *testing.T) {
 		"a dev build without the tool":     {image: manager + ":4.2.0-r1a2b3c4dt20261201120000h1234567", skipped: true},
 		"a release before the move":        {image: manager + ":4.2.0-rc.8", skipped: true},
 		"a stable release before the move": {image: manager + ":4.1.6", skipped: true},
+		"a stable release after the floor": {image: manager + ":4.3.0", skipped: true},
 	} {
 		skip := moveSkip(tc.image, tc.listed)
 		if (skip != "") != tc.skipped {
@@ -43,6 +44,28 @@ func TestMoveSkip(t *testing.T) {
 			if tc.skipped && !strings.Contains(skip, want) {
 				t.Errorf("%s: the skip does not name %s: %q", name, want, skip)
 			}
+		}
+	}
+}
+
+// muster's listing of agent-manager's tools tells whether move_agent is
+// there; a listing without any of agent-manager's tools cannot tell, as
+// muster has not connected agent-manager, and is an error, not a skip.
+func TestMoveToolListed(t *testing.T) {
+	const prefix = "x_agent-manager_"
+	for name, tc := range map[string]struct {
+		names          []string
+		listed, failed bool
+	}{
+		"with move_agent":           {names: []string{prefix + "create_agent", prefix + "move_agent"}, listed: true},
+		"without move_agent":        {names: []string{prefix + "create_agent", prefix + "list_agents"}},
+		"none of agent-manager's":   {names: []string{"x_mcp-prometheus_execute_query"}, failed: true},
+		"an empty listing":          {failed: true},
+		"a lookalike of move_agent": {names: []string{prefix + "create_agent", "x_agent-manager-v2_move_agent"}},
+	} {
+		listed, err := moveToolListed(tc.names)
+		if listed != tc.listed || (err != nil) != tc.failed {
+			t.Errorf("%s: listed %v (%v), want %v and an error %v", name, listed, err, tc.listed, tc.failed)
 		}
 	}
 }

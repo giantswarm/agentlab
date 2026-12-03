@@ -245,7 +245,8 @@ func TestPublicSlackSkip(t *testing.T) {
 // (delete_session) do not count, nor another person's calls in it. muster's
 // clock, the kind VM's, may run a few seconds ahead of this host's: the
 // records of a short turn stamped two seconds after its end by the host's
-// clock count.
+// clock count, and the proof's start_session stamped eight seconds ahead
+// does not.
 func TestMusterWindow(t *testing.T) {
 	const (
 		alice   = "alice@lab.local"
@@ -284,6 +285,16 @@ func TestMusterWindow(t *testing.T) {
 		if gotAccepted != tc.wantAccepted || gotCalls != tc.wantCalls {
 			t.Errorf("%s: accepted %d, calls %d; want %d and %d", name, gotAccepted, gotCalls, tc.wantAccepted, tc.wantCalls)
 		}
+	}
+	// The proof's start_session ends at setup by this host's clock, and
+	// muster's clock runs eight seconds ahead: the window opens after its
+	// records, which do not count for a short turn that made no call as the
+	// person.
+	setup := time.Date(2026, 12, 2, 11, 0, 0, 0, time.UTC)
+	opens := turnWindowOpens(setup)
+	ahead := strings.Join([]string{accepted("2026-12-02T11:00:08Z"), call("2026-12-02T11:00:08.5Z", subject[:8])}, "\n")
+	if gotAccepted, gotCalls := musterWindow(ahead, alice, subject, opens, opens.Add(2*time.Second)); gotAccepted != 0 || gotCalls != 0 {
+		t.Errorf("the proof's start_session stamped eight seconds ahead: accepted %d, calls %d in the window from %s; want none", gotAccepted, gotCalls, opens.Format(time.RFC3339))
 	}
 }
 
@@ -383,8 +394,8 @@ func TestContentKustomizationFile(t *testing.T) {
 // The setup's pull request merges where the proof repository's base requires
 // a merge queue: gh refuses --delete-branch there, and its merge only queues
 // the pull request. The part merges without it and deletes the branch only
-// once the pull request reads MERGED; one the queue closed fails, and the
-// part closes it.
+// once the pull request reads MERGED; one that reads CLOSED fails at once,
+// and the part's close removes its branch.
 func TestMergeRepoChangeMergeQueue(t *testing.T) {
 	const (
 		repo        = "giantswarm/agentlab-proof"
@@ -440,7 +451,7 @@ esac
 
 	lines, _, err = run("CLOSED")
 	if err == nil || !strings.Contains(err.Error(), "closed without a merge") {
-		t.Errorf("closed by the queue: %v, want the closed pull request named", err)
+		t.Errorf("closed without a merge: %v, want the closed pull request named", err)
 	}
 	if index(lines, "pr close "+pullRequest) < 0 {
 		t.Errorf("the closed pull request's branch is not removed through its close:\n%s", strings.Join(lines, "\n"))

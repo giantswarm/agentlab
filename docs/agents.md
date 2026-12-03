@@ -752,7 +752,9 @@ Secret existed before the refused write does a Secret without a value at
   Kustomization, which agent-platform-operator keeps in commit mode
   (`--flux-namespace`, `--flux-source-name`) with `decryption.provider: sops`
   and `--flux-decryption-secret`, applies and decrypts it: the Secret's
-  SHA-256 matches and the ModelConfig exists. The age identity is the lab's,
+  SHA-256 matches and the ModelConfig exists. Where the repository's base
+  requires a merge queue, the part waits until the queue has merged the pull
+  request (ten minutes at most) before Flux's own wait starts. The age identity is the lab's,
   generated once into `certs/organization-credentials-sops/` (a key file
   its group or others can reach is refused) and placed as that Secret (an existing Secret the lab did not write is left alone). The
   repository's `.sops.yaml` must encrypt the content path for its recipient;

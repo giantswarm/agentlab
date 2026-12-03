@@ -110,10 +110,11 @@ const (
 	// musterClockLead is how far muster's clock, the kind VM's, may run ahead
 	// of this host's: muster stamps its records of a call that ended at a
 	// host instant up to that much later. The agent's turn's window in
-	// muster's log ends that much after the turn (musterWindow); the proof
-	// makes no call to muster as the person between the turn's end and its
-	// read of the log (it deletes the Session only after), so the margin
-	// admits none of the proof's own records.
+	// muster's log opens that much after the proof's start_session as the
+	// person (turnWindowOpens) and ends that much after the turn
+	// (musterWindow); the proof makes no call to muster as the person between
+	// the turn's end and its read of the log (it deletes the Session only
+	// after), so neither end admits the proof's own records.
 	musterClockLead = 10 * time.Second
 	// proofMergeWait bounds, in proofMergePoll steps, the wait for the part's
 	// setup pull request to read merged: where the proof repository's base
@@ -1296,10 +1297,8 @@ func (pub *organizationsPublic) agentCallsPublicServer() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// The turn's window opens once start_session's records are in the log:
-	// muster's records of alice in it are her agent's runtime's alone.
-	time.Sleep(organizationsTraceSettle)
-	since := time.Now()
+	since := turnWindowOpens(time.Now())
+	time.Sleep(time.Until(since))
 	t, err := p.apis[0].turn(ctx, session, userMessage(publicToolPrompt(tool)))
 	if err != nil {
 		return "", fmt.Errorf("%s's turn on %s/%s: %w", alice.Email, nsA, organizationsPublicToolsAgent, err)
@@ -1366,11 +1365,21 @@ func logLineTime(line string) (time.Time, bool) {
 	return stamp, err == nil
 }
 
+// turnWindowOpens is when the agent's turn's window in muster's log opens,
+// after the proof's own calls to muster as the person (start_session) ended
+// at setupDone: once their records are in the log, and once muster's stamps
+// of them, up to musterClockLead ahead of this host's clock, lie before it.
+// muster's records of the person in the window are then her agent's
+// runtime's alone.
+func turnWindowOpens(setupDone time.Time) time.Time {
+	return setupDone.Add(max(organizationsTraceSettle, musterClockLead))
+}
+
 // musterWindow is musterAttribution over the log lines stamped from since to
 // until, the agent's turn by this host's clock, with musterClockLead after
 // until: the person's accepted credentials and their tools/call requests in
 // a window that holds none of the calls the proof makes to muster as the
-// person before or after what it judges.
+// person before (since from turnWindowOpens) or after what it judges.
 func musterWindow(logs, email, subject string, since, until time.Time) (accepted, calls int) {
 	var kept []string
 	for _, line := range strings.Split(logs, "\n") {
@@ -1779,9 +1788,9 @@ func waitPullRequestMerged(repo, pullRequest string) error {
 	case readErr != nil:
 		return fmt.Errorf("the state of %s after its merge: %w", pullRequest, readErr)
 	case state == prStateClosed:
-		return fmt.Errorf("%s was closed without a merge: a merge queue removes a pull request whose checks fail", pullRequest)
+		return fmt.Errorf("%s was closed without a merge", pullRequest)
 	case state != prStateMerged:
-		return fmt.Errorf("%s still reads %s %s after its merge: a merge queue merges it only once its checks pass", pullRequest, state, proofMergeWait)
+		return fmt.Errorf("%s still reads %s %s after its merge: a merge queue merges it only once its checks pass, and removes it from the queue, open, when they fail (its timeline says why)", pullRequest, state, proofMergeWait)
 	}
 	return nil
 }
