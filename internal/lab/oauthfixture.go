@@ -62,10 +62,13 @@ const (
 	// subject: a sign-in belongs to the person, so it reaches the Sessions
 	// their agents run in (toolsets-test).
 	oauthSubjectFixtureServer = "lab-oauth-subject-fixture"
-	// oauthFixtureURL is muster's own protected /mcp, in-cluster (the muster
-	// Service, which reaches the host-network pod on the node and the
-	// pod-network replicas of platform.musterPodNetwork alike).
-	oauthFixtureURL = "http://" + componentMuster + "." + platformNamespace + ".svc.cluster.local:8090/mcp"
+	// musterServiceHost is the muster Service's in-cluster host, which
+	// reaches the host-network pod on the node and the pod-network replicas
+	// of platform.musterPodNetwork alike.
+	musterServiceHost = componentMuster + "." + platformNamespace + ".svc.cluster.local"
+	// oauthFixtureURL is muster's own protected /mcp, in-cluster, at
+	// musterServiceHost.
+	oauthFixtureURL = "http://" + musterServiceHost + ":8090/mcp"
 	// oauthProxyStartPath is muster's OAuth proxy start endpoint, the path
 	// every sign-in challenge points the browser at (muster's
 	// DefaultOAuthProxyStartPath; the chart renders no override).

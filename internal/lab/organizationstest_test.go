@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -754,9 +755,13 @@ func TestPlatformValuesOrganizations(t *testing.T) {
 }
 
 // muster's outbound.privateHosts lists the public part's MCP server fixture
-// while the organizations are on, on a chart whose muster takes the key
-// (HACKS.md U53); nothing below that chart, whose muster's closed schema may
-// refuse it, nor with the organizations off.
+// and, for the credentials part's tenant sign-in fixture, the host it points
+// at (muster's own Service) and the host of its issuer (muster's public URL,
+// without the port), while the organizations are on, on a chart whose muster
+// takes the key (HACKS.md U53): muster calls an organization's MCPServer,
+// its 401 probe included, and the issuer's endpoints only at a listed host.
+// Nothing below that chart, whose muster's closed schema may refuse it, nor
+// with the organizations off.
 func TestPlatformValuesMusterPrivateHosts(t *testing.T) {
 	privateHosts := func(cfg *config.Config) any {
 		out, err := renderTemplate(cfg, platformValuesTemplate, nil)
@@ -776,8 +781,17 @@ func TestPlatformValuesMusterPrivateHosts(t *testing.T) {
 	off := config.Default()
 	off.Platform.ChartVersion = config.MusterOutboundChartFloor.String()
 	off.Platform.Organizations.Enabled = false
-	if got := privateHosts(on); !reflect.DeepEqual(got, []any{publicMCPHost}) {
-		t.Errorf("on agent-platform %s: muster.muster.outbound.privateHosts = %v, want [%s]", config.MusterOutboundChartFloor, got, publicMCPHost)
+	signIn, err := url.Parse(oauthFixtureURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := url.Parse(on.MusterBaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []any{publicMCPHost, signIn.Hostname(), issuer.Hostname()}
+	if got := privateHosts(on); !reflect.DeepEqual(got, want) {
+		t.Errorf("on agent-platform %s: muster.muster.outbound.privateHosts = %v, want %v", config.MusterOutboundChartFloor, got, want)
 	}
 	for name, cfg := range map[string]*config.Config{"below the chart": below, "organizations off": off} {
 		if got := privateHosts(cfg); got != nil {

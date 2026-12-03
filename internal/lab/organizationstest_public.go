@@ -107,6 +107,23 @@ const (
 	// landing's write is tried again while agent-manager still reads the
 	// content path without the kustomization file the part merged.
 	commitKustomizedAttempts = 10
+	// musterClockLead is how far muster's clock, the kind VM's, may run ahead
+	// of this host's: muster stamps its records of a call that ended at a
+	// host instant up to that much later. The agent's turn's window in
+	// muster's log ends that much after the turn (musterWindow); the proof
+	// makes no call to muster as the person between the turn's end and its
+	// read of the log (it deletes the Session only after), so the margin
+	// admits none of the proof's own records.
+	musterClockLead = 10 * time.Second
+	// proofMergeWait bounds, in proofMergePoll steps, the wait for the part's
+	// setup pull request to read merged: where the proof repository's base
+	// requires a merge queue, the queue merges it only once its checks pass.
+	proofMergeWait = 10 * time.Minute
+	proofMergePoll = 10 * time.Second
+	// prStateMerged and prStateClosed are the states of a pull request, as
+	// `gh pr view --json state` answers them, that end the wait.
+	prStateMerged = "MERGED"
+	prStateClosed = "CLOSED"
 	// proofKustomizationMarker starts the kustomization file the part writes
 	// in a proof repository: a run finds its own file by it.
 	proofKustomizationMarker = "# Written by agentlab organizations-test --part public"
@@ -132,14 +149,25 @@ var (
 
 // musterPrivateHosts are the hosts muster may call for an organization's
 // MCPServer although they resolve in the cluster, over plain http
-// (muster.outbound.privateHosts, HACKS.md U53): the public part's fixture,
-// while the organizations are on and the chart runs a muster that takes the
-// key (config.MusterOutboundChartFloor on).
+// (muster.outbound.privateHosts, HACKS.md U53), while the organizations are
+// on and the chart runs a muster that takes the key
+// (config.MusterOutboundChartFloor on): the public part's fixture, and for
+// the credentials part's tenant sign-in fixture (credentialsSignInManifest),
+// which is muster itself, muster's own Service, where the fixture points
+// (oauthFixtureURL), and muster's public host, the fixture's issuer, whose
+// metadata, registration and token endpoints muster calls through the same
+// guard and which resolves to the edge's cluster IP in the lab.
 func musterPrivateHosts(cfg *config.Config) []string {
 	if !cfg.OrganizationsEnabled() || !cfg.MusterOutboundChart() {
 		return nil
 	}
-	return []string{publicMCPHost}
+	return []string{publicMCPHost, musterServiceHost, musterPublicHost(cfg)}
+}
+
+// musterPublicHost is the host of muster's public URL (cfg.MusterBaseURL),
+// without the edge's port: muster's guard lists hosts only.
+func musterPublicHost(cfg *config.Config) string {
+	return componentMuster + "." + cfg.Platform.Domain
 }
 
 // publicSlackSkip is why the part's Slack check does not run, "" when it
@@ -392,25 +420,62 @@ func repoEntryNames(entries []repoEntry) []string {
 	return names
 }
 
-// contentKustomizationFile is the kustomization.yaml the part writes into an
-// organization's content path that has none: what Kustomize builds there —
-// every directory and YAML file, sorted — and never the public path, a
-// kustomization file or a hidden entry. It starts with
-// proofKustomizationMarker, so a later run knows it as the part's own.
-func contentKustomizationFile(entries []repoEntry) []byte {
+// contentResources are what Flux's generated kustomization takes in from an
+// organization's content path that has no kustomization file, as the
+// resources of the one the part writes there, relative to the path and
+// sorted: every YAML file of the path and of its plain subdirectories, at any
+// depth, and each subdirectory that holds a kustomization file of its own,
+// which Kustomize builds as a whole. Kustomize refuses a resource directory
+// without one, so a plain subdirectory is never listed as a directory. The
+// public path, hidden entries and kustomization files are left out. list
+// reads a directory's entries by its path relative to the content path (""
+// for the path itself); a directory that cannot be read fails the walk,
+// since a short list would drop content from what Flux applies.
+func contentResources(list func(dir string) ([]repoEntry, error)) ([]string, error) {
 	var resources []string
-	for _, e := range entries {
-		switch {
-		case strings.HasPrefix(e.name, "."), e.name == publicSpaceValue, slices.Contains(kustomizationFiles, e.name):
-		case e.dir, strings.HasSuffix(e.name, ".yaml"), strings.HasSuffix(e.name, ".yml"):
-			resources = append(resources, e.name)
+	var walk func(dir string, entries []repoEntry) error
+	walk = func(dir string, entries []repoEntry) error {
+		for _, e := range entries {
+			rel := path.Join(dir, e.name)
+			switch {
+			case strings.HasPrefix(e.name, "."), slices.Contains(kustomizationFiles, e.name), dir == "" && e.name == publicSpaceValue:
+			case e.dir:
+				sub, err := list(rel)
+				if err != nil {
+					return err
+				}
+				if contentKustomization(repoEntryNames(sub)) != "" {
+					resources = append(resources, rel)
+				} else if err := walk(rel, sub); err != nil {
+					return err
+				}
+			case strings.HasSuffix(e.name, ".yaml"), strings.HasSuffix(e.name, ".yml"):
+				resources = append(resources, rel)
+			}
 		}
+		return nil
+	}
+	top, err := list("")
+	if err != nil {
+		return nil, err
+	}
+	if err := walk("", top); err != nil {
+		return nil, err
 	}
 	slices.Sort(resources)
+	return resources, nil
+}
+
+// contentKustomizationFile is the kustomization.yaml the part writes into an
+// organization's content path that has none, listing resources
+// (contentResources). It starts with proofKustomizationMarker, so a later
+// run knows it as the part's own.
+func contentKustomizationFile(resources []string) []byte {
 	var b strings.Builder
 	b.WriteString(proofKustomizationMarker + `: the content path's kustomization file, which a public write in mode commit needs
 # (agent-manager docs/organizations-commit-mode.md "The public path"). It lists the path's
-# files and directories and never public/. The part's next run removes it and writes it again.
+# YAML files, those of its plain subdirectories and its subdirectories that hold a
+# kustomization file, and never public/. The part's next run removes it and writes it again.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 `)
@@ -1150,7 +1215,6 @@ func (pub *organizationsPublic) toolsetResolves() (string, error) {
 	if env.IsError {
 		return "", fmt.Errorf("%s's call of %s under %s=%s was refused: %s", alice.Email, tool, toolsetHeader, selector, excerpt(envelopeText(env), 300))
 	}
-	until := time.Now()
 	after, err := pub.fixtureCalls()
 	if err != nil {
 		return "", err
@@ -1158,9 +1222,9 @@ func (pub *organizationsPublic) toolsetResolves() (string, error) {
 	if after <= before {
 		return "", fmt.Errorf("muster answered %s's call of %s, but the fixture recorded no %s call (%d before, %d after)", alice.Email, tool, proToolListIssues, before, after)
 	}
-	_, calls, err := waitMusterWindow(alice.Email, subject, since, until, false)
+	dispatched, err := waitMusterDispatches(alice.Email, subject, tool, since)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%s's call of %s under %s=%s reached the fixture, but %w", alice.Email, tool, toolsetHeader, selector, err)
 	}
 	// The twin: the organization namespace's server, which alice may not list.
 	privateSelector := serverSelector(tenantServerKey(nsB, organizationsPublicMCPServer))
@@ -1188,8 +1252,8 @@ func (pub *organizationsPublic) toolsetResolves() (string, error) {
 	} else if twin.IsError {
 		return "", fmt.Errorf("the twin: %s's call of %s under %s=%s was refused: %s", bob.Email, privateTool, toolsetHeader, privateSelector, excerpt(envelopeText(twin), 300))
 	}
-	return fmt.Sprintf("get_agent %s/%s answers toolset [%s]; under it %s's catalogue holds %s, its call reached the fixture (%d %s call(s)) and muster logged %d tools/call under %s's subject; under %s the call of %s is refused (%s) and answered for %s",
-		a, organizationsPublicToolsAgent, selector, alice.Email, tool, after, proToolListIssues, calls, alice.Email, privateSelector, privateTool, excerpt(envelopeText(refused), 160), bob.Email), nil
+	return fmt.Sprintf("get_agent %s/%s answers toolset [%s]; under it %s's catalogue holds %s, its call reached the fixture (%d %s call(s)) and muster logged %d dispatch(es) of it under %s's subject; under %s the call of %s is refused (%s) and answered for %s",
+		a, organizationsPublicToolsAgent, selector, alice.Email, tool, after, proToolListIssues, dispatched, alice.Email, privateSelector, privateTool, excerpt(envelopeText(refused), 160), bob.Email), nil
 }
 
 // agentCallsPublicServer: a turn on alice's agent of agentlab-a calls the
@@ -1252,7 +1316,7 @@ func (pub *organizationsPublic) agentCallsPublicServer() (string, error) {
 	if after <= before {
 		return "", fmt.Errorf("the turn on %s/%s answered %q, but the fixture recorded no %s call (%d before, %d after)", nsA, organizationsPublicToolsAgent, excerpt(reply, 120), proToolListIssues, before, after)
 	}
-	accepted, calls, err := waitMusterWindow(alice.Email, subject, since, until, true)
+	accepted, calls, err := waitMusterWindow(alice.Email, subject, since, until)
 	if err != nil {
 		return "", fmt.Errorf("the turn on %s/%s called %s, but %w", nsA, organizationsPublicToolsAgent, tool, err)
 	}
@@ -1303,13 +1367,14 @@ func logLineTime(line string) (time.Time, bool) {
 }
 
 // musterWindow is musterAttribution over the log lines stamped from since to
+// until, the agent's turn by this host's clock, with musterClockLead after
 // until: the person's accepted credentials and their tools/call requests in
 // a window that holds none of the calls the proof makes to muster as the
 // person before or after what it judges.
 func musterWindow(logs, email, subject string, since, until time.Time) (accepted, calls int) {
 	var kept []string
 	for _, line := range strings.Split(logs, "\n") {
-		if stamp, ok := logLineTime(line); ok && stamp.After(until) {
+		if stamp, ok := logLineTime(line); ok && stamp.After(until.Add(musterClockLead)) {
 			continue
 		}
 		kept = append(kept, line)
@@ -1318,10 +1383,38 @@ func musterWindow(logs, email, subject string, since, until time.Time) (accepted
 	return accepted, calls
 }
 
+// waitMusterDispatches reads muster's log until it carries a dispatch of the
+// tool that muster ran under the person's subject from since on, bounded,
+// and returns their number. The dispatch is the call's own record, found by
+// its tool rather than by a window's upper bound, so muster's clock running
+// ahead of this host's does not drop it, and the person's other calls just
+// before since do not count.
+func waitMusterDispatches(email, subject, tool string, since time.Time) (int, error) {
+	var ran []string
+	var readErr error
+	waitFor(klausGatewayMusterAttempt, pollInterval, func() bool {
+		logs, err := musterLogSince(since)
+		if err != nil {
+			readErr = err
+			return false
+		}
+		readErr = nil
+		ran = musterDispatchesIn(logs, since, subject, tool)
+		return len(ran) > 0
+	})
+	switch {
+	case readErr != nil:
+		return 0, readErr
+	case len(ran) == 0:
+		return 0, fmt.Errorf("muster's log from %s carries no dispatch of %s that ran under %s's subject %.8s…", since.UTC().Format(time.RFC3339Nano), tool, email, subject)
+	}
+	return len(ran), nil
+}
+
 // waitMusterWindow reads muster's log until musterWindow counts a tools/call
-// request under the subject, and with wantAccepted an accepted credential of
-// the person too, bounded; it returns both counts.
-func waitMusterWindow(email, subject string, since, until time.Time, wantAccepted bool) (accepted, calls int, err error) {
+// request under the subject and an accepted credential of the person,
+// bounded; it returns both counts.
+func waitMusterWindow(email, subject string, since, until time.Time) (accepted, calls int, err error) {
 	var readErr error
 	waitFor(klausGatewayMusterAttempt, pollInterval, func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -1333,15 +1426,15 @@ func waitMusterWindow(email, subject string, since, until time.Time, wantAccepte
 		}
 		readErr = nil
 		accepted, calls = musterWindow(logs, email, subject, since, until)
-		return calls > 0 && (accepted > 0 || !wantAccepted)
+		return calls > 0 && accepted > 0
 	})
-	window := since.UTC().Format(time.RFC3339Nano) + " to " + until.UTC().Format(time.RFC3339Nano)
+	window := since.UTC().Format(time.RFC3339Nano) + " to " + until.Add(musterClockLead).UTC().Format(time.RFC3339Nano)
 	switch {
 	case readErr != nil:
 		return 0, 0, fmt.Errorf("muster's log: %w", readErr)
 	case calls == 0:
 		return accepted, 0, fmt.Errorf("muster's log from %s carries no tools/call request under %s's subject %.8s…", window, email, subject)
-	case wantAccepted && accepted == 0:
+	case accepted == 0:
 		return 0, calls, fmt.Errorf("muster's log from %s carries no %s record for %s and no %s record for subject %.8s…: the calls rode neither the person's id_token nor an actor bound to them", window, musterTokenAccepted, email, musterActorBearerAccepted, subject)
 	}
 	return accepted, calls, nil
@@ -1453,9 +1546,6 @@ func (pub *organizationsPublic) commitRefusedWithoutKustomization() (string, err
 		if removed, err = mergeRepoChange(c.repo, c.base, file, nil, "chore: remove agentlab-b's kustomization of agentlab organizations-test --part public"); err != nil {
 			return "", err
 		}
-		if entries, err = repoDirectory(c.repo, c.base, c.content); err != nil {
-			return "", err
-		}
 	}
 	env, _, closePR, err := pub.publicCommitWrite()
 	defer closePR()
@@ -1476,15 +1566,20 @@ func (pub *organizationsPublic) commitRefusedWithoutKustomization() (string, err
 		return "", fmt.Errorf("HelmRelease %s/%s after the refused write: live %v (%v)", publicB, organizationsPublicCommitAgent, live, err)
 	}
 	file := path.Join(c.content, kustomizationFiles[0])
-	kustomization := contentKustomizationFile(entries)
-	step("Adding %s to %s@%s through a pull request merged with this host's gh login: the path's files and directories, not %s/", file, c.repo, c.base, publicSpaceValue)
-	added, err := mergeRepoChange(c.repo, c.base, file, kustomization, "chore: add agentlab-b's kustomization for agentlab organizations-test --part public")
+	resources, err := contentResources(func(dir string) ([]repoEntry, error) {
+		return repoDirectory(c.repo, c.base, path.Join(c.content, dir))
+	})
+	if err != nil {
+		return "", fmt.Errorf("reading %s of %s@%s for its kustomization: %w", c.content, c.repo, c.base, err)
+	}
+	step("Adding %s to %s@%s through a pull request merged with this host's gh login: the path's YAML files, those of its plain subdirectories and its subdirectories with a kustomization file, not %s/", file, c.repo, c.base, publicSpaceValue)
+	added, err := mergeRepoChange(c.repo, c.base, file, contentKustomizationFile(resources), "chore: add agentlab-b's kustomization for agentlab organizations-test --part public")
 	if err != nil {
 		return "", err
 	}
 	c.kustomization = kustomizationFiles[0]
 	detail := fmt.Sprintf("without a kustomization file in %s of %s@%s, %s's create_agent %s with public: true in mode commit is refused (%s), no pull request, nothing live; then the merged %s added %s (%d resource(s), not %s)",
-		c.content, c.repo, c.base, p.admin.Email, organizationsPublicCommitAgent, excerpt(refusal, 160), added, file, strings.Count(string(kustomization), "\n  - "), publicSpaceValue)
+		c.content, c.repo, c.base, p.admin.Email, organizationsPublicCommitAgent, excerpt(refusal, 160), added, file, len(resources), publicSpaceValue)
 	if removed != "" {
 		detail = fmt.Sprintf("an earlier run's %s removed by %s; %s", file, removed, detail)
 	}
@@ -1602,8 +1697,9 @@ func repoDirectory(repo, ref, dir string) ([]repoEntry, error) {
 
 // mergeRepoChange writes file (content), or deletes it (nil), on base of
 // repo through a pull request that the person opens and merges with their gh
-// login, as the credentials part merges its own; it returns the pull
-// request's URL. A branch or pull request left by a failed step is removed.
+// login, as the credentials part merges its own, also where the base
+// requires a merge queue; it returns the pull request's URL once it is
+// merged. A branch or pull request left by a failed step is removed.
 func mergeRepoChange(repo, base, file string, content []byte, title string) (string, error) {
 	branch := "agentlab/organizations-public-" + randomSuffix()
 	sha, err := personGH("api", "repos/"+repo+"/git/ref/heads/"+base, "--jq", ".object.sha")
@@ -1644,11 +1740,50 @@ func mergeRepoChange(repo, base, file string, content []byte, title string) (str
 		"--body", "Test setup of `agentlab organizations-test --part public`: "+file+"."); err != nil {
 		return "", err
 	}
-	if _, err := personGH("pr", "merge", pullRequest, "--repo", repo, "--squash", "--delete-branch"); err != nil {
+	// mergeAsPerson merges without --delete-branch: the part deletes the
+	// branch itself once the pull request is merged.
+	if err := mergeAsPerson(repo, pullRequest); err != nil {
 		return "", err
 	}
 	merged = true
+	// A repository that deletes head branches on merge has removed it already.
+	if _, err := personGH("api", "-X", "DELETE", "repos/"+repo+"/git/refs/heads/"+branch); err != nil && !strings.Contains(err.Error(), "Reference does not exist") {
+		note("cleanup: the branch %s of %s: %v", branch, repo, err)
+	}
 	return pullRequest, nil
+}
+
+// mergeAsPerson squash-merges the pull request (its URL or number) of repo
+// with the person's gh login and returns once it reads MERGED. It passes no
+// --delete-branch: where the base requires a merge queue, gh refuses that
+// flag, and its merge only queues the pull request (waitPullRequestMerged).
+func mergeAsPerson(repo, pullRequest string) error {
+	if _, err := personGH("pr", "merge", pullRequest, "--repo", repo, "--squash"); err != nil {
+		return err
+	}
+	return waitPullRequestMerged(repo, pullRequest)
+}
+
+// waitPullRequestMerged waits until the pull request reads MERGED, bounded
+// by proofMergeWait: at once after a direct merge, and once the queue has
+// merged it where the base requires a merge queue. One that reads CLOSED
+// fails at once.
+func waitPullRequestMerged(repo, pullRequest string) error {
+	var state string
+	var readErr error
+	waitFor(int(proofMergeWait/proofMergePoll), proofMergePoll, func() bool {
+		state, readErr = personGH("pr", "view", pullRequest, "--repo", repo, "--json", "state", "--jq", ".state")
+		return readErr == nil && (state == prStateMerged || state == prStateClosed)
+	})
+	switch {
+	case readErr != nil:
+		return fmt.Errorf("the state of %s after its merge: %w", pullRequest, readErr)
+	case state == prStateClosed:
+		return fmt.Errorf("%s was closed without a merge: a merge queue removes a pull request whose checks fail", pullRequest)
+	case state != prStateMerged:
+		return fmt.Errorf("%s still reads %s %s after its merge: a merge queue merges it only once its checks pass", pullRequest, state, proofMergeWait)
+	}
+	return nil
 }
 
 // repoFile reads a repository's file at ref with the person's gh login.

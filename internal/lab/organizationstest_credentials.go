@@ -1473,7 +1473,10 @@ func (p *credentialsProof) fluxApplied() (string, error) {
 		return "", fmt.Errorf("the Kustomization %s/%s decrypts with %q from %q, want sops from %s", fluxNS, p.namespace, provider, secretRef, decryption)
 	}
 	step("%s merges %s as themselves", p.admin.Email, c.PullRequest)
-	if _, err := personGH("pr", "merge", strconv.Itoa(c.Number), "--repo", c.Repository, "--squash"); err != nil {
+	// Where the base requires a merge queue, gh's merge only queues the pull
+	// request: its merge commit exists once it reads MERGED. Until then the
+	// cleanup closes it.
+	if err := mergeAsPerson(c.Repository, strconv.Itoa(c.Number)); err != nil {
 		return "", err
 	}
 	p.merged = true
@@ -1512,7 +1515,11 @@ func (p *credentialsProof) fluxApplied() (string, error) {
 
 // tenantSignInCheck is the tenant namespace's MCP server sign-in, skipped
 // while muster serves no organization namespace's MCPServers or refuses to
-// register itself with its own authorization server.
+// register itself with its own authorization server. On a chart whose muster
+// guards an organization's destinations (config.MusterOutboundChartFloor on)
+// it fails, naming the fix, while muster's outbound.privateHosts does not list
+// muster's own Service, where the fixture points, and muster's public host,
+// the fixture's issuer (HACKS.md U53).
 func (p *credentialsProof) tenantSignInCheck() organizationCheck {
 	c := organizationCheck{surface: surfaceMuster, boundary: "a sign-in an organization namespace's MCP server needs is elicited attributed to its <namespace>/<name> key"}
 	tenancy, err := readMusterTenancy()
@@ -1528,6 +1535,12 @@ func (p *credentialsProof) tenantSignInCheck() organizationCheck {
 	if problem := firstNonEmpty(tenancy.problem(nsLabels, organizationMCPServerLabels), tenancy.selfSignInProblem()); problem != "" {
 		c.skip = problem
 		return c
+	}
+	if p.cfg.MusterOutboundChart() {
+		if problem := firstNonEmpty(tenancy.privateHostProblem(musterServiceHost), tenancy.privateHostProblem(musterPublicHost(p.cfg))); problem != "" {
+			c.run = func() (string, error) { return "", errors.New(problem) }
+			return c
+		}
 	}
 	c.run = p.tenantSignIn
 	return c

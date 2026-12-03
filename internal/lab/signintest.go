@@ -387,12 +387,13 @@ func (p *signInProof) fixtureCallsSince(since time.Time) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fixtureCallsIn(logs, since, identity.subject), nil
+	return musterDispatchesIn(logs, since, identity.subject, signInTestTool), nil
 }
 
-// fixtureCallsIn lists, from the instant on, the subject's dispatches of the
-// fixture's tool that muster ran: a refused or declined call logs none.
-func fixtureCallsIn(logs string, since time.Time, subject string) []string {
+// musterDispatchesIn lists, from the instant on, the subject's dispatches of
+// the tool (its name as muster exposes it) that muster ran, by their stamps:
+// a refused or declined call logs none.
+func musterDispatchesIn(logs string, since time.Time, subject, tool string) []string {
 	var ran []string
 	for _, line := range strings.Split(logs, "\n") {
 		var entry struct {
@@ -406,7 +407,7 @@ func fixtureCallsIn(logs string, since time.Time, subject string) []string {
 		if start < 0 || json.Unmarshal([]byte(line[start:]), &entry) != nil || entry.Time.Before(since) {
 			continue
 		}
-		if entry.Msg == "tool dispatched" && entry.Tool == signInTestTool && entry.Outcome == "ok" && subjectMatches(entry.Subject, subject) {
+		if entry.Msg == "tool dispatched" && entry.Tool == tool && entry.Outcome == "ok" && subjectMatches(entry.Subject, subject) {
 			ran = append(ran, entry.Time.UTC().Format(time.RFC3339Nano))
 		}
 	}

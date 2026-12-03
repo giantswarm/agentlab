@@ -15,25 +15,34 @@ import (
 	"github.com/giantswarm/agentlab/internal/config"
 )
 
-// The move's checks run on agent-manager from 4.2.0-rc.9, which has
-// move_agent, and on a build whose tag cannot tell; below it they are a skip
-// that names the release they need.
+// The move's checks run where muster lists agent-manager's move_agent and
+// are a skip where it does not, whatever agent-manager's image tag says: a
+// digest only or a local tag without the tool skips too. The skip names the
+// image and the release the move needs.
 func TestMoveSkip(t *testing.T) {
-	const manager = "gsoci.azurecr.io/giantswarm/agent-manager:"
-	for image, skipped := range map[string]bool{
-		manager + "4.2.0-rc.9": false,
-		manager + "4.2.0":      false,
-		manager + "4.2.0-r1a2b3c4dt20261201120000h1234567": false,
-		"localhost/agent-manager:dev":                      false,
-		manager + "4.2.0-rc.8":                             true,
-		manager + "4.1.6":                                  true,
+	const manager = "gsoci.azurecr.io/giantswarm/agent-manager"
+	for name, tc := range map[string]struct {
+		image           string
+		listed, skipped bool
+	}{
+		"a release with the tool":          {image: manager + ":4.2.0-rc.9", listed: true},
+		"a local tag with the tool":        {image: "localhost/agent-manager:dev", listed: true},
+		"a digest only with the tool":      {image: manager + "@sha256:0f1e2d3c", listed: true},
+		"a digest only without the tool":   {image: manager + "@sha256:0f1e2d3c", skipped: true},
+		"a local tag without the tool":     {image: "localhost/agent-manager:dev", skipped: true},
+		"a dev build without the tool":     {image: manager + ":4.2.0-r1a2b3c4dt20261201120000h1234567", skipped: true},
+		"a release before the move":        {image: manager + ":4.2.0-rc.8", skipped: true},
+		"a stable release before the move": {image: manager + ":4.1.6", skipped: true},
 	} {
-		skip := moveSkip(image)
-		if (skip != "") != skipped {
-			t.Errorf("%s: skip %q, want one %v", image, skip, skipped)
+		skip := moveSkip(tc.image, tc.listed)
+		if (skip != "") != tc.skipped {
+			t.Errorf("%s: skip %q, want one %v", name, skip, tc.skipped)
+			continue
 		}
-		if skipped && !strings.Contains(skip, OrganizationPublicMoveFloor) {
-			t.Errorf("%s: the skip does not name %s: %q", image, OrganizationPublicMoveFloor, skip)
+		for _, want := range []string{tc.image, OrganizationPublicMoveFloor} {
+			if tc.skipped && !strings.Contains(skip, want) {
+				t.Errorf("%s: the skip does not name %s: %q", name, want, skip)
+			}
 		}
 	}
 }
