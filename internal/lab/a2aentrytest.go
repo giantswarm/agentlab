@@ -129,7 +129,7 @@ func A2AEntryTest(cfg *config.Config, opts A2AEntryTestOptions) error {
 	}{
 		{"render refusals", "giantswarm-platform-manager refuses an application name with @ (the name is the application's email at kagent)", p.renderRefusals},
 		{"cards", "The Agent Cards: the root card without a token names both issuers; an agent's card with a token, without one, for an unknown agent and organization", p.cards},
-		{"refusals", "Tokens the edge refuses: none, the wrong audience, a client the entry does not accept, a ServiceAccount's", p.refusals},
+		{"refusals", "Tokens the edge refuses: none, the wrong audience, a client the entry does not accept, a ServiceAccount's; and Dex refuses client_credentials to a client that does not list it and a token exchange through a connector the client is not allowed", p.refusals},
 		{"turns", "Both issuers end to end: SendMessage, GetTask and a streamed turn, each with one tool call through muster", p.turns},
 		{"request metadata", "Request metadata reaches the MCP server's tools/call and nothing else; the next request inherits none; MCP's reserved prefixes are refused", p.metadata},
 		{"follow-ups", "The same messageId is one conversation; a follow-up continues by contextId and by taskId; a contextId that is not the task's is refused", p.followUps},
@@ -739,6 +739,16 @@ func (p *a2aEntryProof) refusals() {
 	if p.check(err == nil, "a token of the outside issuer through a client the entry does not accept: %v", err); err == nil {
 		r = p.rpc(other, "/a2a", "GetTask", getTask)
 		p.check(r.status == http.StatusForbidden, "a client the entry does not accept (outside issuer): %s, want HTTP 403", r)
+	}
+	// Dex's per-client grants and connectors: the exchange client lists only
+	// token exchange, through the A2A connectors only.
+	_, err = p.tokenRequest(p.cfg.Issuer()+"/token", a2aEntryExchangeClient, a2aEntryExchangeSecret,
+		url.Values{grantTypeParam: {"client_credentials"}, consentScopeParam: {"openid"}}, "id_token")
+	p.check(err != nil && strings.Contains(err.Error(), "unauthorized_client"), "client_credentials from a client that does not list it: %v, want unauthorized_client", err)
+	subject, err := p.appToken(mustApp(a2aEntryLabApps, a2aEntryAppID), true)
+	if p.check(err == nil, "a2a-app's token for the exchange refusal: %v", err); err == nil {
+		_, err = p.platformToken(subject, gpmStaffConnector)
+		p.check(err != nil && strings.Contains(err.Error(), "HTTP 400"), "a token exchange through a connector the client is not allowed: %v, want HTTP 400", err)
 	}
 	sa, err := serviceAccountToken(platformNamespace, "default")
 	if p.check(err == nil, "a ServiceAccount token: %v", err); err == nil {
