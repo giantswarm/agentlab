@@ -182,20 +182,23 @@ const dexLocalhostAnnotation = "agentlab.giantswarm.io/dex-localhost"
 // in its variable spelling (flagVariable: `--dex-issuer-url` is
 // DEX_ISSUER_URL) — through which the platform's OAuth resource servers are
 // told the issuer they dial for OIDC discovery and the JWKS: the managers'
-// `--dex-issuer-url`, the mcp-oauth servers' DEX_ISSUER_URL (mcp-kubernetes,
-// mcp-prometheus), oauth2-proxy's OIDC_ISSUER_URL (the kagent UI). A variable
+// `--dex-issuer-url`, the mcp-oauth servers' DEX_ISSUER_URL (mcp-prometheus)
+// and OAUTH_DEX_ISSUER_URL (the servers on mcp-oauth's oauthconfig,
+// mcp-kubernetes), oauth2-proxy's OIDC_ISSUER_URL (the kagent UI). A variable
 // that carries the address as an identity only — the authorization server a
 // resource server names in its RFC 9728 metadata and keys grants by
 // (OAUTH_AUTHORIZATION_SERVER), an issuer a token is checked against — is
 // never dialed and selects nothing, whatever its value.
-var dexDialNames = []string{dexIssuerURLVar, oidcIssuerURLVar}
+var dexDialNames = []string{dexIssuerURLVar, oauthDexIssuerURLVar, oidcIssuerURLVar}
 
 // dexIssuerURLVar is the mcp-oauth resource servers' issuer variable, and
-// the managers' `--dex-issuer-url` in its variable spelling; oidcIssuerURLVar
-// is oauth2-proxy's.
+// the managers' `--dex-issuer-url` in its variable spelling;
+// oauthDexIssuerURLVar is the issuer variable of mcp-oauth's oauthconfig;
+// oidcIssuerURLVar is oauth2-proxy's.
 const (
-	dexIssuerURLVar  = "DEX_ISSUER_URL"
-	oidcIssuerURLVar = "OIDC_ISSUER_URL"
+	dexIssuerURLVar      = "DEX_ISSUER_URL"
+	oauthDexIssuerURLVar = "OAUTH_DEX_ISSUER_URL"
+	oidcIssuerURLVar     = "OIDC_ISSUER_URL"
 )
 
 // dexLocalhostTarget is one Deployment the sidecar rule selected and the key
