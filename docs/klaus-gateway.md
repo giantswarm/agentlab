@@ -332,11 +332,11 @@ API is the existing fake. OBO link records use the lab person's real Dex token i
 
 The proof sends the same signed Slack event to both processes and checks it creates one controller task. A
 `stop` through the other process must leave that real task canceled. After a graceful owner exit, the live
-replica must deliver the same task without a reply. The crash case waits for a persisted partial-delivery
-checkpoint, sends SIGKILL to the owner, and keeps the survivor's controller connection unavailable until the
-controller reports the task completed. Reconnecting must deliver that completed task, preserve its posted
-prefix exactly once and clear the routing row's pending TaskID. The controller task count must show no new
-task created by either handoff.
+replica must deliver that task's output without a new user message. The crash case waits for a persisted
+partial-delivery checkpoint, sends SIGKILL to the owner, and keeps the survivor's controller connection
+unavailable until the controller reports the task completed. Reconnecting must deliver that task's result,
+preserve its posted prefix exactly once and clear TaskID from the routing row after delivery is acknowledged.
+Each handoff must preserve the exact set of controller task IDs recorded immediately before it.
 
 Agent/template names, Slack channel/user, routing prefix, container and ports belong to this run. Cleanup
 removes only those fixtures and Sessions, so it does not use the full proof's shared fixture names. `--run-dir`

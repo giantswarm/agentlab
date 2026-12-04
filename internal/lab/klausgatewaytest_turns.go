@@ -3,7 +3,9 @@ package lab
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -30,10 +32,10 @@ const (
 
 func klausGatewayTurnsTest(configuration *config.Config, user *config.User, options KlausGatewayTestOptions) error {
 	if options.GatewayBinary == "" {
-		return fmt.Errorf("--part turns requires --gateway-binary: the proof kills and restarts a native gateway process")
+		return errors.New("--part turns requires --gateway-binary: the proof kills and restarts a native gateway process")
 	}
 	if options.RefusalOnly {
-		return fmt.Errorf("--part turns and --refusal-only select different proofs")
+		return errors.New("--part turns and --refusal-only select different proofs")
 	}
 	port := options.Port
 	options = options.withDefaults()
@@ -56,7 +58,7 @@ func klausGatewayTurnsTest(configuration *config.Config, user *config.User, opti
 		}
 	}
 	if options.Port == 0 {
-		return fmt.Errorf("no free port block for two gateways")
+		return errors.New("no free port block for two gateways")
 	}
 	if err := portsFree(options.Port, options.Port+1, options.Port+4, options.Port+5); err != nil {
 		return err
@@ -190,12 +192,11 @@ func klausGatewayTurnsTest(configuration *config.Config, user *config.User, opti
 	}
 	step("Two real gateways share %s and Session %s; duplicate the same signed Slack event to both", valkeyURL, session.GetId())
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
-	beforeTasks, err := controller.taskIDs(ctx, session)
+	beforeTaskIDs, err := controller.taskIDs(ctx, session)
 	cancel()
 	if err != nil {
 		return err
 	}
-	baselineTaskCount := len(beforeTasks)
 	before := len(fake.thread(channelID, thread.ts))
 	messageTS := fake.nextTS()
 	event := map[string]any{fieldTypeKey: "app_mention", slackKeyUser: slackUserID, slackKeyChannel: channelID, slackKeyChanType: slackKeyChannel, slackKeyTS: messageTS, slackKeyEventTS: messageTS, slackKeyThreadTS: thread.ts, slackKeyText: "<@" + slackFakeBotUser + "> " + klausGatewayWordPrompt}
@@ -220,18 +221,18 @@ func klausGatewayTurnsTest(configuration *config.Config, user *config.User, opti
 		return err
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), kubeReadTimeout)
-	afterTasks, err := controller.taskIDs(ctx, session)
+	afterTaskIDs, err := controller.taskIDs(ctx, session)
 	cancel()
 	if err != nil {
 		return err
 	}
-	if len(afterTasks) != len(beforeTasks)+1 {
-		return fmt.Errorf("duplicate event created %d new controller tasks, wanted one", len(afterTasks)-len(beforeTasks))
+	if len(afterTaskIDs) != len(beforeTaskIDs)+1 {
+		return fmt.Errorf("duplicate event created %d new controller tasks, wanted one", len(afterTaskIDs)-len(beforeTaskIDs))
 	}
 	note("one new A2A task for the duplicate event")
 	step("Cancel a turn held by the owner process through the survivor process")
 	ctx, cancel = context.WithTimeout(context.Background(), kubeReadTimeout)
-	beforeTasks, err = controller.taskIDs(ctx, session)
+	beforeTaskIDs, err = controller.taskIDs(ctx, session)
 	cancel()
 	if err != nil {
 		return err
@@ -243,7 +244,7 @@ func klausGatewayTurnsTest(configuration *config.Config, user *config.User, opti
 	if _, err := other.reply(slackUserID, thread.ts, slackStopWord); err != nil {
 		return err
 	}
-	canceled, err := controller.waitCanceledTask(session, beforeTasks, klausGatewayCancelWait)
+	canceled, err := controller.waitCanceledTask(session, beforeTaskIDs, klausGatewayCancelWait)
 	if err != nil {
 		return err
 	}
@@ -255,17 +256,20 @@ func klausGatewayTurnsTest(configuration *config.Config, user *config.User, opti
 	}
 	note("real controller task %s is TASK_STATE_CANCELED", canceled)
 	step("Stop the owner process during a turn; the live survivor process delivers it without a reply")
-	beforeTasks, err = controllerTaskIDs(controller, session)
-	if err != nil {
-		return err
-	}
 	before, err = proof.longTurn(thread, turnsCrashPrompt, "graceful handoff")
 	if err != nil {
 		return err
 	}
-	gracefulTask, err := newControllerTask(controller, session, beforeTasks)
+	gracefulTask, err := recordedDeliveryTaskID(controller, session, turnsFixturePrefix+runID, routeKey)
 	if err != nil {
 		return err
+	}
+	gracefulTaskIDs, err := controllerTaskIDs(controller, session)
+	if err != nil {
+		return err
+	}
+	if !gracefulTaskIDs[a2a.TaskID(gracefulTask)] {
+		return fmt.Errorf("recorded task %s is absent from the Session task listing", gracefulTask)
 	}
 	if err := owner.stop(); err != nil {
 		return err
@@ -273,7 +277,10 @@ func klausGatewayTurnsTest(configuration *config.Config, user *config.User, opti
 	if _, err := awaitTakeover(proof, survivor, thread, before, gracefulTask); err != nil {
 		return err
 	}
-	if err := awaitRouteDelivered(turnsFixturePrefix+runID, routeKey); err != nil {
+	if err := awaitDeliveryAcknowledged(turnsFixturePrefix+runID, routeKey); err != nil {
+		return err
+	}
+	if err := checkControllerTaskIDsUnchanged(controller, session, gracefulTaskIDs); err != nil {
 		return err
 	}
 	if err := owner.start(); err != nil {
@@ -287,23 +294,26 @@ func klausGatewayTurnsTest(configuration *config.Config, user *config.User, opti
 	if err := survivor.start(); err != nil {
 		return err
 	}
-	beforeTasks, err = controllerTaskIDs(controller, session)
-	if err != nil {
-		return err
-	}
 	before, err = proof.longTurn(thread, turnsCrashPrompt, "crash handoff")
 	if err != nil {
 		return err
 	}
-	taskID, err := newControllerTask(controller, session, beforeTasks)
+	taskID, err := recordedDeliveryTaskID(controller, session, turnsFixturePrefix+runID, routeKey)
 	if err != nil {
 		return err
 	}
 	if !waitFor(20, 100*time.Millisecond, func() bool {
 		state, err := readTurnsRoute(turnsFixturePrefix+runID, routeKey)
-		return err == nil && state.TaskID == taskID && state.Delivered.TextLen > 0
+		return err == nil && state.TaskID == taskID && state.DeliveryProgress.TextLen > 0
 	}) {
 		return fmt.Errorf("task %s has no persisted partial-delivery checkpoint before crash", taskID)
+	}
+	crashTaskIDs, err := controllerTaskIDs(controller, session)
+	if err != nil {
+		return err
+	}
+	if !crashTaskIDs[a2a.TaskID(taskID)] {
+		return fmt.Errorf("recorded task %s is absent from the Session task listing", taskID)
 	}
 	if err := owner.cmd.Process.Kill(); err != nil {
 		return err
@@ -312,32 +322,28 @@ func klausGatewayTurnsTest(configuration *config.Config, user *config.User, opti
 	if err := owner.stop(); err != nil {
 		return err
 	}
-	var final a2a.TaskState
+	var lastTaskState a2a.TaskState
 	if !waitFor(int(klausGatewayTurnTimeout/slackPoll), slackPoll, func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 		defer cancel()
 		task, err := controller.getTask(ctx, session, a2a.TaskID(taskID))
 		if err == nil {
-			final = task.Status.State
+			lastTaskState = task.Status.State
 		}
-		return final == a2a.TaskStateCompleted
+		return lastTaskState == a2a.TaskStateCompleted
 	}) {
-		return fmt.Errorf("crashed process task %s did not complete at controller: %s", taskID, final)
+		return fmt.Errorf("crashed process task %s did not complete at controller: %s", taskID, lastTaskState)
 	}
 	note("task %s is TASK_STATE_COMPLETED while Slack delivery is still pending", taskID)
 	gate.setOpen(true)
 	if _, err := awaitTakeover(proof, survivor, thread, before, taskID); err != nil {
 		return err
 	}
-	if err := awaitRouteDelivered(turnsFixturePrefix+runID, routeKey); err != nil {
+	if err := awaitDeliveryAcknowledged(turnsFixturePrefix+runID, routeKey); err != nil {
 		return err
 	}
-	allTasks, err := controllerTaskIDs(controller, session)
-	if err != nil {
+	if err := checkControllerTaskIDsUnchanged(controller, session, crashTaskIDs); err != nil {
 		return err
-	}
-	if len(allTasks) != baselineTaskCount+4 {
-		return fmt.Errorf("duplicate event or handoff created extra tasks: %d beyond baseline, wanted four", len(allTasks)-baselineTaskCount)
 	}
 	step("PASS: duplicate delivery, cross-replica cancellation, graceful handoff and completed-task delivery after SIGKILL")
 	return nil
@@ -388,7 +394,7 @@ func startTurnsValkey(name string) (string, func(), error) {
 		return err == nil && strings.TrimSpace(out) == "PONG"
 	}) {
 		remove()
-		return "", func() {}, fmt.Errorf("valkey fixture did not answer PING")
+		return "", func() {}, errors.New("valkey fixture did not answer PING")
 	}
 	return address, remove, nil
 }
@@ -424,7 +430,7 @@ func awaitTakeover(proof *slackProof, survivor *gatewayProcess, thread *slackThr
 		return "", fmt.Errorf("surviving process did not deliver task in thread %s; log: %s", thread.ts, tailLines(survivor.logs(), 12))
 	}
 	if len(threadRecords(gatewayRecords(survivor.logs(), turnsTakeOverRecord), thread.ts)) == 0 {
-		return "", fmt.Errorf("surviving process recorded no lease takeover")
+		return "", errors.New("surviving process recorded no lease takeover")
 	}
 	_, answer := streamedSince(proof.fake.thread(proof.channel, thread.ts), before)
 	for _, word := range []string{"one", "two", "three", "four", "five"} {
@@ -449,27 +455,38 @@ func controllerTaskIDs(controller *kagentAPI, session *apiv1alpha1.Session) (map
 	return controller.taskIDs(ctx, session)
 }
 
-func newControllerTask(controller *kagentAPI, session *apiv1alpha1.Session, before map[a2a.TaskID]bool) (string, error) {
-	after, err := controllerTaskIDs(controller, session)
+func recordedDeliveryTaskID(controller *kagentAPI, session *apiv1alpha1.Session, container, routeKey string) (string, error) {
+	state, err := readTurnsRoute(container, routeKey)
 	if err != nil {
 		return "", err
 	}
-	var found string
-	for task := range after {
-		if !before[task] {
-			if found != "" {
-				return "", fmt.Errorf("more than one new controller task: %s and %s", found, task)
-			}
-			found = string(task)
-		}
+	if state.TaskID == "" {
+		return "", errors.New("thread has no pending task delivery")
 	}
-	if found == "" {
-		return "", fmt.Errorf("no new controller task")
+	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+	defer cancel()
+	task, err := controller.getTask(ctx, session, a2a.TaskID(state.TaskID))
+	if err != nil {
+		return "", err
 	}
-	return found, nil
+	if task == nil || string(task.ID) != state.TaskID {
+		return "", fmt.Errorf("controller did not return the recorded task %s", state.TaskID)
+	}
+	return state.TaskID, nil
 }
 
-func awaitRouteDelivered(container, key string) error {
+func checkControllerTaskIDsUnchanged(controller *kagentAPI, session *apiv1alpha1.Session, before map[a2a.TaskID]bool) error {
+	after, err := controllerTaskIDs(controller, session)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(before, after) {
+		return fmt.Errorf("handoff changed controller task IDs: before %v, after %v", before, after)
+	}
+	return nil
+}
+
+func awaitDeliveryAcknowledged(container, key string) error {
 	var lastError error
 	if waitFor(int(klausGatewayTurnTimeout/slackPoll), slackPoll, func() bool {
 		entry, err := readTurnsRoute(container, key)
@@ -477,7 +494,7 @@ func awaitRouteDelivered(container, key string) error {
 			lastError = err
 			return false
 		}
-		lastError = fmt.Errorf("task %s remains pending", entry.TaskID)
+		lastError = fmt.Errorf("delivery for task %s remains unacknowledged", entry.TaskID)
 		return entry.TaskID == ""
 	}) {
 		return nil
@@ -486,8 +503,8 @@ func awaitRouteDelivered(container, key string) error {
 }
 
 type turnsRoutingState struct {
-	TaskID    string `json:"task_id"`
-	Delivered struct {
+	TaskID           string `json:"task_id"`
+	DeliveryProgress struct {
 		TextLen int `json:"text_len"`
 	} `json:"delivered"`
 }
