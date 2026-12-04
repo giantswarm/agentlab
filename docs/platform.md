@@ -2033,8 +2033,9 @@ directly so it depends on no chart release resolving in the lab); and
    to five hundred in words) counts to five; the gateway is stopped (it
    records `task_left_running` and the thread gets the notice that the answer
    is posted when it is done) and started again while a loopback gate in
-   front of the edge refuses connections for 45 s. The restarted gateway's
-   resubscriptions fail while the gate is closed, and once it opens the
+   front of the edge refuses connections for 45 s. The gate counts the
+   connections it refuses, and at least one must be the restarted gateway's
+   (the proof reads its own gate, not the gateway's log); once it opens the
    thread gets the rest of the answer (`turn_resume`) with no reply from the
    person and no "reply in this thread" note. The host gateway always reaches
    the edge through that gate (`--gateway-port` + 3), under the edge's own

@@ -12,12 +12,13 @@ import (
 // gateway's reach for a while without touching the lab: open, it pipes every
 // connection to upstream unchanged (TLS passes through, the edge's hostname
 // stays the target's, since the lab's domain resolves to loopback); closed,
-// it refuses new connections by closing them at once. Connections already
-// piped are left alone.
+// it refuses new connections by closing them at once, and counts them.
+// Connections already piped are left alone.
 type tcpGate struct {
 	ln       net.Listener
 	upstream string
 	open     atomic.Bool
+	refused  atomic.Int64
 	wg       sync.WaitGroup
 }
 
@@ -37,6 +38,9 @@ func startTCPGate(listen, upstream string) (*tcpGate, error) {
 // setOpen opens or closes the gate for the connections that follow.
 func (g *tcpGate) setOpen(open bool) { g.open.Store(open) }
 
+// refusals is how many connections the gate has refused while closed.
+func (g *tcpGate) refusals() int64 { return g.refused.Load() }
+
 // stop closes the listener and waits for the accept loop; piped connections
 // end with their peers.
 func (g *tcpGate) stop() {
@@ -52,6 +56,7 @@ func (g *tcpGate) serve() {
 			return
 		}
 		if !g.open.Load() {
+			g.refused.Add(1)
 			_ = conn.Close()
 			continue
 		}
