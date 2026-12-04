@@ -67,7 +67,10 @@ itself, which is exactly right for a single-cluster lab, so the
 Deployments/Clusters metrics show real numbers. Note the endpoint is
 unauthenticated read-only PromQL on the (localhost-only) lab edge: a real MC
 fronts it with an auth gateway validating the Bearer token, plain Prometheus
-ignores it — wider than muster's OAuth, accepted for the lab.
+ignores it — wider than muster's OAuth, accepted for the lab. The route
+lives in the `monitoring` namespace; from agent-platform 4.194.0-rc.2 the
+edge admits routes only from listed namespaces, so the lab lists `monitoring`
+in `gatewayApi.gateway.routeNamespaces` on those releases.
 
 Prometheus serves under `/prometheus` itself (`routePrefix` and `externalUrl`
 in its values), so the one public path carries both the query API and the
