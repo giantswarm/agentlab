@@ -374,7 +374,10 @@ keys on the *names* the servers dial the issuer by (`--dex-issuer-url`,
 `DEX_ISSUER_URL`, `OIDC_ISSUER_URL`), not on any value carrying the address:
 a resource server that pins the lab Dex as the authorization server it names
 in its RFC 9728 metadata (`OAUTH_AUTHORIZATION_SERVER`) never dials it and had
-been flagged by platform-test as a server missing its sidecar (agentlab#210).
+been flagged by platform-test as a server missing its sidecar (agentlab#210). Since
+2026-12-04 the names include `OAUTH_DEX_ISSUER_URL`, the issuer variable of
+mcp-oauth's `oauthconfig`, which mcp-kubernetes renders from
+giantswarm/mcp-kubernetes#903 on.
 The annotation `agentlab.giantswarm.io/dex-localhost: "true"|"false"` on the
 Deployment or its pod template overrides the rule either way, and both
 commands name the key each target was selected by (`docs/platform.md`).

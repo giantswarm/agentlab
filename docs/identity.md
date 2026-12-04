@@ -273,7 +273,7 @@ nil.
 
 ## The Dex image
 
-The lab runs Giant Swarm's Dex fork, `gsoci.azurecr.io/giantswarm/dex/dex:2.46.1-gs.6`,
+The lab runs Giant Swarm's Dex fork, `gsoci.azurecr.io/giantswarm/dex/dex:2.46.1-gs.7`,
 the image dex-app runs on installations. Upstream Dex ignores a client's
 `grantTypes`, so on an upstream image every confidential client can use
 `client_credentials` once the server enables it, and `agentlab a2a-entry-test`'s

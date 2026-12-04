@@ -47,7 +47,7 @@ Two writers put the same two Flux objects there, and the proofs use both:
 - **agent-manager as the signed-in person** — the platform path. Backstage's
   create flow and every MCP client call `x_agent-manager_create_agent` through
   muster; agent-manager pins the skills (`list_skills` reports the head
-  commits; `update_agent` with `refreshSkills` re-pins), validates the values
+  commits; `update_agent_access` with `refreshSkills` re-pins), validates the values
   against the chart's `values.schema.json`, writes the HelmRelease (and the
   OCIRepository when the namespace has none) with the field manager
   `agent-manager` as the caller (`requestedBy`), and reads readiness back from
