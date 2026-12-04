@@ -329,7 +329,8 @@ func TestMissingImages(t *testing.T) {
 // The sidecar rule reads the platform's OAuth contract off the component
 // renders: a Deployment whose containers are told the lab Dex's localhost
 // address through a name they dial it by — the managers' --dex-issuer-url,
-// mcp-kubernetes' DEX_ISSUER_URL, oauth2-proxy's OIDC_ISSUER_URL — is a
+// DEX_ISSUER_URL, oauthconfig's OAUTH_DEX_ISSUER_URL, oauth2-proxy's
+// OIDC_ISSUER_URL — is a
 // target, keyed by that name as the Deployment spells it; one told the
 // address under another name only — the authorization-server identity a
 // resource server names in its metadata (OAUTH_AUTHORIZATION_SERVER) — is
@@ -391,6 +392,20 @@ spec:
       containers:
         - name: helper
           args: ["--nothing"]
+`,
+		// A server on mcp-oauth's oauthconfig is told it as OAUTH_DEX_ISSUER_URL.
+		"oauthconfig": `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oauthconfig-server
+spec:
+  template:
+    spec:
+      containers:
+        - name: server
+          env:
+            - name: OAUTH_DEX_ISSUER_URL
+              value: https://localhost:32000/dex
 `,
 		// oauth2-proxy (the kagent UI) is told the issuer in a variable its
 		// argument expands.
@@ -500,6 +515,7 @@ spec:
 		clusterManager:         {{clusterManager, dexIssuerURLFlag}},
 		componentMCPKubernetes: {{componentMCPKubernetes, dexIssuerURLVar}},
 		componentKagent:        {{"kagent-oauth2-proxy", oidcIssuerURLVar}},
+		"oauthconfig":          {{"oauthconfig-server", oauthDexIssuerURLVar}},
 		optedIn:                {{optedIn, dexLocalhostAnnotation + "=true"}},
 		"scalar-first":         {{"after-scalar", dexIssuerURLVar}},
 	}
