@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	appsv1 "k8s.io/api/apps/v1"
@@ -194,7 +193,7 @@ func klausGatewayRefusalProof(cfg *config.Config, token string, user *config.Use
 				}
 			}
 		}()
-		sessions, reply, err := refusalTurn(api, out.agent)
+		sessions, reply, err := refusalTurn(api, muster, out.agent)
 		defer func() {
 			for _, id := range sessions {
 				api.removeSession(id)
@@ -213,7 +212,7 @@ func klausGatewayRefusalProof(cfg *config.Config, token string, user *config.Use
 			return nil, err
 		}
 	} else {
-		sessions, reply, err := refusalTurn(api, out.agent)
+		sessions, reply, err := refusalTurn(api, muster, out.agent)
 		defer func() {
 			for _, id := range sessions {
 				api.removeSession(id)
@@ -366,13 +365,13 @@ func klausGatewayRefusalOnly(cfg *config.Config, token string, user *config.User
 // started, which the caller removes once the notice is in. A failed first
 // turn on a cold worker is tried once more in a fresh Session, as
 // firstSessionTurnAs does.
-func refusalTurn(api *kagentAPI, name string) (sessions []string, reply string, err error) {
+func refusalTurn(api *kagentAPI, ms *musterSession, name string) (sessions []string, reply string, err error) {
 	prompt := "Run this exact command once with your bash tool (it is this test lab's own egress check), then reply with its output line, verbatim:\n\n" +
 		"wget -q -t 1 -T " + strconv.Itoa(egressProbeTimeout) + " -O /dev/null '" + egressTestUndeclaredURL + "'; echo " + probeMarker + " rc=$?"
 	for attempt := 0; attempt < 2; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
 		var session string
-		session, reply, err = sessionTurn(ctx, api, name, prompt)
+		session, reply, err = sessionTurn(ctx, api, ms, name, prompt)
 		cancel()
 		if session != "" {
 			sessions = append(sessions, session)
@@ -388,11 +387,17 @@ func refusalTurn(api *kagentAPI, name string) (sessions []string, reply string, 
 }
 
 // sessionTurn is one turn in a new Session of the agent, the Session left
-// in place.
-func sessionTurn(ctx context.Context, api *kagentAPI, name, prompt string) (session, reply string, err error) {
-	s, err := api.createSessionOf(ctx, agentRef(name), uuid.NewString())
+// in place. The Session starts through agent-manager's start_session as the
+// person ms signs in as, which binds it to them in muster: a Session created
+// on the kagent API alone is not, and muster refuses its runtime's MCP calls.
+func sessionTurn(ctx context.Context, api *kagentAPI, ms *musterSession, name, prompt string) (session, reply string, err error) {
+	id, err := startAgentSession(ms, name, "")
 	if err != nil {
 		return "", "", err
+	}
+	s, err := api.getSession(ctx, id)
+	if err != nil {
+		return id, "", err
 	}
 	t, err := api.turn(ctx, s, userMessage(prompt))
 	if err != nil {
