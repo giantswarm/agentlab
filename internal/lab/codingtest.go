@@ -72,7 +72,7 @@ import (
 //  9. Usage: the resumed turn's task status carries its usage.
 // 10. A share of the Session refused: a colleague's turn in a coding agent's
 //     Session would run under code the first sender's turns left.
-// 11. The empty selection: update_agent with the example package's selection
+// 11. The empty selection: update_agent_access with the example package's selection
 //     empty, the agent Ready on a new revision, a new Session's agent
 //     without its skill.
 // 12. On codex without --model-config, the model: every model call of the
@@ -714,7 +714,7 @@ func (p *codingProof) run() error {
 	}
 
 	if p.runs("empty selection") {
-		p.stages.begin("empty selection", "%supdate_agent with %s's skill selection empty: the agent Ready on the new revision, a new Session's agent has none of its skills", agentManagerToolPrefix, pluginExampleURL)
+		p.stages.begin("empty selection", "%supdate_agent_access with %s's skill selection empty: the agent Ready on the new revision, a new Session's agent has none of its skills", agentManagerToolPrefix, pluginExampleURL)
 		if err := p.proveEmptySelection(ctx); err != nil {
 			return err
 		}
