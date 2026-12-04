@@ -323,6 +323,26 @@ round: both pods present the same refresh token, muster revokes the family,
 and at least one pod answers with the Sign in button. That failure is the
 bug the part exists to show; there is no version gate.
 
+## Shared routing store and delivery
+
+`agentlab --lab <lab> klaus-gateway-test --part turns --gateway-binary <local-build>` runs two native gateway
+processes against the real lab controller over A2A v1/gRPC. A pinned Valkey container shares their routing,
+delivery checkpoints and leases; its published port is loopback-only, with 96 MiB and half a CPU. The Slack Web
+API is the existing fake. OBO link records use the lab person's real Dex token in separate local stores.
+
+The proof sends the same signed Slack event to both processes and checks it creates one controller task. A
+`stop` through the other process must leave that real task canceled. After a graceful owner exit, the live
+replica must deliver the same task without a reply. The crash case waits for a persisted partial-delivery
+checkpoint, sends SIGKILL to the owner, and keeps the survivor's controller connection unavailable until the
+controller reports the task completed. Reconnecting must deliver that completed task, preserve its posted
+prefix exactly once and clear the routing row's pending TaskID. The controller task count must show no new
+task created by either handoff.
+
+Agent/template names, Slack channel/user, routing prefix, container and ports belong to this run. Cleanup
+removes only those fixtures and Sessions, so it does not use the full proof's shared fixture names. `--run-dir`
+keeps the gateway logs and stores for diagnosis. This part needs a native gateway binary supporting shared
+Valkey routing and does not change the in-cluster gateway Deployment, the lab's Valkey or its link Secret.
+
 ## What the lab cannot prove
 
 **A refresh in the main proof.** Steps 7 to 9 link the person the way a
