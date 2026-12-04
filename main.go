@@ -2642,15 +2642,27 @@ func klausGatewayTestCmd() *cobra.Command {
 		Short: "Headless Swarmgeist proof (kagent API v2) through the Slack adapter: klaus-gateway runs on the host against the lab's edge (A2A v1 over gRPC, TLS with the lab CA, JWT at the edge) with a fake Slack Web API, signed Events API messages and Block Kit clicks, the user linked by a record in its OBO link store that carries the user's Dex id_token — `@bot agents` lists the Agent (one on a Harness that does not exist hidden there and in the picker its Select button opens, and refused), an unlinked person is asked to sign in, one branded turn attributed to the person at muster, Approve and Deny on the approval card, `stop` cancelled server-side, a restart on the stores that keeps the thread → Session mapping, a restart mid-turn with the edge out of reach for 45 s whose answer is still posted, a restart mid-sign-in that replays the parked message and one mid-approval whose Approve resumes the paused task; with platform.klausGateway on, the meta chart's in-cluster component too — the Role scoped to the OBO link Secret, two links seeded through the store package, the pod deleted and its replacement Ready with the same links, one Slack turn through the pod",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := loadProofLab()
+			var configuration *config.Config
+			var err error
+			if opts.Part == lab.KlausGatewayPartTurns {
+				configuration, err = loadConfig()
+				if err == nil {
+					err = lab.RefuseUndrivenLab(configuration)
+				}
+				if err == nil {
+					_, err = lab.NoteChartUnderTest(configuration)
+				}
+			} else {
+				configuration, err = loadProofLab()
+			}
 			if err != nil {
 				return err
 			}
-			email := cfg.AdminUser().Email
+			email := configuration.AdminUser().Email
 			if len(args) == 1 {
 				email = args[0]
 			}
-			return lab.KlausGatewayTest(cfg, email, opts)
+			return lab.KlausGatewayTest(configuration, email, opts)
 		},
 	}
 	cmd.Flags().StringVar(&opts.GatewayImage, "gateway-image", "", "the klaus-gateway image to run on the host network (default: the release the lab's meta chart runs as its klaus-gateway component; a 0.x image is the documented negative: it cannot speak A2A v1 over gRPC)")
@@ -2661,7 +2673,8 @@ func klausGatewayTestCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.ModelConfig, "model-config", "", "the kagent ModelConfig the fixture runs on (default: the kagent namespace's default, as agent-manager reports it)")
 	cmd.Flags().DurationVar(&opts.ReadyTimeout, "ready-timeout", 0, "how long the fixture's golden boot may take to reach Ready on the Harness (default 10m)")
 	cmd.Flags().StringVar(&opts.RunDir, "run-dir", "", "directory for the gateway's stores, keys and log, kept afterwards (default: a temporary directory, removed)")
-	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part instead of the proof: "+lab.KlausGatewayPartSignIn+" (an agent whose toolset is the OAuth fixture pauses at input-required on muster's sign-in link; on Slack Not now, a typed `no` and `stop` decline it without the call, each conversation going on; the portal's answer first makes Slack's late Not now send nothing; Slack first, the agent asking again in the same task, makes the portal's late answer a 409; the click on Sign in resumes the task with accept and the sign-in from the link, unchanged, completes on muster's page only once the task has left input-required and its retry has waited --hold in muster's sign-in wait, so the call runs once in the same task; needs backstage) or "+lab.KlausGatewayPartRefresh+" (the component signs the person in for real through muster and Dex, runs at two replicas sharing the Secret link store, and both refresh the person's expired link at the same instant for several rounds: every pod still answers the person signed in, the refresh token rotates each round and muster records no refresh token reuse; needs platform.klausGateway)")
+	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part instead of the proof: "+lab.KlausGatewayPartSignIn+" (an agent whose toolset is the OAuth fixture pauses at input-required on muster's sign-in link; on Slack Not now, a typed no and stop decline it without the call, each conversation going on; the portal's answer first makes Slack's late Not now send nothing; Slack first, the agent asking again in the same task, makes the portal's late answer a 409; the click on Sign in resumes the task with accept and the sign-in from the link, unchanged, completes on muster's page only once the task has left input-required and its retry has waited --hold in muster's sign-in wait, so the call runs once in the same task; needs backstage) or "+lab.KlausGatewayPartRefresh+" (the component signs the person in for real through muster and Dex, runs at two replicas sharing the Secret link store, and both refresh the person's expired link at the same instant for several rounds: every pod still answers the person signed in, the refresh token rotates each round and muster records no refresh token reuse; needs platform.klausGateway)")
+	cmd.Flags().Lookup("part").Usage += " or " + lab.KlausGatewayPartTurns + " (two native gateway processes sharing an isolated Valkey: duplicate Slack event, cancellation through the other replica, graceful handoff, and delivery after SIGKILL while the controller task has completed; requires --gateway-binary)"
 	cmd.Flags().DurationVar(&opts.Hold, "hold", 0, "with --part "+lab.KlausGatewayPartSignIn+": how long the Accepted stage keeps the runtime's retry parked in muster's sign-in wait before it completes the sign-in; longer than the Harness's MCP call timeout (30s by default on claude) proves the retry survives it (default 10s, at most 4m)")
 	cmd.Flags().BoolVar(&opts.RefusalOnly, "refusal-only", false, "run the component's egress refusal notice steps alone: the fake Slack, an agent that fetches an undeclared host, one direct message to its creator naming the host as plain text, then again with the Session deleted before the component's first read (needs platform.klausGateway)")
 	return cmd

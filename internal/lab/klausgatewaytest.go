@@ -221,9 +221,7 @@ type KlausGatewayTestOptions struct {
 	// RefusalOnly runs the component's egress refusal notice step alone
 	// (klausgatewaytest_refusal.go): no host gateway, no fixture.
 	RefusalOnly bool
-	// Part runs one part instead of the proof: KlausGatewayPartSignIn
-	// (klausgatewaytest_signin.go) or KlausGatewayPartRefresh
-	// (klausgatewaytest_refresh.go).
+	// Part selects the sign-in, refresh or shared-routing proof instead of the full proof.
 	Part string
 	// Hold is how long the Accepted stage of KlausGatewayPartSignIn keeps
 	// the runtime's retry parked in muster's sign-in wait before it completes
@@ -245,11 +243,14 @@ func KlausGatewayTest(cfg *config.Config, email string, opts KlausGatewayTestOpt
 	if user == nil {
 		return fmt.Errorf("no user %q in %s", email, config.File)
 	}
-	if opts.Part != "" && opts.Part != KlausGatewayPartSignIn && opts.Part != KlausGatewayPartRefresh {
-		return fmt.Errorf("--part %s: the parts are %s and %s", opts.Part, KlausGatewayPartSignIn, KlausGatewayPartRefresh)
+	if opts.Part != "" && opts.Part != KlausGatewayPartSignIn && opts.Part != KlausGatewayPartRefresh && opts.Part != KlausGatewayPartTurns {
+		return fmt.Errorf("--part %s: the parts are %s, %s and %s", opts.Part, KlausGatewayPartSignIn, KlausGatewayPartRefresh, KlausGatewayPartTurns)
 	}
 	if err := checkSignInHold(opts); err != nil {
 		return err
+	}
+	if opts.Part == KlausGatewayPartTurns {
+		return klausGatewayTurnsTest(cfg, user, opts)
 	}
 	if opts.RefusalOnly && !cfg.KlausGatewayEnabled() {
 		return fmt.Errorf("--refusal-only proves the meta chart's klaus-gateway component, which is off in this lab (platform.klausGateway; `agentlab configure --klaus-gateway` turns it on)")
