@@ -1816,9 +1816,10 @@ func Default() *Config {
 		ClusterName:   DefaultClusterName,
 		DexPort:       DefaultDexPort,
 		APIServerPort: DefaultAPIServerPort,
-		// groups on staticPasswords requires Dex >= v2.45.0 (docs/identity.md);
-		// the gsoci mirror of dexidp/dex, digest-identical to upstream's.
-		DexImage: "gsoci.azurecr.io/giantswarm/dex:v2.45.1",
+		// Giant Swarm's Dex fork, the image dex-app runs on installations:
+		// per-client grant types and connectors, which the A2A entry's
+		// refusals prove (docs/identity.md "The Dex image").
+		DexImage: "gsoci.azurecr.io/giantswarm/dex/dex:2.46.1-gs.7",
 		// The agent-platform BOM's own default, and the newest model the
 		// pinned Backstage build's thinking-mode handling is known to cover.
 		AIModel: "claude-sonnet-4-6",
