@@ -571,7 +571,7 @@ func (s *signInSurfaces) accepted(t *slackThread) error {
 	if err != nil {
 		return err
 	}
-	ran := fixtureCallsIn(logs, decided, s.subject)
+	ran := musterDispatchesIn(logs, decided, s.subject, signInTestTool)
 	if len(ran) != 1 {
 		return fmt.Errorf("after the sign-in muster ran %s %d times, want once: %s", signInTestTool, len(ran), strings.Join(ran, ", "))
 	}
@@ -720,7 +720,7 @@ func (s *signInSurfaces) fixtureCallsSince(since time.Time) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fixtureCallsIn(logs, since, s.subject), nil
+	return musterDispatchesIn(logs, since, s.subject, signInTestTool), nil
 }
 
 // signOut forgets the person's grant for the fixture, so the next turn

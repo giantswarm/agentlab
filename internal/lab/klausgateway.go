@@ -21,7 +21,9 @@ import (
 //     Service over plaintext h2c (the JWT policy validates the forwarded
 //     token there), AgentTemplates from the kagent namespace, the proof's
 //     fixture as the default agent (the Slack adapter refuses to start
-//     without one; the name is resolved on a turn, never at start);
+//     without one; the name is resolved on a turn, never at start) — but
+//     neither the namespace nor the default agent on a lab whose overlays
+//     turn on the change-over to public-agents (PlatformChangeOver below);
 //   - the Slack adapter — the gateway's only channel — in events mode on a
 //     placeholder credentials Secret, its Web API base patched to the lab's
 //     Service in front of the proof's fake Slack Web API (the chart has no
@@ -127,7 +129,8 @@ type klausGatewayValues struct {
 	AgentNamespace string
 	// DefaultAgent is the AgentTemplate a channel turn runs on when it names
 	// none: the proof's fixture (klausgatewaytest.go), which exists while
-	// the proof runs.
+	// the proof runs. The template writes neither AgentNamespace nor
+	// DefaultAgent under the change-over (PlatformChangeOver).
 	DefaultAgent string
 	// SlackSecret and KeysSecret are the two Secrets above.
 	SlackSecret string
@@ -164,6 +167,33 @@ func klausGatewayValuesFor(cfg *config.Config) klausGatewayValues {
 		CallbackBaseURL: "https://" + klausGatewayOBOHost(cfg),
 		OBOHost:         klausGatewayOBOHost(cfg),
 	}
+}
+
+// changeOverPath is the meta chart's switch of the change-over to
+// public-agents as the platform's shared place (giantswarm/giantswarm#39703).
+var changeOverPath = []string{"platformPublicNamespace", "changeOver"}
+
+// PlatformChangeOver says whether the lab's platform.valuesFiles, merged in
+// order as `helm -f` merges them, turn on platformPublicNamespace.changeOver.
+// The meta chart then sets klausGateway.a2a.namespace to public-agents, where
+// Slack's bare agent names resolve, and fails the render on any other value;
+// and it derives a2a.defaultAgent, public-agents/default-agent while the
+// default agent is on (components.default-agent, on with kagent, muster and
+// agent-manager). So the `klausGateway:` block writes neither key then. The
+// values template asks it inside that block only, so no other render reads
+// the overlays, and a render that turns the component on for itself
+// (chartGatewayVersion) gets the same answer as the install.
+func (t *tmplData) PlatformChangeOver() (bool, error) {
+	if len(t.Platform.ValuesFiles) == 0 {
+		return false, nil
+	}
+	values, err := helmValuesFiles(t.Platform.ValuesFiles...)
+	if err != nil {
+		return false, err
+	}
+	v, _ := lookupPath(values, changeOverPath)
+	on, _ := v.(bool)
+	return on, nil
 }
 
 // klausGatewayOBOHost is the hostname the component serves its OBO routes on

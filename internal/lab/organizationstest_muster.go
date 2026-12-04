@@ -260,20 +260,11 @@ func readMusterListing(s *musterSession) (*musterListing, error) {
 	if env.IsError {
 		return nil, fmt.Errorf("core_mcpserver_list: %s", excerpt(env.Content[0].Text, 300))
 	}
-	var list struct {
-		MCPServers []struct {
-			Name      string `json:"name"`
-			Namespace string `json:"namespace"`
-		} `json:"mcpServers"`
-		Notice string `json:"notice"`
+	servers, notice, err := parseServerListing(env.Content[0].Text)
+	if err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal([]byte(env.Content[0].Text), &list); err != nil {
-		return nil, fmt.Errorf("parsing core_mcpserver_list: %w\n%.300s", err, env.Content[0].Text)
-	}
-	l := &musterListing{servers: refSet{}, notice: list.Notice}
-	for _, srv := range list.MCPServers {
-		l.servers[srv.Namespace+"/"+srv.Name] = true
-	}
+	l := &musterListing{servers: servers, notice: notice}
 	res, err := s.callTool("list_tools", map[string]any{limitKey: listToolsPage})
 	if err != nil {
 		return nil, err
@@ -294,6 +285,26 @@ func readMusterListing(s *musterSession) (*musterListing, error) {
 		l.awaiting = append(l.awaiting, p.Name)
 	}
 	return l, nil
+}
+
+// parseServerListing reads core_mcpserver_list's answer: its servers as
+// namespace/name and the notice muster gives a caller that sees none.
+func parseServerListing(text string) (refSet, string, error) {
+	var list struct {
+		MCPServers []struct {
+			Name      string `json:"name"`
+			Namespace string `json:"namespace"`
+		} `json:"mcpServers"`
+		Notice string `json:"notice"`
+	}
+	if err := json.Unmarshal([]byte(text), &list); err != nil {
+		return nil, "", fmt.Errorf("parsing core_mcpserver_list: %w\n%.300s", err, text)
+	}
+	servers := refSet{}
+	for _, srv := range list.MCPServers {
+		servers[srv.Namespace+"/"+srv.Name] = true
+	}
+	return servers, list.Notice, nil
 }
 
 // waitMusterListing reads the session's view until the servers are the

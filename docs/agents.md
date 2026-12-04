@@ -752,7 +752,9 @@ Secret existed before the refused write does a Secret without a value at
   Kustomization, which agent-platform-operator keeps in commit mode
   (`--flux-namespace`, `--flux-source-name`) with `decryption.provider: sops`
   and `--flux-decryption-secret`, applies and decrypts it: the Secret's
-  SHA-256 matches and the ModelConfig exists. The age identity is the lab's,
+  SHA-256 matches and the ModelConfig exists. Where the repository's base
+  requires a merge queue, the part waits until the queue has merged the pull
+  request (ten minutes at most) before Flux's own wait starts. The age identity is the lab's,
   generated once into `certs/organization-credentials-sops/` (a key file
   its group or others can reach is refused) and placed as that Secret (an existing Secret the lab did not write is left alone). The
   repository's `.sops.yaml` must encrypt the content path for its recipient;
@@ -777,7 +779,16 @@ Secret existed before the refused write does a Secret without a value at
   `<namespace>/<name>` is a URL elicitation whose message names that key,
   either in muster's own sentence (`Sign in to <namespace>/<name> to
   continue`) or as the `[<namespace>/<name>]` prefix muster puts on a
-  backend's elicitation.
+  backend's elicitation. Before `core_auth_login` the part waits until the
+  admin's `core_mcpserver_list` (`showAll`) names the server, then tries
+  `core_auth_login` again while it answers exactly muster's "Server
+  '<namespace>/<name>' not found" (each muster pod keeps its own cache);
+  both take 15 s at most, and the verdict says how long the listing took
+  and how many login tries there were. muster caches each caller's view and
+  the set of namespaces with servers for 5 s, so a namespace's first server
+  is in nobody's view for up to about 10 s and `core_auth_login` answers
+  "not found" for it meanwhile (HACKS.md U54, giantswarm/muster#2026). A
+  wait that runs out fails, naming that cache.
 - `delete_organization` erases the organization (its `confirm` is the
   organization's name): without `confirm` it says
   what goes, the model and its credential Secret named among it once they
@@ -801,7 +812,14 @@ agent-platform-operator's commit-mode flags. muster's
 sign-in verdict, and its OAuth server must accept a redirect URI on a private
 address (`oauth.server.allowPrivateIPRedirectURIs`, which the lab sets with
 `platform.klausGateway`, HACKS.md U43): in the lab muster's own host resolves to
-the edge's cluster IP, and the tenant server signs in to muster itself.
+the edge's cluster IP, and the tenant server signs in to muster itself. From
+agent-platform 4.190.0-rc.2 muster calls the tenant server, its first 401
+included, and its issuer through its outbound guard, which refuses both
+unless `muster.outbound.privateHosts` lists their hosts: the Service
+`muster.agent-platform.svc.cluster.local` and muster's public host
+`muster.<platform.domain>`. The lab lists both with `platform.organizations`
+(HACKS.md U53), and the sign-in verdict fails, naming the fix, while muster's
+configuration does not (`agentlab platform` renders them and rolls muster).
 
 ### The admins part
 
@@ -921,13 +939,17 @@ binary, which must be a static Linux executable: on macOS build one
   toolset is `server:<agentlab-b's public namespace>/agentlab-public-mcp`:
   under that toolset (`X-Muster-Toolset`, the header the agent's runtime
   sends) alice's catalogue holds the server's `list_issues`, its call reaches
-  the fixture, and muster logs the call under alice's subject; under the
-  toolset that names the server of `agentlab-b`'s organization namespace the
-  call is refused for alice and answered for bob;
+  the fixture, and muster logs its dispatch of that tool under alice's subject
+  (the call's own record, found by its tool, so a kind VM clock ahead of the
+  host's does not drop it); under the toolset that names the server of
+  `agentlab-b`'s organization namespace the call is refused for alice and
+  answered for bob;
 - a turn on alice's agent calls the public server: the fixture records the
   call, and in the turn's own window (after her `start_session`, before her
   `delete_session`) muster accepts her credential and logs the turn's calls
-  under her subject;
+  under her subject. The window ends ten seconds after the turn by the host's
+  clock, for muster's stamps from a kind VM clock that runs ahead; the part
+  deletes the Session only after it reads muster's log;
 - where agent-manager runs the organizations in mode commit (as for [The
   credentials part](#the-credentials-part)) into one of
   `platform.workspaces.github.proofRepositories`, the part's only repository
@@ -937,8 +959,14 @@ binary, which must be a static Linux executable: on macOS build one
     mode commit is refused (`conflict`), as agent-manager refuses it, with no
     pull request and nothing live. The part then adds the content path's
     `kustomization.yaml` through a pull request that it opens and merges with
-    this host's `gh` login, as the credentials part merges its own: it lists the
-    path's directories and YAML files and never `public`. The proof's
+    this host's `gh` login, as the credentials part merges its own. It lists
+    what Flux's generated kustomization took in: the path's YAML files and
+    those of its plain subdirectories at any depth, a subdirectory as a whole
+    only where it has a kustomization file of its own (Kustomize refuses a
+    resource directory without one), and never `public`. Where the proof
+    repository's base requires a merge queue, the part merges without deleting
+    the branch, waits until the queue has merged the pull request (ten minutes
+    at most), then deletes the branch. The proof's
     organizations are applied live, so their content path has no kustomization
     file until the part adds it. The file starts with a marker comment, and the
     next run removes it the same way before it proves the refusal again. A
@@ -955,9 +983,10 @@ binary, which must be a static Linux executable: on macOS build one
   answers in a Session she created on it, through the host gateway of the
   proof's Slack surface. Without klaus-gateway the verdict is a `SKIP` that
   says so;
-- the move (agent-manager's `move_agent`, giantswarm/agent-manager#531; on an
-  agent-manager before 4.2.0-rc.9 the three verdicts are a `SKIP` that names
-  that release): the admin creates the private agent
+- the move (agent-manager's `move_agent`, giantswarm/agent-manager#531, from
+  4.2.0-rc.9; where muster lists no `x_agent-manager_move_agent` to the admin,
+  whatever agent-manager's image tag says, a digest or a local build included,
+  the three verdicts are a `SKIP` that names that release): the admin creates the private agent
   `agentlab-organizations-moved` in `agentlab-b`, and the admin and bob each
   start a Session on it. The move's dry run (`to: public`) names the admin's
   own Session and counts bob's, or states that other people's Sessions go

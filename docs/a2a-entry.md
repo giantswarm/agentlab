@@ -64,6 +64,7 @@ an interrupted earlier run left in them, the share included.
 | request metadata | request metadata reaches the MCP server's `tools/call` `_meta` unchanged, never other requests or the tool's arguments; the next request in the conversation carries none; MCP's reserved prefixes are refused with `-32602` on `SendMessage` and `CancelTask` |
 | follow-ups | the same `messageId` is one conversation; a follow-up continues by `contextId`; a message for the completed task by its `taskId` alone is refused with `-32004`, as for any task in a terminal state; a `taskId` with another conversation's `contextId` is refused with `-32602` |
 | matrix | giantswarm/giantswarm#39574 through the entry and through agent-manager over muster: each application reaches its own organization's agent (card, turn, `list_agents`, `start_session`) and is refused the other's; another application's task, conversation and Session are refused; a share (the application bound as `agent-platform:user` in the other organization) grants every surface and its removal refuses them again within 45 s; the outside issuer's user, whose group carries the connector's prefix, is never a member |
+| token lifetime | klaus-gateway refuses a platform token with less than its minimum lifetime left (`a2aServer.minTokenLifetime`, 25m), the reason agentgateway's exchange runs without a cache: the lab Dex issues 10-minute tokens for this stage only, the exchange's token has at most 10 minutes left, and each issuer's token gets 502 on the agent's card and on `GetTask`; with Dex's default lifetime back, the same tokens reach the card again |
 
 Applications are bound as users (`oidc:<application name>`): gpm gives an
 application's token no groups. The summary names each stage PASS or FAIL with every
@@ -71,6 +72,13 @@ failed row; a failed stage does not stop the later ones. `--ready-timeout` bound
 each fixture agent's boot, `--mcp-binary` names another static agentlab binary for
 the stand-in.
 
-Not covered: the minimum lifetime of an exchanged token (it needs the lab Dex's
-token expiry changed for the run), and request metadata in the model's requests,
-which needs a recorder between the agent and its model.
+The token lifetime stage runs last and is the only one with the short tokens:
+it renders the lab Dex with `expiry.idTokens` set and renders it again as
+`agentlab reload` does once its rows are judged, a pod roll each way. The
+restore also runs when the stage fails, at the run's cleanup, and on an
+interrupt. A run killed before that leaves Dex issuing short tokens until the
+next `a2a-entry-test`, `agentlab reload` or `agentlab platform`, each of which
+renders it with the default again.
+
+Not covered: request metadata in the model's requests, which needs a recorder
+between the agent and its model.

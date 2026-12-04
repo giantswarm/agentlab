@@ -245,8 +245,8 @@ github.com/giantswarm/selfupdate-cosign v0.3.30 h1:7wv5tls/7UBv1vbtEUbFtLgx+kKWS
 github.com/giantswarm/selfupdate-cosign v0.3.30/go.mod h1:aqZcrB1siDoxywXXOjr82nPlADx6Grac+PxtKPNFlNw=
 github.com/giantswarm/telemetrydeck-go v0.3.19 h1:8YnYHVhbFbU+lmE+fz+XA+4Fc/Aask+mrO80girm284=
 github.com/giantswarm/telemetrydeck-go v0.3.19/go.mod h1:BitlH7nTrQmWvVEtnAa8pNM+FjI0+9S7JA9tl1PVvzo=
-github.com/giantswarm/vm-manager v0.30.0-rc.26 h1:4AnkdWSyYoiwNLwz54w4zJaWCcL9UOFqKpYqmmV2Zvg=
-github.com/giantswarm/vm-manager v0.30.0-rc.26/go.mod h1:es7Yv3p9CVgSoTxGa5MLNgviGS5Y2C1v4NrUdUJbdIg=
+github.com/giantswarm/vm-manager v0.30.0-rc.27 h1:fo7eh1WVJ0G3ZLdD4K8MqXn9n+qWmsSfglPL3uo63M8=
+github.com/giantswarm/vm-manager v0.30.0-rc.27/go.mod h1:9/69xUwvyZyY6A4Yngv7lf3+CgX/v4QA3cFFMRyPgp8=
 github.com/go-chi/chi/v5 v5.5.0 h1:xdKQ1dJmVJsmgahrXSKhUx8NyVPzpwdlyrrQFpMPJgg=
 github.com/go-chi/chi/v5 v5.5.0/go.mod h1:d1IG7GtKPSjPyBP365PH8sAGVHk3qfB/IhjFNRH1wWM=
 github.com/go-errors/errors v1.5.1 h1:ZwEMSLRCapFLflTpT7NKaAc7ukJ8ZPEjzlxt8rPN8bk=

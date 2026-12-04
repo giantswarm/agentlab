@@ -309,6 +309,12 @@ func tryItBlock(cfg *config.Config) string {
 // rotating the client secret rolls the pod too. Shared by Up, `agentlab
 // platform` and `agentlab reload`.
 func ApplyDex(cfg *config.Config) error {
+	return applyDexWith(cfg, "")
+}
+
+// applyDexWith is ApplyDex with the ID token lifetime idTokenExpiry, ""
+// for Dex's default.
+func applyDexWith(cfg *config.Config, idTokenExpiry string) error {
 	if err := useClusterKubeconfig(cfg); err != nil {
 		return err
 	}
@@ -319,7 +325,10 @@ func ApplyDex(cfg *config.Config) error {
 	if err := ensureA2AEntryDexCA(cfg); err != nil {
 		return err
 	}
-	stamped, _, err := renderManifestWith(cfg, "dex.yaml.tmpl", func(d *tmplData) { d.GitHubSignIn = signIn })
+	stamped, _, err := renderManifestWith(cfg, "dex.yaml.tmpl", func(d *tmplData) {
+		d.GitHubSignIn = signIn
+		d.DexIDTokenExpiry = idTokenExpiry
+	})
 	if err != nil {
 		return err
 	}
