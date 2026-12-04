@@ -363,6 +363,20 @@ func (c *Config) MusterOutboundChart() bool {
 	return !below
 }
 
+// edgeRouteNamespacesChartFloor is the first agent-platform release whose
+// chart-owned edge admits routes only from the platform's namespaces and the
+// ones gatewayApi.gateway.routeNamespaces lists (giantswarm/agent-platform#1613).
+// An older release's closed schema refuses the key.
+var edgeRouteNamespacesChartFloor = semver.MustParse("4.194.0-rc.2")
+
+// EdgeRouteNamespacesChart reports whether the lab's meta chart takes
+// gatewayApi.gateway.routeNamespaces: a released chart from
+// edgeRouteNamespacesChartFloor on, a chart directory, a branch build.
+func (c *Config) EdgeRouteNamespacesChart() bool {
+	_, below := c.chartBelow(edgeRouteNamespacesChartFloor)
+	return !below
+}
+
 // KubernetesAudiencesChart reports whether the lab's meta chart takes
 // global.identity.kubernetes.audiences: a released chart from
 // kubernetesAudiencesChartFloor on, a chart directory, a branch build.
