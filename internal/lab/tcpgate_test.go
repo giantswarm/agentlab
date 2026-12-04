@@ -8,8 +8,8 @@ import (
 )
 
 // TestTCPGate: open, the gate pipes a connection to upstream both ways;
-// closed, a new connection is closed at once and reaches nothing; open again,
-// connections pass once more.
+// closed, a new connection is closed at once, reaches nothing and is counted;
+// open again, connections pass once more.
 func TestTCPGate(t *testing.T) {
 	upstream, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -50,9 +50,15 @@ func TestTCPGate(t *testing.T) {
 	if got, err := roundTrip(); err != nil || got != "echo ping\n" {
 		t.Fatalf("open gate: %q, %v", got, err)
 	}
+	if n := gate.refusals(); n != 0 {
+		t.Fatalf("open gate counted %d refusals", n)
+	}
 	gate.setOpen(false)
 	if got, err := roundTrip(); err == nil {
 		t.Fatalf("closed gate passed %q", got)
+	}
+	if n := gate.refusals(); n != 1 {
+		t.Fatalf("closed gate counted %d refusals, want 1", n)
 	}
 	gate.setOpen(true)
 	if got, err := roundTrip(); err != nil || got != "echo ping\n" {

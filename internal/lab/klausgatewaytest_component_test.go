@@ -33,12 +33,20 @@ func storeDeployment() *appsv1.Deployment {
 	return d
 }
 
-// TestAssertStoreDeployment: the Secret store's Deployment passes; the bolt
-// store, a mounted store volume and the Recreate strategy are refused with
-// the reason.
+// TestAssertStoreDeployment: the Secret store's Deployment passes, also with
+// Recreate on one replica (the chart's single Slack instance); the bolt
+// store, a mounted store volume and Recreate on more than one replica are
+// refused with the reason.
 func TestAssertStoreDeployment(t *testing.T) {
 	if err := assertStoreDeployment(storeDeployment()); err != nil {
 		t.Fatalf("the Secret store's Deployment: %v", err)
+	}
+	single := storeDeployment()
+	one := int32(1)
+	single.Spec.Replicas = &one
+	single.Spec.Strategy.Type = appsv1.RecreateDeploymentStrategyType
+	if err := assertStoreDeployment(single); err != nil {
+		t.Fatalf("Recreate on one replica: %v", err)
 	}
 	cases := map[string]struct {
 		mutate func(*appsv1.Deployment)
@@ -49,7 +57,11 @@ func TestAssertStoreDeployment(t *testing.T) {
 		"store volume": {func(d *appsv1.Deployment) {
 			d.Spec.Template.Spec.Volumes = append(d.Spec.Template.Spec.Volumes, corev1.Volume{Name: oboStoreVolume})
 		}, "Multi-Attach"},
-		"recreate":     {func(d *appsv1.Deployment) { d.Spec.Strategy.Type = appsv1.RecreateDeploymentStrategyType }, "Recreate"},
+		"recreate on two replicas": {func(d *appsv1.Deployment) {
+			two := int32(2)
+			d.Spec.Replicas = &two
+			d.Spec.Strategy.Type = appsv1.RecreateDeploymentStrategyType
+		}, "Recreate"},
 		"no container": {func(d *appsv1.Deployment) { d.Spec.Template.Spec.Containers[0].Name = "sidecar" }, "no container " + klausGatewayComponent},
 	}
 	for name, tc := range cases {

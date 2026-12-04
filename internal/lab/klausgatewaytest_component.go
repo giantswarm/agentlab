@@ -32,8 +32,9 @@ import (
 //   - the render: the Role grants get/update/patch on exactly the link
 //     Secret (resourceNames), the RoleBinding binds the gateway's
 //     ServiceAccount, the Secret is the chart's with resource-policy keep,
-//     the Deployment reads the Secret store, mounts no store volume and
-//     keeps the RollingUpdate strategy the claim used to force to Recreate;
+//     the Deployment reads the Secret store and mounts no store volume; it
+//     uses Recreate only while it runs one replica, as klaus-gateway's chart
+//     runs the Slack adapter until giantswarm/klaus-gateway#651;
 //   - the store: two links written through the gateway's own store package
 //     (github.com/giantswarm/klaus-gateway/pkg/auth/musterlink) with the
 //     lab's store-key, so they are sealed byte for byte as the gateway seals
@@ -311,9 +312,10 @@ func grantWorkspaceManager(cfg *config.Config, user *config.User) (string, error
 }
 
 // assertStoreDeployment checks the Deployment runs the Secret link store: the
-// store env names it and the link Secret, no store volume is mounted, and
-// the strategy is the default RollingUpdate (a mounted ReadWriteOnce claim
-// is what forced Recreate).
+// store env names it and the link Secret, and no store volume is mounted.
+// Recreate is accepted only with one replica: klaus-gateway's chart runs the
+// Slack adapter as one instance with Recreate until replicas can share a
+// thread (giantswarm/klaus-gateway#651), and more than one replica must roll.
 func assertStoreDeployment(d *appsv1.Deployment) error {
 	if len(d.Spec.Template.Spec.Containers) == 0 {
 		return fmt.Errorf("the Deployment %s has no container", d.Name)
@@ -342,8 +344,12 @@ func assertStoreDeployment(d *appsv1.Deployment) error {
 			return fmt.Errorf("the Deployment %s still mounts a %s volume: the Secret store needs no volume, and a claim brings the Multi-Attach wait back", d.Name, oboStoreVolume)
 		}
 	}
-	if d.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType {
-		return fmt.Errorf("the Deployment %s uses the Recreate strategy: only a mounted ReadWriteOnce claim needs it", d.Name)
+	replicas := int32(1)
+	if d.Spec.Replicas != nil {
+		replicas = *d.Spec.Replicas
+	}
+	if d.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType && replicas > 1 {
+		return fmt.Errorf("the Deployment %s uses the Recreate strategy with more than one replica: replicas that can share a thread roll", d.Name)
 	}
 	return nil
 }

@@ -96,9 +96,9 @@ platform:
   5.35.0 and later). muster fetches the document through the edge and
   verifies it with the lab CA it already trusts (`extraCaFile`).
 - **What the chart renders** with `obo.store: secret`: Deployment
-  `klaus-gateway` (`KLAUS_GATEWAY_OBO_STORE=secret`, no store volume, the
-  default RollingUpdate strategy — a mounted ReadWriteOnce claim is what used
-  to force Recreate), the empty link Secret `klaus-gateway-obo-links` with
+  `klaus-gateway` (`KLAUS_GATEWAY_OBO_STORE=secret`, no store volume; one
+  replica with Recreate while the chart runs the Slack adapter as one instance,
+  until giantswarm/klaus-gateway#651, and more than one replica must roll), the empty link Secret `klaus-gateway-obo-links` with
   `helm.sh/resource-policy: keep`, and Role + RoleBinding
   `klaus-gateway-obo-links` granting the gateway's ServiceAccount
   `get`/`update`/`patch` on exactly that Secret (`resourceNames`; no
