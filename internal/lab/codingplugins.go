@@ -384,7 +384,7 @@ func (p *codingProof) proveHarnessChangeRefused(target, modelConfig string) erro
 	return nil
 }
 
-// proveEmptySelection is update_agent with the example package's selection
+// proveEmptySelection is update_agent_access with the example package's selection
 // empty: the agent boots the new revision and a new Session's agent has no
 // skill of it.
 func (p *codingProof) proveEmptySelection(ctx context.Context) error {
@@ -396,11 +396,11 @@ func (p *codingProof) proveEmptySelection(ctx context.Context) error {
 		return fmt.Errorf("agent %s has no Agent to update", codingTestAgent)
 	}
 	old := r.agent.Status.LatestSuccessfulRevision
-	updated, err := agentManagerUpdate(p.muster, map[string]any{nameKey: codingTestAgent, pluginsKey: p.codingPlugins([]string{})})
+	updated, err := agentManagerUpdateAccess(p.muster, map[string]any{nameKey: codingTestAgent, pluginsKey: p.codingPlugins([]string{})})
 	if err != nil {
 		return err
 	}
-	note("update_agent changed %v", updated.Changed)
+	note("update_agent_access changed %v", updated.Changed)
 	if err := p.waitNewRevision(old); err != nil {
 		return err
 	}
@@ -431,7 +431,7 @@ func (p *codingProof) proveEmptySelection(ctx context.Context) error {
 // the Agent Ready on a revision other than old.
 func (p *codingProof) waitNewRevision(old string) error {
 	if !waitPluginSelection(codingTestAgent, nil) {
-		return fmt.Errorf("AgentTemplate %s does not carry the empty selection of %s a minute after update_agent (%s)", codingTestAgent, pluginExampleURL, p.line)
+		return fmt.Errorf("AgentTemplate %s does not carry the empty selection of %s a minute after update_agent_access (%s)", codingTestAgent, pluginExampleURL, p.line)
 	}
 	return p.waitReadyOnNewRevision(old)
 }
