@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -129,7 +131,7 @@ func A2AEntryTest(cfg *config.Config, opts A2AEntryTestOptions) error {
 	}{
 		{"render refusals", "giantswarm-platform-manager refuses an application name with @ (the name is the application's email at kagent)", p.renderRefusals},
 		{"cards", "The Agent Cards: the root card without a token names both issuers; an agent's card with a token, without one, for an unknown agent and organization", p.cards},
-		{"refusals", "Tokens the edge refuses: none, the wrong audience, a client the entry does not accept, a ServiceAccount's; and Dex refuses client_credentials to a client that does not list it and a token exchange through a connector the client is not allowed", p.refusals},
+		{"refusals", "Tokens the edge refuses: none, the wrong audience, a client the entry does not accept, a ServiceAccount's; and Dex refuses client_credentials to a client that does not list it and a token exchange through a connector the client is not allowed; the kagent controller refuses the application's own token, which lacks its audience, and takes the exchanged one", p.refusals},
 		{"turns", "Both issuers end to end: SendMessage, GetTask and a streamed turn, each with one tool call through muster", p.turns},
 		{"request metadata", "Request metadata reaches the MCP server's tools/call and nothing else; the next request inherits none; MCP's reserved prefixes are refused", p.metadata},
 		{"follow-ups", "The same messageId is one conversation; a follow-up continues by contextId and by taskId; a contextId that is not the task's is refused", p.followUps},
@@ -748,13 +750,42 @@ func (p *a2aEntryProof) refusals() {
 	subject, err := p.appToken(mustApp(a2aEntryLabApps, a2aEntryAppID), true)
 	if p.check(err == nil, "a2a-app's token for the exchange refusal: %v", err); err == nil {
 		_, err = p.platformToken(subject, gpmStaffConnector)
-		p.check(err != nil && strings.Contains(err.Error(), "HTTP 400"), "a token exchange through a connector the client is not allowed: %v, want HTTP 400", err)
+		p.check(err != nil && strings.Contains(err.Error(), "invalid_grant"), "a token exchange through a connector the client is not allowed: %v, want invalid_grant", err)
+		p.kagentAudience(subject)
 	}
 	sa, err := serviceAccountToken(platformNamespace, "default")
 	if p.check(err == nil, "a ServiceAccount token: %v", err); err == nil {
 		r = p.rpc(sa, "/a2a", "GetTask", getTask)
 		p.check(r.status == http.StatusUnauthorized, "a ServiceAccount token: %s, want HTTP 401", r)
 	}
+}
+
+// kagentAudience proves the kagent controller's route takes only tokens meant
+// for kagent: the application's own token, signed by the same issuer but
+// without kagent's audience, is refused; the platform token the entry
+// exchanges it for, which carries that audience, lists the agents.
+func (p *a2aEntryProof) kagentAudience(appToken string) {
+	got := kagentListAgentsCode(p.cfg, appToken)
+	p.check(got == codes.Unauthenticated, "the kagent controller with the application's own token (no kagent audience): %s, want %s", got, codes.Unauthenticated)
+	platform, err := p.platformToken(appToken, a2aEntryLabConnector)
+	if p.check(err == nil, "a2a-app's platform token for the kagent controller: %v", err); err == nil {
+		got = kagentListAgentsCode(p.cfg, platform)
+		p.check(got == codes.OK, "the kagent controller with the platform token: %s, want %s", got, codes.OK)
+	}
+}
+
+// kagentListAgentsCode is the gRPC status of the controller's ListAgents
+// through the edge as the bearer of token.
+func kagentListAgentsCode(cfg *config.Config, token string) codes.Code {
+	api, err := dialKagentAPI(cfg, token)
+	if err != nil {
+		return status.Code(err)
+	}
+	defer api.close()
+	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+	defer cancel()
+	_, err = api.listAgents(ctx)
+	return status.Code(err)
 }
 
 func (p *a2aEntryProof) turns() {
