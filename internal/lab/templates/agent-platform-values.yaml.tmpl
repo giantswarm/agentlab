@@ -105,6 +105,14 @@ gatewayApi:
     tls:
       secretName: agent-platform-tls
     serviceType: NodePort
+{{- with .EdgeRouteNamespaces }}
+    # The edge admits routes only from the platform's namespaces and these:
+    # the lab's observability route lives in its own namespace.
+    routeNamespaces:
+{{- range . }}
+      - {{ . }}
+{{- end }}
+{{- end }}
 
 # client -> agentgateway /mcp -> muster: agentgateway is the observability
 # choke point, muster keeps all per-server connection logic and OAuth. The

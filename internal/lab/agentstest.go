@@ -735,7 +735,7 @@ func (a *agentManagerAgent) harness() string {
 	return ""
 }
 
-// agentManagerUpdateResult is update_agent's result: the values after, the
+// agentManagerUpdateResult is an agent update's result: the values after, the
 // changed paths, who the write ran as.
 type agentManagerUpdateResult struct {
 	RequestedBy string         `json:"requestedBy"`
@@ -746,6 +746,14 @@ type agentManagerUpdateResult struct {
 func agentManagerUpdate(s *musterSession, args map[string]any) (*agentManagerUpdateResult, error) {
 	var updated agentManagerUpdateResult
 	if err := s.callServerJSON(agentManagerToolPrefix+"update_agent", args, &updated); err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}
+
+func agentManagerUpdateAccess(session *musterSession, arguments map[string]any) (*agentManagerUpdateResult, error) {
+	var updated agentManagerUpdateResult
+	if err := session.callServerJSON(agentManagerToolPrefix+"update_agent_access", arguments, &updated); err != nil {
 		return nil, err
 	}
 	return &updated, nil
@@ -1213,7 +1221,7 @@ func (s *musterSession) callServerJSON(name string, args map[string]any, into an
 	return nil
 }
 
-// proveAgentsTestRefreshSkills is update_agent with refreshSkills: the skill
+// proveAgentsTestRefreshSkills is update_agent_access with refreshSkills: the skill
 // re-pins to its repository's head and the agent boots that revision.
 // agent-manager resolves the head through GitHub at that moment, so without a
 // credential in its Deployment the step would prove GitHub's anonymous rate
@@ -1225,21 +1233,21 @@ func proveAgentsTestRefreshSkills(session *musterSession, fixture SkillsFixture,
 		return "", err
 	}
 	if !authenticated {
-		step("%supdate_agent refreshSkills: skipped, agent-manager calls GitHub without a token", agentManagerToolPrefix)
+		step("%supdate_agent_access refreshSkills: skipped, agent-manager calls GitHub without a token", agentManagerToolPrefix)
 		note("deployment %s/%s carries no GitHub credential (%s): refreshSkills would resolve %s's head on the anonymous window this machine shares", platformNamespace, agentManagerMCPServer, strings.Join(agentManagerGitHubEnv, ", "), fixture.Repo)
-		return "SKIP: update_agent{refreshSkills} — agent-manager calls GitHub unauthenticated, on GitHub's anonymous rate limit (60 requests an hour, shared by this machine); record the skills GitHub App (`agentlab configure --github-app-installation-id <id>` for the workspaces GitHub App's installation, or with --github-app-id and --github-app-private-key-source another App) or githubToken.source, then `agentlab platform`, to prove it", nil
+		return "SKIP: update_agent_access{refreshSkills} — agent-manager calls GitHub unauthenticated, on GitHub's anonymous rate limit (60 requests an hour, shared by this machine); record the skills GitHub App (`agentlab configure --github-app-installation-id <id>` for the workspaces GitHub App's installation, or with --github-app-id and --github-app-private-key-source another App) or githubToken.source, then `agentlab platform`, to prove it", nil
 	}
-	step("%supdate_agent refreshSkills — the skill re-pins to %s's head %.12s", agentManagerToolPrefix, fixture.Repo, head)
-	refreshed, err := agentManagerUpdate(session, map[string]any{nameKey: agentsTestAgent, refreshSkillsKey: true})
+	step("%supdate_agent_access refreshSkills — the skill re-pins to %s's head %.12s", agentManagerToolPrefix, fixture.Repo, head)
+	refreshed, err := agentManagerUpdateAccess(session, map[string]any{nameKey: agentsTestAgent, refreshSkillsKey: true})
 	if err != nil {
 		return "", err
 	}
 	if got := skillCommits(refreshed.After)[fixture.name()]; got != head {
-		return "", fmt.Errorf("update_agent refreshSkills pinned %s at %q, wanted the head %s", fixture.name(), got, head)
+		return "", fmt.Errorf("update_agent_access refreshSkills pinned %s at %q, wanted the head %s", fixture.name(), got, head)
 	}
 	skillsChanged := slices.ContainsFunc(refreshed.Changed, func(p string) bool { return strings.HasPrefix(p, skillsKey) })
 	if moved := head != fixture.Commit; moved != skillsChanged {
-		return "", fmt.Errorf("update_agent refreshSkills reported changed=%v although the head %.12s %s the pin %.12s", refreshed.Changed, head, map[bool]string{true: "differs from", false: "equals"}[moved], fixture.Commit)
+		return "", fmt.Errorf("update_agent_access refreshSkills reported changed=%v although the head %.12s %s the pin %.12s", refreshed.Changed, head, map[bool]string{true: "differs from", false: "equals"}[moved], fixture.Commit)
 	}
 	release, err := readAgentRelease(agentsTestAgent)
 	if err != nil {

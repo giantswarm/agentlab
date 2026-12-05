@@ -136,6 +136,10 @@ type tmplData struct {
 	// KubernetesAudiences mirrors cfg.KubernetesAudiencesChart(): the chart
 	// takes global.identity.kubernetes.audiences.
 	KubernetesAudiences bool
+	// EdgeRouteNamespaces are the namespaces besides the platform's whose
+	// routes the edge's HTTPS listener admits (gatewayApi.gateway.routeNamespaces):
+	// the observability route's, on a chart that takes the key.
+	EdgeRouteNamespaces []string
 	// MusterPrivateHosts are the hosts of organizations' MCPServer
 	// destinations in the cluster that muster may call over plain http
 	// (muster.outbound.privateHosts, musterPrivateHosts).
@@ -392,6 +396,7 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		DevctlEnabled:                cfg.DevctlEnabled(),
 		RefusalNotices:               cfg.RefusalNoticesChart(),
 		KubernetesAudiences:          cfg.KubernetesAudiencesChart(),
+		EdgeRouteNamespaces:          edgeRouteNamespaces(cfg),
 		MusterPrivateHosts:           musterPrivateHosts(cfg),
 		KlausGateway:                 klausGatewayValuesFor(cfg),
 		A2AEntry:                     a2aEntry,

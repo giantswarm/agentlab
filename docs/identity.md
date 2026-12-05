@@ -271,7 +271,13 @@ loopback or private IP**, unconditionally — `allowPrivateIPOIDC` only relaxes 
 to such an address passes, because `net.ParseIP("dex.127.0.0.1.nip.io")` returns
 nil.
 
-## Why Dex v2.45.1 specifically
+## The Dex image
+
+The lab runs Giant Swarm's Dex fork, `gsoci.azurecr.io/giantswarm/dex/dex:2.46.1-gs.7`,
+the image dex-app runs on installations. Upstream Dex ignores a client's
+`grantTypes`, so on an upstream image every confidential client can use
+`client_credentials` once the server enables it, and `agentlab a2a-entry-test`'s
+refusals stage fails. The fork's own changes are listed in its `FORK.md`.
 
 `groups` on `staticPasswords` **landed in Dex v2.45.0** (Feb 2026,
 [PR #4456](https://github.com/dexidp/dex/pull/4456), closing
@@ -290,8 +296,8 @@ Watch out:
   hardcodes `enablePasswordDB: false` with no `staticPasswords` support at all.
   This lab therefore uses plain manifests, not `dex-app`.
 
-The Dex image is a form question (`dexImage` in `agentlab.yaml`) for when the
-next version lands.
+The Dex image is a form question (`dexImage` in `agentlab.yaml`). A lab
+configured before keeps its image until it is changed there.
 
 ## Wiring another app to this Dex
 

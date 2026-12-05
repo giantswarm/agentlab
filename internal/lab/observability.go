@@ -35,6 +35,17 @@ const (
 // agent-platform-values), which must stay in agreement.
 const observabilityNamespace = "monitoring"
 
+// edgeRouteNamespaces are the lab's namespaces outside the platform's whose
+// routes attach to the chart-owned edge: the observability route's
+// (observability-route.yaml.tmpl), on a chart that admits only listed
+// namespaces (config.EdgeRouteNamespacesChart).
+func edgeRouteNamespaces(cfg *config.Config) []string {
+	if !cfg.Platform.Observability || !cfg.EdgeRouteNamespacesChart() {
+		return nil
+	}
+	return []string{observabilityNamespace}
+}
+
 const (
 	// kpsRelease is deliberately short: the upstream subchart prefixes every
 	// object with the release name (the Prometheus CR becomes
