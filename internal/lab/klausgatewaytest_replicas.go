@@ -98,7 +98,7 @@ func replayedRun(answer string, n int) []string {
 // Recreate strategy names rollingUpdate null: the API server refuses one
 // beside it.
 func restorePatch(d *appsv1.Deployment) ([]byte, error) {
-	strategy := map[string]any{"type": d.Spec.Strategy.Type, "rollingUpdate": d.Spec.Strategy.RollingUpdate}
+	strategy := map[string]any{fieldTypeKey: d.Spec.Strategy.Type, "rollingUpdate": d.Spec.Strategy.RollingUpdate}
 	return json.Marshal(map[string]any{"spec": map[string]any{"replicas": d.Spec.Replicas, "strategy": strategy}})
 }
 

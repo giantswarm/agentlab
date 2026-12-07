@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // callFake posts one Web API call to the fake the way the gateway does:
@@ -306,6 +308,45 @@ func TestSlackDriverEphemeralClick(t *testing.T) {
 	}
 	if !click.Container.IsEphemeral {
 		t.Errorf("a click on an ephemeral does not say is_ephemeral: %s", payload)
+	}
+}
+
+func TestSlackDriverRetriesAFailedEvent(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failures int
+	}{
+		{name: "acknowledged on the retry", failures: 1},
+		{name: "acknowledged on the second retry", failures: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bodies []string
+			var retries []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				bodies = append(bodies, string(b))
+				retries = append(retries, r.Header.Get("X-Slack-Retry-Num")+"/"+r.Header.Get("X-Slack-Retry-Reason"))
+				timestamp := r.Header.Get("X-Slack-Request-Timestamp")
+				expectedSignature := slackSignature("sekrit", timestamp, b)
+				if timestamp == "" || r.Header.Get("X-Slack-Signature") != expectedSignature {
+					t.Error("event delivery has no valid Slack signature")
+				}
+				if len(bodies) <= tc.failures {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			defer srv.Close()
+			d := newSlackDriver(srv.URL, "sekrit", startTestFake(t, nil), "C1")
+
+			_, err := d.mention("UP", "", "hello")
+			require.NoError(t, err)
+			wantRetries := []string{"/", "1/http_error", "2/http_error"}
+			require.Equal(t, wantRetries[:tc.failures+1], retries)
+			require.Len(t, bodies, tc.failures+1)
+			for _, body := range bodies[1:] {
+				require.Equal(t, bodies[0], body)
+			}
+		})
 	}
 }
 
