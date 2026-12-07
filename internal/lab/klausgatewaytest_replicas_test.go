@@ -9,11 +9,15 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// A turn delivered once has every count line once; a turn the pod taking it
-// over replayed repeats the lines it had already posted.
-func TestRepeatedLines(t *testing.T) {
-	require.Empty(t, repeatedLines("one\ntwo\nthree\n\n"))
-	require.Equal(t, []string{"one", "two"}, repeatedLines("one\ntwo\nthree\nOne \ntwo"))
+// A turn delivered once repeats no run of lines, even where a stream cut
+// mid-line left fragments equal to single count lines; a replayed turn
+// repeats a run of them in order.
+func TestReplayedRun(t *testing.T) {
+	once := "one\ntwo\nthree\nfour\nfive\nsix\neight hundred\nthirty-seven\nthree\nseven"
+	require.Nil(t, replayedRun(once, 5))
+	replayed := "one\ntwo\nthree\nfour\nfive\nsix\none\ntwo\nthree\nfour\nfive"
+	require.Equal(t, []string{"one", "two", "three", "four", "five"}, replayedRun(replayed, 5))
+	require.Nil(t, replayedRun("one\ntwo", 5))
 }
 
 // Step 9b runs only on the Valkey routing store, which the component's

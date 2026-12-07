@@ -21,7 +21,7 @@ import (
 //
 //   - a turn started on one pod and cut off by the rolling update is taken
 //     over by another pod and delivered without being replayed: the count it
-//     streams carries no run of repeated lines;
+//     streams repeats no run of replicasReplayRun lines;
 //   - a message queued through the other pod while the turn runs is answered
 //     once, after the turn, by whichever pod is left;
 //   - after the rollout, an approval card one new pod posted is approved
@@ -43,10 +43,11 @@ const (
 	// replicasRestartAnnotation is the pod template annotation a rolling
 	// restart changes, as `kubectl rollout restart` does.
 	replicasRestartAnnotation = "kubectl.kubernetes.io/restartedAt"
-	// replicasRepeatLimit is how many repeated lines the turn's answer may
-	// carry: a stream cut at a message boundary can repeat a line once, a
-	// replayed turn repeats a run of them.
-	replicasRepeatLimit = 2
+	// replicasReplayRun is how many consecutive lines a replay repeats at the
+	// least: a stream cut mid-line leaves fragments that equal single count
+	// lines ("eight hundred thirty-seven" as "eight hundred" and
+	// "thirty-seven"), never a run of whole lines in the same order.
+	replicasReplayRun = 5
 	// valkeyStoreArg is the argument the chart renders for routing.store:
 	// valkey.
 	valkeyStoreArg = "--store=valkey"
@@ -73,24 +74,24 @@ func componentSharesState(d *appsv1.Deployment) bool {
 	return false
 }
 
-// repeatedLines is the lines of answer, compared trimmed and lowercased,
-// that appear more than once.
-func repeatedLines(answer string) []string {
-	seen := map[string]int{}
+// replayedRun is the first run of n consecutive lines of answer, compared
+// trimmed and lowercased, that appears twice; nil when none does.
+func replayedRun(answer string, n int) []string {
+	var lines []string
 	for _, line := range strings.Split(answer, "\n") {
-		line = strings.ToLower(strings.TrimSpace(line))
-		if line != "" {
-			seen[line]++
+		if line = strings.ToLower(strings.TrimSpace(line)); line != "" {
+			lines = append(lines, line)
 		}
 	}
-	var repeated []string
-	for line, n := range seen {
-		if n > 1 {
-			repeated = append(repeated, line)
+	seen := map[string]bool{}
+	for i := 0; i+n <= len(lines); i++ {
+		run := strings.Join(lines[i:i+n], "\n")
+		if seen[run] {
+			return lines[i : i+n]
 		}
+		seen[run] = true
 	}
-	slices.Sort(repeated)
-	return repeated
+	return nil
 }
 
 // restorePatch is the merge patch that puts d's replicas and strategy back. A
@@ -251,8 +252,8 @@ func klausGatewayReplicasProof(ctx context.Context, k *kubeClients, deploy *apps
 	_, count := streamedSince(msgs[:queuedAt], asked)
 	_, after := streamedSince(msgs, queuedAt)
 	counted := count + "\n" + after
-	if repeated := repeatedLines(counted); len(repeated) > replicasRepeatLimit {
-		return nil, fmt.Errorf("the turn's answer repeats %d lines (%s): the pod that took it over replayed it instead of continuing", len(repeated), excerpt(strings.Join(repeated, ", "), 200))
+	if run := replayedRun(counted, replicasReplayRun); run != nil {
+		return nil, fmt.Errorf("the turn's answer repeats the lines %q in order: the pod that took it over replayed it instead of continuing", strings.Join(run, ", "))
 	}
 	out.countLines = len(strings.Split(strings.TrimSpace(counted), "\n"))
 	if n := strings.Count(strings.ToLower(after), klausGatewayWord); n != 1 {

@@ -180,8 +180,9 @@ and, on a lab with the component, continues on it:
    then the Deployment rolls, both pods replaced one at a time. The proof
    reads every pod's log, keeping the last read of a pod the rollout removed:
    a pod records `turn_resume` for the thread (another pod took the turn
-   over), the count carries no run of repeated lines (it was continued, not
-   replayed; one repeat at a stream boundary is tolerated), and the queued
+   over), the count repeats no run of five lines in order (it was continued,
+   not replayed; a stream cut mid-line leaves fragments equal to single count
+   lines, which a replay's runs are not), and the queued
    question is answered once. After the rollout, a tool call through one new
    pod pauses on the approval card, and Approve through the other new pod
    resumes the task in place to completion. A component on another routing
