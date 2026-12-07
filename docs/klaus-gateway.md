@@ -96,9 +96,10 @@ platform:
   5.35.0 and later). muster fetches the document through the edge and
   verifies it with the lab CA it already trusts (`extraCaFile`).
 - **What the chart renders** with `obo.store: secret`: Deployment
-  `klaus-gateway` (`KLAUS_GATEWAY_OBO_STORE=secret`, no store volume; one
-  replica with Recreate while the chart runs the Slack adapter as one instance,
-  until giantswarm/klaus-gateway#651, and more than one replica must roll), the empty link Secret `klaus-gateway-obo-links` with
+  `klaus-gateway` (`KLAUS_GATEWAY_OBO_STORE=secret`, no store volume, the
+  routing store `--store=valkey` on the platform's Valkey; a release before
+  giantswarm/klaus-gateway#651 runs one replica with Recreate, and more than
+  one replica must roll), the empty link Secret `klaus-gateway-obo-links` with
   `helm.sh/resource-policy: keep`, and Role + RoleBinding
   `klaus-gateway-obo-links` granting the gateway's ServiceAccount
   `get`/`update`/`patch` on exactly that Secret (`resourceNames`; no
@@ -168,6 +169,25 @@ and, on a lab with the component, continues on it:
    muster's sign-in link. A workspace prompt (the person has workspaces,
    whatever an earlier proof left in their name) is answered with No
    workspace: the turn proves the gateway, not a workspace.
+9b. **Two replicas, rolled mid-turn** (giantswarm/klaus-gateway#651). The
+   component runs the routing store its replicas share, the platform's Valkey
+   (`klausGateway.routing.store: valkey`, which the lab sets), next to the
+   Secret link store. The step scales Deployment `klaus-gateway` to two
+   replicas with the RollingUpdate strategy the klaus-gateway chart renders on
+   those stores (surge one, none unavailable), and puts both back on every
+   exit path. In step 9's conversation, a count asked through one pod runs for
+   minutes; a question is sent through the other pod and queues behind it;
+   then the Deployment rolls, both pods replaced one at a time. The proof
+   reads every pod's log, keeping the last read of a pod the rollout removed:
+   a pod records `turn_resume` for the thread (another pod took the turn
+   over), the count repeats no run of five lines in order (it was continued,
+   not replayed; a stream cut mid-line leaves fragments equal to single count
+   lines, which a replay's runs are not), and the queued
+   question is answered once. After the rollout, a tool call through one new
+   pod pauses on the approval card, and Approve through the other new pod
+   resumes the task in place to completion. A component on another routing
+   store skips the step with a note: two Slack pods that do not share their
+   state must not overlap.
 10. **The egress refusal notice.** The chart runs the notices
     (`klausGateway.refusals`) where Slack, kagent and Substrate are, from
     agent-platform 4.154.0 on; the lab sets only `refusals.interval: 10s`.

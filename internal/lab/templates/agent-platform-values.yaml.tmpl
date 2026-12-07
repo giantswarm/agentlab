@@ -1503,6 +1503,12 @@ klausGateway:
     enabled: true
     mode: events
     secretName: {{ .KlausGateway.SlackSecret }}
+  # The installations' routing store: the platform's own Valkey, whose URL,
+  # Secret and password key the meta chart derives from this one key. With
+  # the Secret link store below, the component's replicas share every thread,
+  # turn and prompt (klaus-gateway-test step 9b).
+  routing:
+    store: valkey
   obo:
     enabled: true
     store: secret

@@ -1188,6 +1188,7 @@ func TestPlatformValuesKlausGateway(t *testing.T) {
 		"slack.enabled":          true,
 		"slack.mode":             "events",
 		"slack.secretName":       klausGatewaySlackPlaceholder,
+		"routing.store":          "valkey",
 		"obo.enabled":            true,
 		"obo.store":              oboStoreSecretBackend,
 		"obo.musterUrl":          cfg.MusterBaseURL(),
