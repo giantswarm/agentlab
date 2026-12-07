@@ -9,8 +9,13 @@ turn, whose Dex id_token the gateway forwards. Slack is its only channel
 (since 2.0, giantswarm/klaus-gateway#319), and no workspace answers the lab,
 so the proof stands in for Slack on both sides: a fake Slack Web API that
 records what each thread shows, and signed Events API callbacks and Block
-Kit clicks as the people's messages and buttons. The lab carries the
-gateway in two shapes, and `agentlab klaus-gateway-test` proves both:
+Kit clicks as the people's messages and buttons. Events are delivered the
+way Slack delivers them. If the gateway does not answer an event with a
+2xx within three seconds, the event is sent again, at most three times,
+with `X-Slack-Retry-Num` and `X-Slack-Retry-Reason`. Each retry is printed
+in the proof's output. A click is sent once, because Slack does not resend
+one either. The lab carries the gateway in two shapes, and
+`agentlab klaus-gateway-test` proves both:
 
 - **On the host** — the released image or a local build, its a2a target the
   lab's *public* `grpcs://` hostname with the lab CA and the JWT policy at

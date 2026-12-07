@@ -236,6 +236,50 @@ func TestSlackDriver(t *testing.T) {
 	}
 }
 
+// An event the gateway does not acknowledge is delivered again the way Slack
+// delivers it: the same body, numbered, with the reason; three retries at most.
+// A click is not sent again.
+func TestSlackDriverRedeliversFailedEvents(t *testing.T) {
+	type attempt struct{ num, reason, body string }
+	var got []attempt
+	failures := 1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got = append(got, attempt{r.Header.Get("X-Slack-Retry-Num"), r.Header.Get("X-Slack-Retry-Reason"), string(body)})
+		if len(got) <= failures {
+			http.Error(w, "event could not be stored", http.StatusServiceUnavailable)
+		}
+	}))
+	defer srv.Close()
+	d := newSlackDriver(srv.URL, "sekrit", startTestFake(t, nil), "C1")
+
+	if _, err := d.mention("UP", "", "hello"); err != nil {
+		t.Fatalf("an event the retry delivers: %v", err)
+	}
+	if len(got) != 2 || got[0].num != "" || got[1].num != "1" || got[1].reason != "http_error" || got[1].body != got[0].body {
+		t.Fatalf("attempts = %+v", got)
+	}
+
+	got, failures = nil, 10
+	if _, err := d.mention("UP", "", "hello"); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("an event never acknowledged: %v", err)
+	}
+	if len(got) != 4 || got[3].num != "3" {
+		t.Fatalf("attempts = %+v", got)
+	}
+
+	got = nil
+	card := slackMessage{TS: "9.1", Channel: "C1", Blocks: []map[string]any{{fieldTypeKey: slackBlockActions, slackKeyElements: []any{
+		map[string]any{fieldTypeKey: slackButton, slackKeyActionID: slackActionApprove, slackKeyValue: "v"},
+	}}}}
+	if err := d.click("UP", card, slackActionApprove); err == nil {
+		t.Fatal("a refused click reads as delivered")
+	}
+	if len(got) != 1 {
+		t.Fatalf("a click was sent %d times", len(got))
+	}
+}
+
 // A click on an ephemeral says so in its container, as Slack's does: the
 // gateway rewrites only an ephemeral prompt through the click's response_url.
 func TestSlackDriverEphemeralClick(t *testing.T) {
