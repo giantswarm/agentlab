@@ -659,10 +659,6 @@ muster:
         trustedAudiences:
           - agent-platform
           - dex-k8s-authenticator
-        storage:
-          type: valkey
-          valkey:
-            url: muster-valkey:6379
 {{- with .AgentManagerCommit }}
         # agent-manager's commit mode (agentmanagercommit.go): muster as the
         # RFC 8693 broker that releases a person's own grant of the
