@@ -1,6 +1,7 @@
 package lab
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -26,4 +27,28 @@ func TestComponentSharesState(t *testing.T) {
 	require.True(t, componentSharesState(deploy("--listen-address=:8080", valkeyStoreArg)))
 	require.False(t, componentSharesState(deploy("--store=memory")))
 	require.False(t, componentSharesState(&appsv1.Deployment{}))
+}
+
+// The pods' records read in time order whichever pod wrote them: the proof
+// finds a turn's end by its position among the thread's records.
+func TestMergeByTime(t *testing.T) {
+	old := "{\"time\":\"2026-12-07T12:00:01Z\",\"msg\":\"a1\"}\n{\"time\":\"2026-12-07T12:00:05Z\",\"msg\":\"a2\"}"
+	newer := "{\"time\":\"2026-12-07T12:00:03Z\",\"msg\":\"b1\"}\nplain line\n{\"time\":\"2026-12-07T12:00:07Z\",\"msg\":\"b2\"}"
+	merged := mergeByTime([]string{newer, old})
+	require.Equal(t, []string{
+		`{"time":"2026-12-07T12:00:01Z","msg":"a1"}`,
+		`{"time":"2026-12-07T12:00:03Z","msg":"b1"}`,
+		"plain line",
+		`{"time":"2026-12-07T12:00:05Z","msg":"a2"}`,
+		`{"time":"2026-12-07T12:00:07Z","msg":"b2"}`,
+	}, strings.Split(merged, "\n"))
+}
+
+// Putting a Recreate Deployment back names rollingUpdate null, which a merge
+// patch needs to drop the RollingUpdate block the step set.
+func TestRestorePatch(t *testing.T) {
+	one := int32(1)
+	patch, err := restorePatch(&appsv1.Deployment{Spec: appsv1.DeploymentSpec{Replicas: &one, Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}}})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"spec":{"replicas":1,"strategy":{"type":"Recreate","rollingUpdate":null}}}`, string(patch))
 }

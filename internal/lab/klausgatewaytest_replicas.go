@@ -93,6 +93,55 @@ func repeatedLines(answer string) []string {
 	return repeated
 }
 
+// restorePatch is the merge patch that puts d's replicas and strategy back. A
+// Recreate strategy names rollingUpdate null: the API server refuses one
+// beside it.
+func restorePatch(d *appsv1.Deployment) ([]byte, error) {
+	strategy := map[string]any{"type": d.Spec.Strategy.Type, "rollingUpdate": d.Spec.Strategy.RollingUpdate}
+	return json.Marshal(map[string]any{"spec": map[string]any{"replicas": d.Spec.Replicas, "strategy": strategy}})
+}
+
+// mergeByTime merges the log lines of several pods in the order of their
+// records' time field, so the proof reads one gateway's history whichever
+// pod wrote a record. A line without one keeps its place after the line
+// before it.
+func mergeByTime(logs []string) string {
+	type line struct {
+		at   string
+		text string
+	}
+	var lines []line
+	for _, l := range logs {
+		last := ""
+		for _, text := range strings.Split(strings.TrimRight(l, "\n"), "\n") {
+			if at := recordTime(text); at != "" {
+				last = at
+			}
+			lines = append(lines, line{at: last, text: text})
+		}
+	}
+	slices.SortStableFunc(lines, func(a, b line) int { return strings.Compare(a.at, b.at) })
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = l.text
+	}
+	return strings.Join(out, "\n")
+}
+
+// recordTime is a JSON log record's time field, "" for any other line. The
+// gateway writes it in UTC, so the strings order as the times do.
+func recordTime(line string) string {
+	_, rest, ok := strings.Cut(line, `{"time":"`)
+	if !ok {
+		return ""
+	}
+	at, _, ok := strings.Cut(rest, `"`)
+	if !ok {
+		return ""
+	}
+	return at
+}
+
 // podLogBook reads the logs of the Deployment's pods and keeps the last read
 // of each, so a pod the rolling update removed still counts.
 type podLogBook struct {
@@ -115,17 +164,13 @@ func (b *podLogBook) read() (string, error) {
 			b.seen[pod.Name] = logs
 		}
 	}
-	var all []string
-	for _, name := range slices.Sorted(maps.Keys(b.seen)) {
-		all = append(all, b.seen[name])
-	}
-	return strings.Join(all, "\n"), nil
+	return mergeByTime(slices.Collect(maps.Values(b.seen))), nil
 }
 
 // klausGatewayReplicasProof is step 9b (see the file header) in the
 // conversation step 9 opened, as its person.
 func klausGatewayReplicasProof(ctx context.Context, k *kubeClients, deploy *appsv1.Deployment, p *slackProof, signing string, thread *slackThread, api *kagentAPI) (*replicasOutcome, error) {
-	original, err := json.Marshal(map[string]any{"spec": map[string]any{"replicas": deploy.Spec.Replicas, "strategy": deploy.Spec.Strategy}})
+	original, err := restorePatch(deploy)
 	if err != nil {
 		return nil, err
 	}
@@ -134,8 +179,7 @@ func klausGatewayReplicasProof(ctx context.Context, k *kubeClients, deploy *apps
 		return nil, fmt.Errorf("scaling %s to %d replicas with RollingUpdate: %w", klausGatewayComponent, replicasCount, err)
 	}
 	defer func() {
-		restore := append([]byte(nil), original...)
-		if err := patchObject(context.WithoutCancel(ctx), gvrDeployments, platformNamespace, klausGatewayComponent, types.StrategicMergePatchType, restore); err != nil {
+		if err := patchObject(context.WithoutCancel(ctx), gvrDeployments, platformNamespace, klausGatewayComponent, types.MergePatchType, original); err != nil {
 			note("cleanup: putting %s back: %v", klausGatewayComponent, err)
 			return
 		}
