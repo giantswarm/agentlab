@@ -723,24 +723,78 @@ func slackSignature(secret, timestamp string, body []byte) string {
 	return "v0=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-// post sends one signed request and wants the gateway's 200.
+// slackEventRetryWaits are the waits before Slack's three redeliveries of an
+// event it could not deliver: nearly at once, after a minute, after five,
+// compressed so a proof does not sit out the minutes.
+var slackEventRetryWaits = []time.Duration{0, time.Second, 5 * time.Second}
+
+// slackAckTimeout is how long Slack waits for an acknowledgement before it
+// counts a delivery as failed.
+const slackAckTimeout = 3 * time.Second
+
+// post sends one signed request and wants the gateway's 200. An Events API
+// callback is delivered as Slack delivers it: an attempt that is not
+// acknowledged with a 2xx within three seconds is sent again, at most three
+// times, carrying X-Slack-Retry-Num and X-Slack-Retry-Reason. An interaction
+// or a command gets one attempt: Slack shows the person an error instead.
 func (d *slackDriver) post(path, contentType string, body []byte) error {
+	if path != slackEventsPath {
+		return d.attempt(path, contentType, body, 0, "")
+	}
+	err := d.attempt(path, contentType, body, 0, "")
+	for n, wait := range slackEventRetryWaits {
+		var failed *slackDeliveryError
+		if err == nil || !errors.As(err, &failed) {
+			return err
+		}
+		note("Slack redelivers the event (retry %d, %s): %v", n+1, failed.reason, err)
+		time.Sleep(wait)
+		err = d.attempt(path, contentType, body, n+1, failed.reason)
+	}
+	return err
+}
+
+// slackDeliveryError is a delivery Slack counts as failed and retries, with
+// the X-Slack-Retry-Reason its retry carries.
+type slackDeliveryError struct {
+	reason string
+	err    error
+}
+
+func (e *slackDeliveryError) Error() string { return e.err.Error() }
+func (e *slackDeliveryError) Unwrap() error { return e.err }
+
+// attempt sends one signed request; a retry names its number and reason.
+func (d *slackDriver) attempt(path, contentType string, body []byte, retry int, reason string) error {
+	ctx := context.Background()
+	if path == slackEventsPath {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, slackAckTimeout)
+		defer cancel()
+	}
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
-	req, err := http.NewRequest(http.MethodPost, d.base+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.base+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("X-Slack-Request-Timestamp", ts)
 	req.Header.Set("X-Slack-Signature", slackSignature(d.signingSecret, ts, body))
+	if retry > 0 {
+		req.Header.Set("X-Slack-Retry-Num", strconv.Itoa(retry))
+		req.Header.Set("X-Slack-Retry-Reason", reason)
+	}
 	resp, err := d.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("POST %s: %w", path, err)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return &slackDeliveryError{reason: "http_timeout", err: fmt.Errorf("POST %s: no acknowledgement within %s", path, slackAckTimeout)}
+	case err != nil:
+		return &slackDeliveryError{reason: "connection_failed", err: fmt.Errorf("POST %s: %w", path, err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("POST %s answered HTTP %d: %s", path, resp.StatusCode, excerpt(string(b), 200))
+		return &slackDeliveryError{reason: "http_error", err: fmt.Errorf("POST %s answered HTTP %d: %s", path, resp.StatusCode, excerpt(string(b), 200))}
 	}
 	return nil
 }
