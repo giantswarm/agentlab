@@ -855,7 +855,7 @@ func TestPlatformValuesLegacyChartShape(t *testing.T) {
 		return values, string(out)
 	}
 	current := config.Default()
-	current.Platform.ChartVersion = "4.194.0"
+	current.Platform.ChartVersion = routeNamespacesTestChartVersion
 	legacy := config.Default()
 	legacy.Platform.ChartVersion = legacyChartVersion
 	if !legacy.LegacyChart() || current.LegacyChart() {
@@ -953,7 +953,7 @@ func TestPlatformValuesLegacyChartShape(t *testing.T) {
 		mutate func(*config.Config)
 		want   string
 	}{
-		"4.x release": {func(c *config.Config) { c.Platform.ChartVersion = "4.194.0" }, currentOut},
+		"4.x release": {func(c *config.Config) { c.Platform.ChartVersion = routeNamespacesTestChartVersion }, currentOut},
 		"5.x release": {func(c *config.Config) { c.Platform.ChartVersion = "5.0.0" }, currentOut},
 		"dev build of main": {func(c *config.Config) {
 			c.Platform.ChartVersion, c.Platform.ChartBranch = "4.106.1-rbf28cd64t20261001120000h7f841be", testRefMain

@@ -10,7 +10,7 @@ import (
 )
 
 func TestPlatformValuesMusterStorageUsesChartDefaults(t *testing.T) {
-	for _, chartVersion := range []string{legacyChartVersion, "4.193.0", "4.194.0", "5.0.0"} {
+	for _, chartVersion := range []string{legacyChartVersion, "4.193.0", routeNamespacesTestChartVersion, "5.0.0"} {
 		t.Run(chartVersion, func(t *testing.T) {
 			configuration := config.Default()
 			configuration.Platform.ChartVersion = chartVersion
