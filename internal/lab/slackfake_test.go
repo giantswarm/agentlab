@@ -19,6 +19,8 @@ import (
 	"time"
 )
 
+const slackTestCardTS = "9.1"
+
 // callFake posts one Web API call to the fake the way the gateway does:
 // params form-encoded, or body as JSON.
 func callFake(t *testing.T, f *fakeSlack, method string, params url.Values, body map[string]any) map[string]any {
@@ -160,7 +162,7 @@ func TestSlackDriver(t *testing.T) {
 	if _, err := d.reply("UP", root, slackStopWord); err != nil {
 		t.Fatal(err)
 	}
-	card := slackMessage{TS: "9.1", Channel: "C1", ThreadTS: root, Blocks: []map[string]any{{fieldTypeKey: slackBlockActions, slackKeyElements: []any{
+	card := slackMessage{TS: slackTestCardTS, Channel: "C1", ThreadTS: root, Blocks: []map[string]any{{fieldTypeKey: slackBlockActions, slackKeyElements: []any{
 		map[string]any{fieldTypeKey: slackButton, slackKeyActionID: slackActionApprove, slackKeyValue: `{"t":"` + root + `","id":"task-1"}`},
 	}}}}
 	if err := d.click("UP", card, slackActionApprove); err != nil {
@@ -229,7 +231,7 @@ func TestSlackDriver(t *testing.T) {
 	if click.Container.IsEphemeral {
 		t.Error("a click on a message says is_ephemeral")
 	}
-	if click.Type != "block_actions" || click.User.ID != "UP" || click.Channel.ID != "C1" || click.Container.MessageTS != "9.1" ||
+	if click.Type != "block_actions" || click.User.ID != "UP" || click.Channel.ID != "C1" || click.Container.MessageTS != slackTestCardTS ||
 		len(click.Actions) != 1 || click.Actions[0].ActionID != slackActionApprove || !strings.Contains(click.Actions[0].Value, "task-1") ||
 		!reflect.DeepEqual(click.Message.Blocks, card.Blocks) || !strings.HasSuffix(click.ResponseURL, slackResponsePath) {
 		t.Errorf("click = %+v", click)
@@ -269,7 +271,7 @@ func TestSlackDriverRedeliversFailedEvents(t *testing.T) {
 	}
 
 	got = nil
-	card := slackMessage{TS: "9.1", Channel: "C1", Blocks: []map[string]any{{fieldTypeKey: slackBlockActions, slackKeyElements: []any{
+	card := slackMessage{TS: slackTestCardTS, Channel: "C1", Blocks: []map[string]any{{fieldTypeKey: slackBlockActions, slackKeyElements: []any{
 		map[string]any{fieldTypeKey: slackButton, slackKeyActionID: slackActionApprove, slackKeyValue: "v"},
 	}}}}
 	if err := d.click("UP", card, slackActionApprove); err == nil {

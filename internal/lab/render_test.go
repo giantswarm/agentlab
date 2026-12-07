@@ -855,6 +855,7 @@ func TestPlatformValuesLegacyChartShape(t *testing.T) {
 		return values, string(out)
 	}
 	current := config.Default()
+	current.Platform.ChartVersion = routeNamespacesTestChartVersion
 	legacy := config.Default()
 	legacy.Platform.ChartVersion = legacyChartVersion
 	if !legacy.LegacyChart() || current.LegacyChart() {
@@ -919,6 +920,7 @@ func TestPlatformValuesLegacyChartShape(t *testing.T) {
 	// The legacy render is the current one minus the 4.x keys — nothing else
 	// moves between the shapes.
 	expected := currentValues
+	delete(expected["gatewayApi"].(map[string]any)["gateway"].(map[string]any), "routeNamespaces")
 	delete(expected, "postgres")
 	delete(expected, "substrate")
 	delete(expected["components"].(map[string]any), "cloudnative-pg")
@@ -951,7 +953,7 @@ func TestPlatformValuesLegacyChartShape(t *testing.T) {
 		mutate func(*config.Config)
 		want   string
 	}{
-		"4.x release": {func(c *config.Config) { c.Platform.ChartVersion = "4.188.0" }, currentOut},
+		"4.x release": {func(c *config.Config) { c.Platform.ChartVersion = routeNamespacesTestChartVersion }, currentOut},
 		"5.x release": {func(c *config.Config) { c.Platform.ChartVersion = "5.0.0" }, currentOut},
 		"dev build of main": {func(c *config.Config) {
 			c.Platform.ChartVersion, c.Platform.ChartBranch = "4.106.1-rbf28cd64t20261001120000h7f841be", testRefMain
@@ -974,6 +976,7 @@ func TestPlatformValuesLegacyChartShape(t *testing.T) {
 	seed.Platform.ChartVersion, seed.Platform.UpgradeSeed = upgradeSeedVersion, true
 	seedValues, _ := render(seed)
 	seedExpected, _ := render(current)
+	delete(seedExpected["gatewayApi"].(map[string]any)["gateway"].(map[string]any), "routeNamespaces")
 	delete(seedExpected["mcp-kubernetes"].(map[string]any), "mcpServer")
 	delete(seedExpected["global"].(map[string]any)["identity"].(map[string]any), "kubernetes")
 	delete(seedExpected["backstage"].(map[string]any), "oidcClientId")
