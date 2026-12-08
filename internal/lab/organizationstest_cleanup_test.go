@@ -24,12 +24,13 @@ func TestOrganizationProofPart(t *testing.T) {
 		{name: "credentials", part: organizationCredentialsPart, want: organizationCredentialsPart},
 		{name: "admins", part: organizationAdminsPart, want: organizationAdminsPart},
 		{name: "public", part: "public", want: organizationPublicPart},
+		{name: "platform editors", part: "platform-editors", want: organizationPlatformEditorsPart},
 		{name: "unsupported part", part: "invalid", wantError: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			part, err := organizationProofPart(test.part)
 			if test.wantError {
-				require.ErrorContains(t, err, "use cleanup, credentials, admins or public, or omit --part")
+				require.ErrorContains(t, err, "use cleanup, credentials, admins, public or platform-editors, or omit --part")
 				return
 			}
 			require.NoError(t, err)

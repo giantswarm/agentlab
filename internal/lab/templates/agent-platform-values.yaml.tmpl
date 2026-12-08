@@ -791,6 +791,24 @@ substrate:
 tenants:
   organizations:
     enabled: true
+{{- else if .Platform.PlatformEditors }}
+
+# platform.platformEditors: the lab group platform-editors is the platform
+# team, and the only platform editors (the chart's default editors are groups
+# no lab user has). The connectivity chart binds it to agent-platform:editor
+# in the platform namespaces; from the chart's
+# agent-platform.agentManager.platformEditorsFloor the meta chart gives
+# agent-manager these subjects as platformEditors
+# (giantswarm/agent-platform#1630, giantswarm/agent-manager#611), who alone
+# write agents there. `agentlab organizations-test --part platform-editors`
+# is the proof.
+tenants:
+  platform:
+    editors: []
+  platformTeam:
+    - apiGroup: rbac.authorization.k8s.io
+      kind: Group
+      name: oidc:platform-editors
 {{- end }}
 {{- if .OrganizationsEnabled }}
 

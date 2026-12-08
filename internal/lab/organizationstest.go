@@ -329,6 +329,9 @@ func (p *organizationsProof) run() error {
 	if p.opts.Part == organizationPublicPart {
 		return p.runPublic()
 	}
+	if p.opts.Part == organizationPlatformEditorsPart {
+		return p.runPlatformEditors()
+	}
 
 	for i, ns := range p.namespaces {
 		member := p.members[i]

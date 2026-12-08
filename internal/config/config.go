@@ -40,16 +40,20 @@ const File = "agentlab.yaml"
 // member groups the lab binds nothing to cluster-wide: `agentlab
 // organizations-test` binds each to agent-platform:editor in one
 // organization's namespace, so a token's groups claim is what makes its
-// person a member of that organization.
+// person a member of that organization. The platform editors group the lab
+// binds nothing to either: with platform.platformEditors the chart binds it
+// to agent-platform:editor in the platform namespaces (tenants.platformTeam)
+// and makes it agent-manager's platform editors.
 const (
-	groupPlatformAdmins = "platform-admins"
-	groupDevelopers     = "developers"
-	groupViewers        = "viewers"
-	GroupTenantA        = "tenant-a"
-	GroupTenantB        = "tenant-b"
+	groupPlatformAdmins  = "platform-admins"
+	groupDevelopers      = "developers"
+	groupViewers         = "viewers"
+	GroupTenantA         = "tenant-a"
+	GroupTenantB         = "tenant-b"
+	GroupPlatformEditors = "platform-editors"
 )
 
-var Groups = []string{groupPlatformAdmins, groupDevelopers, groupViewers, GroupTenantA, GroupTenantB}
+var Groups = []string{groupPlatformAdmins, groupDevelopers, groupViewers, GroupTenantA, GroupTenantB, GroupPlatformEditors}
 
 // TenantUsers are the people `agentlab configure --organizations` adds when
 // no user carries their member group: one person per organization of
@@ -72,6 +76,23 @@ func (c *Config) EnsureTenantUsers() []string {
 		added = append(added, u.Email)
 	}
 	return added
+}
+
+// PlatformEditorUser is the person `agentlab configure --platform-editors`
+// adds when no user carries GroupPlatformEditors: the platform editor of
+// `organizations-test --part platform-editors`, in that group alone.
+var PlatformEditorUser = User{Email: "editor@lab.local", Username: "editor", Name: "Lab Platform Editor", Password: defaultPassword, Groups: []string{GroupPlatformEditors}}
+
+// EnsurePlatformEditorUser adds PlatformEditorUser unless a user carries
+// its group or its email is taken, and returns the email it added, or "".
+func (c *Config) EnsurePlatformEditorUser() string {
+	u := PlatformEditorUser
+	if c.FindUserInGroup(GroupPlatformEditors) != nil || c.FindUser(u.Email) != nil {
+		return ""
+	}
+	u.Groups = slices.Clone(u.Groups)
+	c.Users = append(c.Users, u)
+	return u.Email
 }
 
 // defaultPassword is the throwaway password every default lab user starts
@@ -772,6 +793,18 @@ type Platform struct {
 	// runtime on a chart from OrganizationKindChartFloor on
 	// (OrganizationsEnabled). `agentlab organizations-test` is the proof.
 	Organizations Organizations `yaml:"organizations"`
+	// PlatformEditors makes the lab's group platform-editors the platform's
+	// editors: `agentlab platform` renders tenants.platformTeam with that
+	// group and tenants.platform.editors empty, so the chart binds it to
+	// agent-platform:editor in the platform namespaces and, from its
+	// agent-platform.agentManager.platformEditorsFloor, gives agent-manager
+	// exactly that group as its platform editors
+	// (giantswarm/agent-manager#611): every other caller's agent write in the
+	// platform namespaces is refused, a cluster-admin's too. Off, nothing is
+	// rendered and the chart's defaults hold. `agentlab organizations-test
+	// --part platform-editors` is the proof (docs/agents.md "The platform
+	// editors").
+	PlatformEditors bool `yaml:"platformEditors,omitempty"`
 	// Retired: the tenants mode (tenants.organizations, agent-manager's
 	// tenant reconciler), which the agent-platform chart removed in favour of
 	// the organizations (giantswarm/agent-platform#1272). Read so a file an

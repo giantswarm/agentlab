@@ -1038,6 +1038,68 @@ muster's ServiceAccount, which lives in another namespace; and its callback
 (`/oauth/ns/<namespace>/callback`) names a namespace the operator generates,
 which the lab Dex's static redirect URIs cannot list ahead.
 
+### The platform editors part
+
+`agentlab organizations-test --part platform-editors` proves agent-manager's
+platform editors (giantswarm/agent-manager#611): with `--platform-editors`
+set, agent-manager lets only those RBAC subjects write agents in the platform
+namespaces (its `--kagent-namespace` and `--managed-namespaces`, `kagent` and
+`public-agents`), a cluster-admin refused too. The meta chart builds that list
+from `tenants.platform.editors` and `tenants.platformTeam`, from
+`agent-platform.agentManager.platformEditorsFloor`
+(giantswarm/agent-platform#1630).
+
+`agentlab configure --platform-editors` makes the lab group
+`platform-editors` the platform team (`tenants.platformTeam`, with
+`tenants.platform.editors` empty: the chart's default groups exist on no lab)
+and adds `editor@lab.local` in that group alone. The lab's admin stays a
+cluster-admin outside it. The part reads agent-manager's flags and proves:
+
+- `get_info`'s `namespaces.managed` leaves the platform namespaces out for
+  the admin and lists them for the editor;
+- the editor creates an agent in the first platform namespace that keeps an
+  agent chart source (`public-agents`, whose `agent` OCIRepository
+  agent-platform-operator keeps; the part places the lab's model there, as a
+  platform admin would);
+- the admin's `create_agent` in every platform namespace (a dry run and a
+  write), and their `update_agent` and `delete_agent` of the editor's agent
+  (each a dry run and a write), are refused `forbidden` by agent-manager,
+  naming the team's organization and its public namespace; nothing is
+  written, the HelmRelease keeps its `resourceVersion`;
+- with mode commit, the admin's write in mode commit is refused the same way,
+  before any pull request; a lab without it is a `SKIP` (agent-manager refuses
+  mode commit there before the gate);
+- the editor changes and deletes their agent;
+- the admin still creates and deletes an agent in `agentlab-b` and in its
+  public namespace;
+- the editor creates and deletes an agent in every other platform namespace.
+  This fails on a fresh lab for `kagent`: agent-manager writes a namespace's
+  agent chart OCIRepository as the caller with its first agent (and deletes
+  it with its last), `agent-platform:editor` may only read it
+  (giantswarm/agent-platform#1267), and the gate refuses the cluster-admin
+  who wrote it before. Until a keeper places `kagent/agent`, as the operator
+  places `public-agents/agent`, nobody creates the first agent in `kagent`
+  through agent-manager.
+
+`move_agent` moves between an organization's two namespaces only, so its
+refusal of a move into or out of a platform namespace is a `SKIP`: no
+argument reaches one.
+
+Without `platform.platformEditors` the part proves the other side, an
+installation without the list: agent-manager runs without
+`--platform-editors`, `get_info` lists the platform namespaces for the admin,
+and the admin creates (a dry run, then the write), changes and deletes an
+agent in `kagent`. A lab without the key whose agent-manager has editors all
+the same (the chart's default `tenants.platform.editors` from its floor)
+fails, naming `configure --platform-editors`; from that floor every lab
+without the key gets those default editors, and the lab's admin is refused in
+the platform namespaces.
+
+The key on with an agent-manager without `--platform-editors` fails, naming
+the chart's floor: until an agent-manager release carries #611, prove it
+with a chart checkout (`platform.chartPath`) whose agent-manager
+`versionRange` and floor admit a build of it.
+
 ## The UI and the controller's route
 
 The kagent UI is host-published like the other components:
