@@ -32,8 +32,8 @@ import (
 //   - the render: the Role grants get/update/patch on exactly the link
 //     Secret (resourceNames), the RoleBinding binds the gateway's
 //     ServiceAccount, the Secret is the chart's with resource-policy keep,
-//     the Deployment reads the Secret store, mounts no store volume and
-//     keeps the RollingUpdate strategy the claim used to force to Recreate;
+//     the Deployment reads the Secret store and mounts no store volume; it
+//     uses Recreate only while it runs one replica;
 //   - the store: two links written through the gateway's own store package
 //     (github.com/giantswarm/klaus-gateway/pkg/auth/musterlink) with the
 //     lab's store-key, so they are sealed byte for byte as the gateway seals
@@ -42,6 +42,9 @@ import (
 //     `obo link store ready` record within seconds; both links read back
 //     through the package unchanged; the proof's records removed, and a
 //     leftover of an aborted run removed first;
+//   - two replicas on the stores they share, rolled mid-turn (step 9b,
+//     klausgatewaytest_replicas.go), when the component runs the Valkey
+//     routing store;
 //   - the in-cluster a2a leg: through a port-forward to the replacement pod,
 //     one conversation the person whose link the store step wrote (the lab
 //     user's id_token as its cached token) opens through the signed Ask an
@@ -92,6 +95,8 @@ type componentOutcome struct {
 	baseline, links  int
 	elapsed          time.Duration
 	answer           string
+	// replicas is step 9b's, nil when the component's stores are not shared.
+	replicas *replicasOutcome
 }
 
 // klausGatewayComponentProof runs the component half (see the file header)
@@ -100,7 +105,7 @@ type componentOutcome struct {
 // pod by the Service the host-mode half pointed at it (slackUser is the
 // person the turn is sent as). The fixtures of the host-mode half are in
 // place; nothing here is left behind but what was there before.
-func klausGatewayComponentProof(cfg *config.Config, token string, identity linkedIdentity, user *config.User, fake slackWorkspace, slackUser string) (*componentOutcome, error) {
+func klausGatewayComponentProof(cfg *config.Config, api *kagentAPI, token string, identity linkedIdentity, user *config.User, fake slackWorkspace, slackUser string) (*componentOutcome, error) {
 	ctx := context.Background()
 	k, err := labKube()
 	if err != nil {
@@ -266,6 +271,19 @@ func klausGatewayComponentProof(cfg *config.Config, token string, identity linke
 	out.answer = turn.answer
 	note("answered %q in thread %s as %q; turn_dispatch under %s", excerpt(turn.answer, 60), thread.ts, turn.stream.Username, user.Email)
 
+	if componentSharesState(deploy) {
+		step("9b. Two replicas on the stores they share (Valkey, the Secret link store), rolled mid-turn: the count %s asked through one pod is taken over and delivered without a replay, a question queued through the other is answered once, and after the rollout an approval card one new pod posted is approved through the other", slackUser)
+		if out.replicas, err = klausGatewayReplicasProof(ctx, k, deploy, p, string(signing), thread, api); err != nil {
+			return nil, err
+		}
+		r := out.replicas
+		note("pods %s rolled to %s; %d %s record(s) for the thread, %d lines of the count with no replay; the queued question answered %q once; task %s approved through pod %s after %d decision(s), %s",
+			strings.Join(r.pods, ", "), strings.Join(r.rolled, ", "), r.resumed, recordTurnResume, r.countLines, r.queuedAnswer,
+			r.decision.taskID, r.approvedThrough, r.decision.rounds, r.decision.finalState)
+	} else {
+		note("the component runs a routing store its replicas cannot share (%s not among its arguments): step 9b skipped; `agentlab platform` with this agentlab renders klausGateway.routing.store: valkey", valkeyStoreArg)
+	}
+
 	for _, id := range slices.Sorted(maps.Keys(seeded)) {
 		if err := store.Delete(id); err != nil {
 			return nil, fmt.Errorf("removing link %s through the package: %w", id, err)
@@ -311,9 +329,10 @@ func grantWorkspaceManager(cfg *config.Config, user *config.User) (string, error
 }
 
 // assertStoreDeployment checks the Deployment runs the Secret link store: the
-// store env names it and the link Secret, no store volume is mounted, and
-// the strategy is the default RollingUpdate (a mounted ReadWriteOnce claim
-// is what forced Recreate).
+// store env names it and the link Secret, and no store volume is mounted.
+// Recreate is accepted only with one replica: a klaus-gateway chart before
+// giantswarm/klaus-gateway#651 runs the Slack adapter as one instance with
+// Recreate, and more than one replica must roll.
 func assertStoreDeployment(d *appsv1.Deployment) error {
 	if len(d.Spec.Template.Spec.Containers) == 0 {
 		return fmt.Errorf("the Deployment %s has no container", d.Name)
@@ -342,8 +361,12 @@ func assertStoreDeployment(d *appsv1.Deployment) error {
 			return fmt.Errorf("the Deployment %s still mounts a %s volume: the Secret store needs no volume, and a claim brings the Multi-Attach wait back", d.Name, oboStoreVolume)
 		}
 	}
-	if d.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType {
-		return fmt.Errorf("the Deployment %s uses the Recreate strategy: only a mounted ReadWriteOnce claim needs it", d.Name)
+	replicas := int32(1)
+	if d.Spec.Replicas != nil {
+		replicas = *d.Spec.Replicas
+	}
+	if d.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType && replicas > 1 {
+		return fmt.Errorf("the Deployment %s uses the Recreate strategy with more than one replica: replicas that can share a thread roll", d.Name)
 	}
 	return nil
 }

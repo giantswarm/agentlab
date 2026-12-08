@@ -154,7 +154,7 @@ const DefaultAPIServerPort = 6443
 // image is the major.minor components.substrate installs) — a chart that
 // leaves the kagent range open across a Substrate release boots no golden
 // actor (agentlab#187).
-const DefaultChartVersion = "4.192.0"
+const DefaultChartVersion = "4.193.0"
 
 // ChartRepository is where the agent-platform chart releases live.
 const ChartRepository = "oci://gsoci.azurecr.io/charts/giantswarm/agent-platform"
@@ -360,6 +360,20 @@ var MusterOutboundChartFloor = semver.MustParse("4.190.0-rc.2")
 // on, a chart directory, a branch build.
 func (c *Config) MusterOutboundChart() bool {
 	_, below := c.chartBelow(MusterOutboundChartFloor)
+	return !below
+}
+
+// edgeRouteNamespacesChartFloor is the first agent-platform release whose
+// chart-owned edge admits routes only from the platform's namespaces and the
+// ones gatewayApi.gateway.routeNamespaces lists (giantswarm/agent-platform#1613).
+// An older release's closed schema refuses the key.
+var edgeRouteNamespacesChartFloor = semver.MustParse("4.194.0-rc.2")
+
+// EdgeRouteNamespacesChart reports whether the lab's meta chart takes
+// gatewayApi.gateway.routeNamespaces: a released chart from
+// edgeRouteNamespacesChartFloor on, a chart directory, a branch build.
+func (c *Config) EdgeRouteNamespacesChart() bool {
+	_, below := c.chartBelow(edgeRouteNamespacesChartFloor)
 	return !below
 }
 
@@ -1816,9 +1830,10 @@ func Default() *Config {
 		ClusterName:   DefaultClusterName,
 		DexPort:       DefaultDexPort,
 		APIServerPort: DefaultAPIServerPort,
-		// groups on staticPasswords requires Dex >= v2.45.0 (docs/identity.md);
-		// the gsoci mirror of dexidp/dex, digest-identical to upstream's.
-		DexImage: "gsoci.azurecr.io/giantswarm/dex:v2.45.1",
+		// Giant Swarm's Dex fork, the image dex-app runs on installations:
+		// per-client grant types and connectors, which the A2A entry's
+		// refusals prove (docs/identity.md "The Dex image").
+		DexImage: "gsoci.azurecr.io/giantswarm/dex/dex:2.46.1-gs.7",
 		// The agent-platform BOM's own default, and the newest model the
 		// pinned Backstage build's thinking-mode handling is known to cover.
 		AIModel: "claude-sonnet-4-6",

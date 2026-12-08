@@ -105,6 +105,14 @@ gatewayApi:
     tls:
       secretName: agent-platform-tls
     serviceType: NodePort
+{{- with .EdgeRouteNamespaces }}
+    # The edge admits routes only from the platform's namespaces and these:
+    # the lab's observability route lives in its own namespace.
+    routeNamespaces:
+{{- range . }}
+      - {{ . }}
+{{- end }}
+{{- end }}
 
 # client -> agentgateway /mcp -> muster: agentgateway is the observability
 # choke point, muster keeps all per-server connection logic and OAuth. The
@@ -651,10 +659,6 @@ muster:
         trustedAudiences:
           - agent-platform
           - dex-k8s-authenticator
-        storage:
-          type: valkey
-          valkey:
-            url: muster-valkey:6379
 {{- with .AgentManagerCommit }}
         # agent-manager's commit mode (agentmanagercommit.go): muster as the
         # RFC 8693 broker that releases a person's own grant of the
@@ -1495,6 +1499,12 @@ klausGateway:
     enabled: true
     mode: events
     secretName: {{ .KlausGateway.SlackSecret }}
+  # The installations' routing store: the platform's own Valkey, whose URL,
+  # Secret and password key the meta chart derives from this one key. With
+  # the Secret link store below, the component's replicas share every thread,
+  # turn and prompt (klaus-gateway-test step 9b).
+  routing:
+    store: valkey
   obo:
     enabled: true
     store: secret

@@ -117,13 +117,10 @@ const (
 	recordRefresh          = "token_refresh"
 	recordTurnResume       = "turn_resume"
 	recordLeftRunning      = "task_left_running"
-	// gatewayResubscribeFailed is the warning of a recovery attempt whose
-	// resubscription did not reach the controller.
-	gatewayResubscribeFailed = "resubscribe to a turn left running failed"
-	outcomeCompleted         = "completed"
-	outcomeInputReq          = "input_required"
-	outcomeCanceled          = "canceled"
-	linkRefreshMarker        = "agentlab-placeholder-refresh-token"
+	outcomeCompleted       = "completed"
+	outcomeInputReq        = "input_required"
+	outcomeCanceled        = "canceled"
+	linkRefreshMarker      = "agentlab-placeholder-refresh-token"
 )
 
 // The turns and their words: the first turn's word, recalled after the
@@ -586,8 +583,8 @@ func KlausGatewayTest(cfg *config.Config, email string, opts KlausGatewayTestOpt
 	if err != nil {
 		return err
 	}
-	note("the restart notice promised the post; %d recovery attempt(s) failed while the gate was closed; task %s posted %d characters into the thread %s after the restart, no reply sent",
-		resumed.failedAttempts, resumed.taskID, len(resumed.answer), resumed.after.Round(time.Second))
+	note("the restart notice promised the post; the gate refused %d connection(s) to the controller while closed; task %s posted %d characters into the thread %s after the restart, no reply sent",
+		resumed.refusals, resumed.taskID, len(resumed.answer), resumed.after.Round(time.Second))
 
 	var signedIn *slackTurn
 	var approvedAfter *decisionOutcome
@@ -615,7 +612,7 @@ func KlausGatewayTest(cfg *config.Config, email string, opts KlausGatewayTestOpt
 	var component *componentOutcome
 	var egressRefusal, deletedRefusal *refusalOutcome
 	if cfg.KlausGatewayEnabled() {
-		if component, err = klausGatewayComponentProof(cfg, token, identity, user, fake, people.component); err != nil {
+		if component, err = klausGatewayComponentProof(cfg, api, token, identity, user, fake, people.component); err != nil {
 			return err
 		}
 		if egressRefusal, err = klausGatewayRefusalProof(cfg, token, user, fake, emails, false); err != nil {
@@ -658,7 +655,7 @@ func KlausGatewayTest(cfg *config.Config, email string, opts KlausGatewayTestOpt
 		fmt.Printf("PASS: a restart while task %s waited on its approval card lost nothing: %d Approve click(s) after the restart resumed it in place to %s\n", approvedAfter.taskID, approvedAfter.rounds, approvedAfter.finalState)
 	}
 	if component != nil {
-		fmt.Printf("PASS: the meta chart's %s component runs the OBO link store in Secret %s — Role %s grants get/update/patch on that Secret alone, no store volume, RollingUpdate\n", klausGatewayComponent, klausGatewayLinksSecret, klausGatewayLinksSecret)
+		fmt.Printf("PASS: the meta chart's %s component runs the OBO link store in Secret %s — Role %s grants get/update/patch on that Secret alone, no store volume, Recreate only with one replica\n", klausGatewayComponent, klausGatewayLinksSecret, klausGatewayLinksSecret)
 		fmt.Printf("PASS: two links written through pkg/auth/musterlink with the lab's store-key survived the loss of pod %s: %s was Ready %s after the deletion and read %d links (%d before the proof), both read back unchanged, the proof's records removed\n",
 			component.pod, component.replacement, component.elapsed, component.links, component.baseline)
 		fmt.Printf("PASS: one Slack turn through the component (%s, the in-cluster target %s) as %s answered %q in the fake thread\n", component.version, klausGatewayInClusterTarget, user.Email, excerpt(component.answer, 40))
@@ -2172,13 +2169,14 @@ func (p *slackProof) stop(t *slackThread, text string) (*slackTurn, error) {
 }
 
 // resumedTurn is what step 5b saw: the task the restarted gateway delivered,
-// how many recovery attempts failed while the gate was closed, the answer the
-// thread got after the restart and how long after the restart it landed.
+// how many of its connections to the controller the closed gate refused, the
+// answer the thread got after the restart and how long after the restart it
+// landed.
 type resumedTurn struct {
-	taskID         string
-	failedAttempts int
-	answer         string
-	after          time.Duration
+	taskID   string
+	refusals int64
+	answer   string
+	after    time.Duration
 }
 
 // restartMidTurn asks a long question in the thread (one whose Session
@@ -2203,6 +2201,7 @@ func (p *slackProof) restartMidTurn(gw *gatewayProcess, gate *tcpGate, t *slackT
 		return nil, fmt.Errorf("the stopping gateway did not promise the post (%q): %s", slackRestartPromise, threadLine(msgs))
 	}
 	before := len(msgs)
+	refusedBefore := gate.refusals()
 	gate.setOpen(false)
 	restarted := time.Now()
 	if err := gw.start(); err != nil {
@@ -2210,10 +2209,10 @@ func (p *slackProof) restartMidTurn(gw *gatewayProcess, gate *tcpGate, t *slackT
 		return nil, fmt.Errorf("restarting the gateway: %w", err)
 	}
 	time.Sleep(klausGatewayGateClosed)
-	failed := len(p.recoveryFailures(t.ts))
+	refused := gate.refusals() - refusedBefore
 	gate.setOpen(true)
-	if failed == 0 {
-		return nil, fmt.Errorf("no recovery attempt failed while the gate was closed: the proof did not take the controller out of reach")
+	if refused == 0 {
+		return nil, fmt.Errorf("the gate refused no connection while closed: the restarted gateway did not try to reach the controller, so the proof did not take it out of reach")
 	}
 	var resume []gatewayRecord
 	msgs, delivered := waitThread(p.fake, p.channel, t.ts, klausGatewayTurnTimeout, func(msgs []slackMessage) bool {
@@ -2230,23 +2229,7 @@ func (p *slackProof) restartMidTurn(gw *gatewayProcess, gate *tcpGate, t *slackT
 		return nil, fmt.Errorf("the restarted gateway gave up on the turn (%q) before delivering it: %s", slackReplyToGetIt, threadLine(msgs))
 	}
 	_, answer := streamedSince(msgs, before)
-	return &resumedTurn{taskID: resume[0].TaskID, failedAttempts: failed, answer: answer, after: time.Since(restarted)}, nil
-}
-
-// recoveryFailures is the restarted gateway's warnings about a turn of thread
-// it could not resubscribe to yet.
-func (p *slackProof) recoveryFailures(thread string) []string {
-	logs, err := p.logs()
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, line := range strings.Split(logs, "\n") {
-		if strings.Contains(line, gatewayResubscribeFailed) && strings.Contains(line, thread) {
-			out = append(out, line)
-		}
-	}
-	return out
+	return &resumedTurn{taskID: resume[0].TaskID, refusals: refused, answer: answer, after: time.Since(restarted)}, nil
 }
 
 // assertMusterAttribution reads muster's log since the tool-using turn began:

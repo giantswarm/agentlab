@@ -9,8 +9,13 @@ turn, whose Dex id_token the gateway forwards. Slack is its only channel
 (since 2.0, giantswarm/klaus-gateway#319), and no workspace answers the lab,
 so the proof stands in for Slack on both sides: a fake Slack Web API that
 records what each thread shows, and signed Events API callbacks and Block
-Kit clicks as the people's messages and buttons. The lab carries the
-gateway in two shapes, and `agentlab klaus-gateway-test` proves both:
+Kit clicks as the people's messages and buttons. Events are delivered the
+way Slack delivers them. If the gateway does not answer an event with a
+2xx within three seconds, the event is sent again, at most three times,
+with `X-Slack-Retry-Num` and `X-Slack-Retry-Reason`. Each retry is printed
+in the proof's output. A click is sent once, because Slack does not resend
+one either. The lab carries the gateway in two shapes, and
+`agentlab klaus-gateway-test` proves both:
 
 - **On the host** — the released image or a local build, its a2a target the
   lab's *public* `grpcs://` hostname with the lab CA and the JWT policy at
@@ -97,8 +102,9 @@ platform:
   verifies it with the lab CA it already trusts (`extraCaFile`).
 - **What the chart renders** with `obo.store: secret`: Deployment
   `klaus-gateway` (`KLAUS_GATEWAY_OBO_STORE=secret`, no store volume, the
-  default RollingUpdate strategy — a mounted ReadWriteOnce claim is what used
-  to force Recreate), the empty link Secret `klaus-gateway-obo-links` with
+  routing store `--store=valkey` on the platform's Valkey; a release before
+  giantswarm/klaus-gateway#651 runs one replica with Recreate, and more than
+  one replica must roll), the empty link Secret `klaus-gateway-obo-links` with
   `helm.sh/resource-policy: keep`, and Role + RoleBinding
   `klaus-gateway-obo-links` granting the gateway's ServiceAccount
   `get`/`update`/`patch` on exactly that Secret (`resourceNames`; no
@@ -168,6 +174,25 @@ and, on a lab with the component, continues on it:
    muster's sign-in link. A workspace prompt (the person has workspaces,
    whatever an earlier proof left in their name) is answered with No
    workspace: the turn proves the gateway, not a workspace.
+9b. **Two replicas, rolled mid-turn** (giantswarm/klaus-gateway#651). The
+   component runs the routing store its replicas share, the platform's Valkey
+   (`klausGateway.routing.store: valkey`, which the lab sets), next to the
+   Secret link store. The step scales Deployment `klaus-gateway` to two
+   replicas with the RollingUpdate strategy the klaus-gateway chart renders on
+   those stores (surge one, none unavailable), and puts both back on every
+   exit path. In step 9's conversation, a count asked through one pod runs for
+   minutes; a question is sent through the other pod and queues behind it;
+   then the Deployment rolls, both pods replaced one at a time. The proof
+   reads every pod's log, keeping the last read of a pod the rollout removed:
+   a pod records `turn_resume` for the thread (another pod took the turn
+   over), the count repeats no run of five lines in order (it was continued,
+   not replayed; a stream cut mid-line leaves fragments equal to single count
+   lines, which a replay's runs are not), and the queued
+   question is answered once. After the rollout, a tool call through one new
+   pod pauses on the approval card, and Approve through the other new pod
+   resumes the task in place to completion. A component on another routing
+   store skips the step with a note: two Slack pods that do not share their
+   state must not overlap.
 10. **The egress refusal notice.** The chart runs the notices
     (`klausGateway.refusals`) where Slack, kagent and Substrate are, from
     agent-platform 4.154.0 on; the lab sets only `refusals.interval: 10s`.

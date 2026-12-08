@@ -377,15 +377,15 @@ func backstageDevOverlay(cfg *config.Config, apiserver string, caData []byte, us
 		},
 		"catalog": map[string]any{
 			"locations": []any{map[string]any{
-				"type":   "file",
-				"target": usersFile,
-				"rules":  []any{map[string]any{"allow": []string{"User", "Group"}}},
+				fieldTypeKey: "file",
+				"target":     usersFile,
+				"rules":      []any{map[string]any{"allow": []string{"User", "Group"}}},
 			}},
 		},
 		// #nosec G101 -- no credential: the provider's name and the public cluster CA
 		familyKubernetes: map[string]any{
 			"clusterLocatorMethods": []any{map[string]any{
-				"type": "config",
+				fieldTypeKey: "config",
 				"clusters": []any{map[string]any{
 					nameKey:             platformNamespace,
 					urlKey:              apiserver,
