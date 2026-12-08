@@ -331,7 +331,8 @@ resolves the person; a session (the person's `Session`) is created on
 the first message with a `requestId` and a repeat answers the same instance;
 the turn streams (`…/messages/stream`, SSE frames of A2A v1 events) and the
 agent's tool call reaches muster as the person (muster's
-`forwarded_id_token_accepted` audit event names them, in the turn's window);
+`forwarded_id_token_accepted` audit event names them by `email_hash`, in the
+turn's window);
 the instance is quiescent after the turn — the gateway gives the worker back
 and the runtime is a snapshot, the logical state still `READY` (`SUSPENDED`
 is the explicit suspend) — and the next message resumes the conversation

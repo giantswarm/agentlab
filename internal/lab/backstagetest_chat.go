@@ -3,6 +3,8 @@ package lab
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"slices"
@@ -638,12 +640,24 @@ func musterAttributedTurn(email string, since time.Duration) error {
 	if err != nil {
 		return fmt.Errorf("reading muster's log: %w", err)
 	}
-	for _, line := range strings.Split(logs, "\n") {
-		if strings.Contains(line, musterTokenAcceptedLog) && strings.Contains(line, `"email":"`+email+`"`) {
-			return nil
-		}
+	if loggedAcceptedToken(logs, email) {
+		return nil
 	}
 	return fmt.Errorf("muster logged no %s audit event for %s during the turn — the agent's tool call did not reach muster as the person", musterTokenAcceptedLog, email)
+}
+
+// loggedAcceptedToken reports whether a forwarded_id_token_accepted audit
+// event in logs names the person. mcp-oauth records the email as email_hash,
+// the first 16 hex digits of its SHA-256 (mcp-oauth docs/security.md).
+func loggedAcceptedToken(logs, email string) bool {
+	sum := sha256.Sum256([]byte(email))
+	field := `"email_hash":"` + hex.EncodeToString(sum[:])[:16] + `"`
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.Contains(line, musterTokenAcceptedLog) && strings.Contains(line, field) {
+			return true
+		}
+	}
+	return false
 }
 
 // codeword is the fact turn one tells and turn two must recall: a word the
