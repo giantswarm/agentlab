@@ -280,7 +280,10 @@ with Dex doing the logins.
   `platform.devImages.klaus-gateway` swaps a build in. The proof's component
   half: the Role scoped to the link Secret, two links seeded through
   `pkg/auth/musterlink`, the pod deleted and its replacement Ready with the
-  same links, a Slack turn through the pod. That part links the person with a
+  same links, a Slack turn through the pod, and two replicas on the Valkey
+  routing store (`klausGateway.routing.store: valkey`) rolled mid-turn: the
+  turn taken over without a replay, a queued message answered once, an
+  approval card one pod posted approved through the other. That part links the person with a
   record carrying the lab user's own Dex id_token — never "fix" that with a
   fake muster identity. `--part refresh` is the one real OBO sign-in: muster's
   values let the component's CIMD host and its redirect URI resolve to the

@@ -9,6 +9,8 @@ import (
 	"github.com/giantswarm/agentlab/internal/config"
 )
 
+const routeNamespacesTestChartVersion = "4.194.0"
+
 // The observability route's namespace reaches gatewayApi.gateway.routeNamespaces
 // from the first release whose edge admits only listed namespaces; an older
 // release, or a lab without observability, gets no key.
@@ -18,10 +20,10 @@ func TestEdgeRouteNamespacesValues(t *testing.T) {
 		observability bool
 		want          []string
 	}{
-		{chart: "4.194.0", observability: true, want: []string{observabilityNamespace}},
+		{chart: routeNamespacesTestChartVersion, observability: true, want: []string{observabilityNamespace}},
 		{chart: "4.194.0-rc.2", observability: true, want: []string{observabilityNamespace}},
 		{chart: "4.194.0-rc.1", observability: true},
-		{chart: "4.194.0", observability: false},
+		{chart: routeNamespacesTestChartVersion, observability: false},
 	} {
 		cfg := config.Default()
 		cfg.Platform.ChartVersion = tc.chart

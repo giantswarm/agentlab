@@ -17,7 +17,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
+
+const slackTestCardTS = "9.1"
 
 // callFake posts one Web API call to the fake the way the gateway does:
 // params form-encoded, or body as JSON.
@@ -160,7 +164,7 @@ func TestSlackDriver(t *testing.T) {
 	if _, err := d.reply("UP", root, slackStopWord); err != nil {
 		t.Fatal(err)
 	}
-	card := slackMessage{TS: "9.1", Channel: "C1", ThreadTS: root, Blocks: []map[string]any{{fieldTypeKey: slackBlockActions, slackKeyElements: []any{
+	card := slackMessage{TS: slackTestCardTS, Channel: "C1", ThreadTS: root, Blocks: []map[string]any{{fieldTypeKey: slackBlockActions, slackKeyElements: []any{
 		map[string]any{fieldTypeKey: slackButton, slackKeyActionID: slackActionApprove, slackKeyValue: `{"t":"` + root + `","id":"task-1"}`},
 	}}}}
 	if err := d.click("UP", card, slackActionApprove); err != nil {
@@ -229,10 +233,54 @@ func TestSlackDriver(t *testing.T) {
 	if click.Container.IsEphemeral {
 		t.Error("a click on a message says is_ephemeral")
 	}
-	if click.Type != "block_actions" || click.User.ID != "UP" || click.Channel.ID != "C1" || click.Container.MessageTS != "9.1" ||
+	if click.Type != "block_actions" || click.User.ID != "UP" || click.Channel.ID != "C1" || click.Container.MessageTS != slackTestCardTS ||
 		len(click.Actions) != 1 || click.Actions[0].ActionID != slackActionApprove || !strings.Contains(click.Actions[0].Value, "task-1") ||
 		!reflect.DeepEqual(click.Message.Blocks, card.Blocks) || !strings.HasSuffix(click.ResponseURL, slackResponsePath) {
 		t.Errorf("click = %+v", click)
+	}
+}
+
+// An event the gateway does not acknowledge is delivered again the way Slack
+// delivers it: the same body, numbered, with the reason; three retries at most.
+// A click is not sent again.
+func TestSlackDriverRedeliversFailedEvents(t *testing.T) {
+	type attempt struct{ num, reason, body string }
+	var got []attempt
+	failures := 1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got = append(got, attempt{r.Header.Get("X-Slack-Retry-Num"), r.Header.Get("X-Slack-Retry-Reason"), string(body)})
+		if len(got) <= failures {
+			http.Error(w, "event could not be stored", http.StatusServiceUnavailable)
+		}
+	}))
+	defer srv.Close()
+	d := newSlackDriver(srv.URL, "sekrit", startTestFake(t, nil), "C1")
+
+	if _, err := d.mention("UP", "", "hello"); err != nil {
+		t.Fatalf("an event the retry delivers: %v", err)
+	}
+	if len(got) != 2 || got[0].num != "" || got[1].num != "1" || got[1].reason != "http_error" || got[1].body != got[0].body {
+		t.Fatalf("attempts = %+v", got)
+	}
+
+	got, failures = nil, 10
+	if _, err := d.mention("UP", "", "hello"); err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("an event never acknowledged: %v", err)
+	}
+	if len(got) != 4 || got[3].num != "3" {
+		t.Fatalf("attempts = %+v", got)
+	}
+
+	got = nil
+	card := slackMessage{TS: slackTestCardTS, Channel: "C1", Blocks: []map[string]any{{fieldTypeKey: slackBlockActions, slackKeyElements: []any{
+		map[string]any{fieldTypeKey: slackButton, slackKeyActionID: slackActionApprove, slackKeyValue: "v"},
+	}}}}
+	if err := d.click("UP", card, slackActionApprove); err == nil {
+		t.Fatal("a refused click reads as delivered")
+	}
+	if len(got) != 1 {
+		t.Fatalf("a click was sent %d times", len(got))
 	}
 }
 
@@ -262,6 +310,45 @@ func TestSlackDriverEphemeralClick(t *testing.T) {
 	}
 	if !click.Container.IsEphemeral {
 		t.Errorf("a click on an ephemeral does not say is_ephemeral: %s", payload)
+	}
+}
+
+func TestSlackDriverRetriesAFailedEvent(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failures int
+	}{
+		{name: "acknowledged on the retry", failures: 1},
+		{name: "acknowledged on the second retry", failures: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bodies []string
+			var retries []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				bodies = append(bodies, string(b))
+				retries = append(retries, r.Header.Get("X-Slack-Retry-Num")+"/"+r.Header.Get("X-Slack-Retry-Reason"))
+				timestamp := r.Header.Get("X-Slack-Request-Timestamp")
+				expectedSignature := slackSignature("sekrit", timestamp, b)
+				if timestamp == "" || r.Header.Get("X-Slack-Signature") != expectedSignature {
+					t.Error("event delivery has no valid Slack signature")
+				}
+				if len(bodies) <= tc.failures {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			defer srv.Close()
+			d := newSlackDriver(srv.URL, "sekrit", startTestFake(t, nil), "C1")
+
+			_, err := d.mention("UP", "", "hello")
+			require.NoError(t, err)
+			wantRetries := []string{"/", "1/http_error", "2/http_error"}
+			require.Equal(t, wantRetries[:tc.failures+1], retries)
+			require.Len(t, bodies, tc.failures+1)
+			for _, body := range bodies[1:] {
+				require.Equal(t, bodies[0], body)
+			}
+		})
 	}
 }
 

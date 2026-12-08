@@ -612,7 +612,7 @@ func KlausGatewayTest(cfg *config.Config, email string, opts KlausGatewayTestOpt
 	var component *componentOutcome
 	var egressRefusal, deletedRefusal *refusalOutcome
 	if cfg.KlausGatewayEnabled() {
-		if component, err = klausGatewayComponentProof(cfg, token, identity, user, fake, people.component); err != nil {
+		if component, err = klausGatewayComponentProof(cfg, api, token, identity, user, fake, people.component); err != nil {
 			return err
 		}
 		if egressRefusal, err = klausGatewayRefusalProof(cfg, token, user, fake, emails, false); err != nil {
