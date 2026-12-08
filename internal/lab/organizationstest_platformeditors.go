@@ -269,11 +269,11 @@ func (pe *organizationsPlatformEditors) gatedChecks() []organizationCheck {
 		{surface: surfaceAgentManager, run: pe.adminCommitRefused,
 			boundary: fmt.Sprintf("that cluster-admin's create_agent in %s in mode commit is refused (forbidden by agent-manager) before any pull request is opened", home)},
 		{surface: surfaceAgentManager, run: pe.editorChangesAndDeletes,
-			boundary: fmt.Sprintf("the platform editor changes and deletes their agent in %s", home)},
+			boundary: fmt.Sprintf("the platform editor changes and deletes their agent in %s, its agent chart source staying", home)},
 		{surface: surfaceAgentManager, run: pe.adminWritesInOrganization,
 			boundary: "that cluster-admin still creates and deletes agents in an organization they administer and in its public namespace"},
 		{surface: surfaceAgentManager, run: pe.editorFirstAgents,
-			boundary: fmt.Sprintf("the platform editor creates and deletes an agent in every other platform namespace than %s, each keeping its agent chart source", home)},
+			boundary: fmt.Sprintf("the platform editor creates and deletes an agent in every other platform namespace than %s, each keeping its agent chart source before and after", home)},
 	}
 }
 
@@ -433,8 +433,9 @@ func (pe *organizationsPlatformEditors) editorCreates() (string, error) {
 // (giantswarm/agent-platform#1267), and with platform editors a
 // cluster-admin's first write is refused, so nobody creates the first agent
 // of a platform namespace without a keeper of its source through
-// agent-manager. agent-platform-operator keeps public-agents' source; the
-// kagent namespace's exists only while an agent runs there.
+// agent-manager. agent-platform-operator keeps public-agents' source, and
+// the kagent namespace's from giantswarm/agent-platform-operator#96; before
+// that, the kagent namespace's exists only while an agent runs there.
 func chartSourceKept(ns string) error {
 	gvr, err := gvrFor(ociRepositoriesResource)
 	if err != nil {
@@ -447,7 +448,7 @@ func chartSourceKept(ns string) error {
 	case err != nil:
 		return err
 	case !exists:
-		return fmt.Errorf("%s has no agent chart OCIRepository %s: agent-manager writes it as the caller with the namespace's first agent, agent-platform:editor may only read it (giantswarm/agent-platform#1267) and the platform editors' gate refuses a cluster-admin's write, so no person can create the first agent there through agent-manager. It stays while an agent runs there (agent-manager deletes it with the namespace's last agent, as the caller); the namespace needs a keeper of its agent chart source, as agent-platform-operator keeps public-agents' (docs/agents.md \"The platform editors part\")", ns, agentChartSourceName)
+		return fmt.Errorf("%s has no agent chart OCIRepository %s: agent-manager writes it as the caller with the namespace's first agent, agent-platform:editor may only read it (giantswarm/agent-platform#1267) and the platform editors' gate refuses a cluster-admin's write, so no person can create the first agent there through agent-manager. agent-platform-operator keeps it in public-agents and, from giantswarm/agent-platform-operator#96 with the chart's admission policy admitting it (giantswarm/agent-platform#1630), in the kagent namespace (docs/agents.md \"The platform editors part\")", ns, agentChartSourceName)
 	}
 	return nil
 }
@@ -501,7 +502,7 @@ func (pe *organizationsPlatformEditors) keptHome() string {
 
 // editorFirstAgents: the editor creates and deletes an agent in every other
 // platform namespace, which fails, naming the finding, where it keeps no
-// agent chart source.
+// agent chart source, or where the source goes with the agent.
 func (pe *organizationsPlatformEditors) editorFirstAgents() (string, error) {
 	var done []string
 	for _, ns := range pe.platform {
@@ -511,13 +512,25 @@ func (pe *organizationsPlatformEditors) editorFirstAgents() (string, error) {
 		if err := chartSourceKept(ns); err != nil {
 			return "", err
 		}
-		if _, err := pe.answered(pe.editor.Email, pe.editorToken, "create_agent", pe.createArgs(platformEditorsAgent, map[string]any{namespaceKey: ns})); err != nil {
+		extra := map[string]any{namespaceKey: ns}
+		if ns != pe.platform[0] {
+			// No model of the lab's there (public-agents): the platform's
+			// admin adds one, as for the part's home.
+			if err := pe.placeModel(ns, "as a platform admin adds it"); err != nil {
+				return "", err
+			}
+			extra[modelConfigKey] = organizationModel
+		}
+		if _, err := pe.answered(pe.editor.Email, pe.editorToken, "create_agent", pe.createArgs(platformEditorsAgent, extra)); err != nil {
 			return "", err
 		}
 		if _, err := pe.answered(pe.editor.Email, pe.editorToken, "delete_agent", map[string]any{nameKey: platformEditorsAgent, namespaceKey: ns}); err != nil {
 			return "", err
 		}
 		if err := waitAgentGone(ns, platformEditorsAgent); err != nil {
+			return "", err
+		}
+		if err := chartSourceStays(ns); err != nil {
 			return "", err
 		}
 		done = append(done, ns)
@@ -620,7 +633,25 @@ func (pe *organizationsPlatformEditors) adminCommitRefused() (string, error) {
 // editorChangesAndDeletes: the editor's update_agent changes the agent's
 // HelmRelease and their delete_agent removes it.
 func (pe *organizationsPlatformEditors) editorChangesAndDeletes() (string, error) {
-	return platformAgentChangeAndDelete(pe.editor.Email, pe.editorToken, pe)
+	text, err := platformAgentChangeAndDelete(pe.editor.Email, pe.editorToken, pe)
+	if err != nil {
+		return "", err
+	}
+	if err := chartSourceStays(pe.home); err != nil {
+		return "", err
+	}
+	return text + fmt.Sprintf("; the agent chart OCIRepository %s/%s stays", pe.home, agentChartSourceName), nil
+}
+
+// chartSourceStays fails when ns lost its agent chart OCIRepository with the
+// delete of the part's agent: the source the operator keeps is not
+// agent-manager's to delete with a namespace's last agent, and the next
+// editor's first agent there would need it again.
+func chartSourceStays(ns string) error {
+	if err := chartSourceKept(ns); err != nil {
+		return fmt.Errorf("the agent chart OCIRepository %s/%s went with the delete of %s: agent-manager deletes a namespace's chart source with its last agent unless agent-platform-operator keeps it (its label agent-platform.giantswarm.io/organization-object), and a platform editor cannot create it again: %w", ns, agentChartSourceName, platformEditorsAgent, err)
+	}
+	return nil
 }
 
 // platformAgentChangeAndDelete: the person's update_agent of

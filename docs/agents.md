@@ -1058,9 +1058,10 @@ cluster-admin outside it. The part reads agent-manager's flags and proves:
 - `get_info`'s `namespaces.managed` leaves the platform namespaces out for
   the admin and lists them for the editor;
 - the editor creates an agent in the first platform namespace that keeps an
-  agent chart source (`public-agents`, whose `agent` OCIRepository
-  agent-platform-operator keeps; the part places the lab's model there, as a
-  platform admin would);
+  agent chart source (`kagent`, whose `agent` OCIRepository
+  agent-platform-operator keeps from giantswarm/agent-platform-operator#96,
+  else `public-agents`, where the part places the lab's model, as a platform
+  admin would);
 - the admin's `create_agent` in every platform namespace (a dry run and a
   write), and their `update_agent` and `delete_agent` of the editor's agent
   (each a dry run and a write), are refused `forbidden` by agent-manager,
@@ -1069,17 +1070,20 @@ cluster-admin outside it. The part reads agent-manager's flags and proves:
 - with mode commit, the admin's write in mode commit is refused the same way,
   before any pull request; a lab without it is a `SKIP` (agent-manager refuses
   mode commit there before the gate);
-- the editor changes and deletes their agent;
+- the editor changes and deletes their agent, and the namespace keeps its
+  agent chart source (agent-manager deletes none the operator keeps);
 - the admin still creates and deletes an agent in `agentlab-b` and in its
   public namespace;
-- the editor creates and deletes an agent in every other platform namespace.
-  This fails on a fresh lab for `kagent`: agent-manager writes a namespace's
-  agent chart OCIRepository as the caller with its first agent (and deletes
-  it with its last), `agent-platform:editor` may only read it
+- the editor creates and deletes an agent in every other platform namespace,
+  the namespace keeping its agent chart source before and after.
+  agent-manager writes a namespace's agent chart OCIRepository as the caller
+  with its first agent (and deletes it with its last unless the operator
+  keeps it), `agent-platform:editor` may only read it
   (giantswarm/agent-platform#1267), and the gate refuses the cluster-admin
-  who wrote it before. Until a keeper places `kagent/agent`, as the operator
-  places `public-agents/agent`, nobody creates the first agent in `kagent`
-  through agent-manager.
+  who wrote it before. So the part fails on a fresh lab for `kagent` until
+  agent-platform-operator keeps `kagent/agent` as it keeps
+  `public-agents/agent` (giantswarm/agent-platform-operator#96, with the
+  chart's admission policy admitting it, giantswarm/agent-platform#1630).
 
 `move_agent` moves between an organization's two namespaces only, so its
 refusal of a move into or out of a platform namespace is a `SKIP`: no
