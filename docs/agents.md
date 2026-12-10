@@ -120,8 +120,8 @@ rules; see [Backstage](backstage.md)):
   whose configuration says where the key is never runs on a placeholder. See
   [Secret sources](secrets.md).
 - **`$ANTHROPIC_API_KEY`** on the host, when no source is recorded: the
-  Secret is created from it in-process (left alone once it holds a real key;
-  delete it and re-run to rotate).
+  Secret is created from it in-process, and a later run replaces a different
+  key in it (a rotated one) and leaves the same key alone.
 - **A placeholder** otherwise, as for an [extra model](models.md) without a
   key: the ModelConfig resolves and agents start, but every turn on it fails
   at Anthropic until the key is placed — the run says so, loudly, with the

@@ -3,6 +3,7 @@ package lab
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"os"
 	"time"
@@ -59,7 +60,8 @@ var (
 //     placeholder and a missing key are replaced.
 //   - $ANTHROPIC_API_KEY in the host environment: the Secret is created from
 //     it, in-process, so the key never appears in a process's argv or in a
-//     file; a real key already there is left alone, the placeholder replaced.
+//     file; the placeholder and a different key (a rotated one) are replaced,
+//     the same key is left alone.
 //   - neither: the placeholder (placeholderAPIKey, as for an extra model
 //     without a key), so the ModelConfig resolves and agent pods boot; every
 //     turn on it fails at Anthropic until the key is placed, which the warning
@@ -87,15 +89,25 @@ func ensureAnthropicKey(cfg *config.Config, s anthropicKeySecret) (wrote bool, e
 	}
 	if key := os.Getenv(AnthropicKeyEnv); key != "" {
 		if state == anthropicKeyReal {
-			note("secret %s/%s already holds a key, leaving it alone (delete it and re-run to rotate)", s.ns, s.name)
-			return false, nil
+			same, err := anthropicSecretHolds(context.Background(), s.ns, s.name, []byte(key))
+			if err != nil {
+				return false, err
+			}
+			if same {
+				note("secret %s/%s already holds the key in $%s", s.ns, s.name, AnthropicKeyEnv)
+				return false, nil
+			}
 		}
 		// Applied in-process, so the key never appears in a process's argv or
-		// in a file; server-side apply replaces the placeholder.
+		// in a file; server-side apply replaces the placeholder or a rotated key.
 		if err := ensureSecret(s.ns, s.name, corev1.SecretTypeOpaque, map[string][]byte{anthropicSecretKey: []byte(key)}); err != nil {
 			return false, err
 		}
-		note("created secret %s/%s from $%s", s.ns, s.name, AnthropicKeyEnv)
+		if state == anthropicKeyReal {
+			note("replaced the key in secret %s/%s with the one in $%s", s.ns, s.name, AnthropicKeyEnv)
+		} else {
+			note("created secret %s/%s from $%s", s.ns, s.name, AnthropicKeyEnv)
+		}
 		return true, nil
 	}
 	switch state {
@@ -165,6 +177,24 @@ func anthropicSecretState(ctx context.Context, ns, name string) (anthropicKeySta
 		return anthropicKeyMissing, err
 	}
 	return classifyAnthropicKey(obj), nil
+}
+
+// anthropicSecretHolds reports whether the Secret's key equals want. The
+// comparison runs in agentlab's process and is constant-time; neither value
+// is kept or printed.
+func anthropicSecretHolds(ctx context.Context, ns, name string, want []byte) (bool, error) {
+	obj, err := getObject(ctx, gvrSecrets, ns, name)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	value, err := secretDataValue(obj, anthropicSecretKey)
+	if err != nil {
+		return false, nil
+	}
+	return subtle.ConstantTimeCompare(value, want) == 1, nil
 }
 
 func classifyAnthropicKey(secret *unstructured.Unstructured) anthropicKeyState {

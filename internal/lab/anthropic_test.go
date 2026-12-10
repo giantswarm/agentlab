@@ -106,7 +106,8 @@ func TestEnsureAnthropicSecretPlaceholder(t *testing.T) {
 }
 
 // TestEnsureAnthropicSecretFromEnv: the variable creates the Secret, replaces
-// the placeholder, and never overwrites a real key.
+// the placeholder and a different key (a rotated one), and leaves the same
+// key alone.
 func TestEnsureAnthropicSecretFromEnv(t *testing.T) {
 	t.Setenv(AnthropicKeyEnv, testEnvKey)
 	fakeSecretSources(t, nil)
@@ -119,7 +120,8 @@ func TestEnsureAnthropicSecretFromEnv(t *testing.T) {
 	}{
 		{name: "no Secret", wantWrote: true, wantKey: testEnvKey},
 		{name: "over the placeholder", seed: anthropicSecretWith(placeholderAPIKey), wantWrote: true, wantKey: testEnvKey},
-		{name: "a real key stays", seed: anthropicSecretWith(testRealKey), wantKey: testRealKey},
+		{name: "a different key is replaced", seed: anthropicSecretWith(testRealKey), wantWrote: true, wantKey: testEnvKey},
+		{name: "the same key stays", seed: anthropicSecretWith(testEnvKey), wantKey: testEnvKey},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var f *fakeLab
