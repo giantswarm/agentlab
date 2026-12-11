@@ -405,3 +405,28 @@ func TestDefaultModelAgentGrants(t *testing.T) {
 		t.Errorf("without the flag the rows stay granted: remaining %v, error %v", got, err)
 	}
 }
+
+func TestSharedSkillsGrants(t *testing.T) {
+	values := map[string]any{
+		"agentPlatformOrganizations": map[string]any{valuesEnabled: true},
+		"skillManager":               map[string]any{"sharedCredential": map[string]any{valuesEnabled: true}},
+	}
+	discovery := "namespaces  []  []  [get list]"
+	rows := []string{
+		"secrets  []  []  [create]",
+		"secrets  []  [agent-platform-shared-skills-token]  [get update]",
+	}
+	if got, err := rulesBeyondGrants(append([]string{discovery}, rows...), agentManagerGrants(values, true)); err != nil || len(got) != 0 {
+		t.Errorf("the shared credential's rows: %v, %v; want nothing granted", got, err)
+	}
+	if _, err := rulesBeyondGrants([]string{discovery, rows[0]}, agentManagerGrants(values, true)); err == nil {
+		t.Error("the shared credential's get and update missing: want an error")
+	}
+	if got, _ := rulesBeyondGrants(append([]string{discovery}, rows...), agentManagerGrants(map[string]any{"agentPlatformOrganizations": map[string]any{valuesEnabled: true}}, true)); len(got) != 2 {
+		t.Errorf("with the switch off: %v; want both rows granted beyond", got)
+	}
+	wider := []string{discovery, rows[0], rows[1], "secrets  []  []  [get]"}
+	if got, err := rulesBeyondGrants(wider, agentManagerGrants(values, true)); err != nil || len(got) != 1 {
+		t.Errorf("get on every Secret: %v, %v; want it granted beyond", got, err)
+	}
+}
