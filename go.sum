@@ -233,8 +233,8 @@ github.com/frankban/quicktest v1.14.6 h1:7Xjx+VpznH+oBnejlPUj8oUpdxnVs4f8XU8WnHk
 github.com/frankban/quicktest v1.14.6/go.mod h1:4ptaffx2x8+WTWXmUCuVU6aPUX1/Mz7zb5vbUoiM6w0=
 github.com/fxamacker/cbor/v2 v2.9.3 h1:oQBnFATpNdY8gJHTndDDv5Xl4QqNaz51G5LLEPhng3Q=
 github.com/fxamacker/cbor/v2 v2.9.3/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
-github.com/giantswarm/giantswarm-platform-manager v0.103.1 h1:8BRNU/5iAr5yeY+c8L4Dut6hK2qubhC2GWFSgtKQAyA=
-github.com/giantswarm/giantswarm-platform-manager v0.103.1/go.mod h1:4ZbMMqb0Nsdc7nbmzefLvjBbPxCJY+qix7OKvixz1lE=
+github.com/giantswarm/giantswarm-platform-manager v0.107.0 h1:wH6jZRF9ymsiZj3F3ph5riKTJRImfmMbmBrvhyXgvt4=
+github.com/giantswarm/giantswarm-platform-manager v0.107.0/go.mod h1:HKhA9LYv5jan+gnh0sFvfTwH+t1yMsC8z88ax7RSTow=
 github.com/giantswarm/go-selfupdate v1.7.7 h1:VU9EUr+VRlnd/XRPNLy4SVnObdqwuXE7Fnz5mBE88SQ=
 github.com/giantswarm/go-selfupdate v1.7.7/go.mod h1:nqRW1Io8Ixo3x8tSnLKkpfenWn2PRf/Zcu548PZp780=
 github.com/giantswarm/klaus-gateway v1.21.0 h1:sIdKo97SBYCavdAf2jyMpTTtOmep/b6otknbGpeHAVI=
