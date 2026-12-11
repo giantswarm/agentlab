@@ -439,3 +439,33 @@ func TestNetworkPolicyStandInsDelete(t *testing.T) {
 		})
 	}
 }
+
+// TestConnectorManagerNetworkPolicyOff pins connector-manager's own policy
+// off in the lab, with platform.networkPolicy off and on: its MCP port admits
+// muster's pods by label (muster runs hostNetwork unless
+// platform.musterPodNetwork) and its egress is TCP 443 and 6443 only, which
+// does not reach the lab Dex's port.
+func TestConnectorManagerNetworkPolicyOff(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		cfg := config.Default()
+		cfg.Platform.NetworkPolicy = on
+		cfg.Platform.MusterPodNetwork = on
+		out, err := renderTemplate(cfg, platformValuesTemplate, func(d *tmplData) { d.NodeIP = testNodeIP })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v struct {
+			ConnectorManager struct {
+				NetworkPolicy struct {
+					Enabled *bool `yaml:"enabled"`
+				} `yaml:"networkPolicy"`
+			} `yaml:"connector-manager"`
+		}
+		if err := yaml.Unmarshal(out, &v); err != nil {
+			t.Fatal(err)
+		}
+		if got := v.ConnectorManager.NetworkPolicy.Enabled; got == nil || *got {
+			t.Errorf("platform.networkPolicy %v: connector-manager.networkPolicy.enabled = %v, want false", on, got)
+		}
+	}
+}
