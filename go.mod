@@ -46,7 +46,7 @@ require (
 	k8s.io/cli-runtime v0.37.4
 	k8s.io/client-go v0.37.4
 	k8s.io/klog/v2 v2.140.0
-	oras.land/oras-go/v2 v2.7.0
+	oras.land/oras-go/v2 v2.7.1
 	sigs.k8s.io/kind v0.33.0
 	sigs.k8s.io/kustomize/api v0.21.2
 	sigs.k8s.io/kustomize/kyaml v0.21.2
