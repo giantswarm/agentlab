@@ -1061,6 +1061,13 @@ renders `kagent.providers` and the kagent chart's `default-model-config`.
   for the sake of policies the lab never tests; the CRDs alone let the charts
   install and validate their policies against the real schema, and enforce
   nothing. Named as a lab-only difference in docs/platform.md.
+- **connector-manager's own NetworkPolicy off** (`connector-manager.networkPolicy.enabled: false`
+  in `internal/lab/templates/agent-platform-values.yaml.tmpl`, also with
+  `platform.networkPolicy`) — its MCP port admits muster's pods by label,
+  but the lab's muster runs hostNetwork unless `platform.musterPodNetwork`,
+  so muster's calls time out; and its egress is TCP 443 and 6443 only, so the
+  token check cannot reach the lab Dex on its own port. An installation's
+  muster is on the pod network and its issuer on 443.
 - **Flux's Kustomization CRD served without kustomize-controller**
   (`kustomize.toolkit.fluxcd.io/v1`,
   `internal/lab/templates/flux-kustomization-crd.yaml`, verbatim from the

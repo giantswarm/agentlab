@@ -1625,6 +1625,16 @@ backstage:
         readOnly: true
 {{- end }}
 
+# connector-manager's own NetworkPolicy, off in the lab with
+# platform.networkPolicy off and on: its MCP port admits muster's pods by
+# label, and muster runs hostNetwork unless platform.musterPodNetwork, so its
+# calls arrive from the node's address; its egress is TCP 443 and 6443 only,
+# which does not reach the lab Dex on its own port. Rendered whether or not
+# the component is on; the meta chart reads it only while it is.
+connector-manager:
+  networkPolicy:
+    enabled: false
+
 valkey:
   ciliumNetworkPolicy:
     enabled: false
