@@ -79,20 +79,55 @@ message Session {
   // every turn moves it. Unset until the first turn. The owner of a volume
   // source cleans up the session's directory a while after it.
   google.protobuf.Timestamp last_turn_time = 20;
+  // Output only. The tool images the session was created with.
+  repeated SessionToolImage tool_images = 21;
+}
+
+// SessionToolImage is a digest-pinned OCI image mounted read-only into one
+// session's runtime at /opt/kagent/tools/<name>.
+message SessionToolImage {
+  string name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 58
+    pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+  }];
+  string oci = 2 [(buf.validate.field).string = {
+    max_len: 512
+    pattern: "^[^\\s@]+@sha256:[a-f0-9]{64}$"
+  }];
+  repeated string egress_destinations = 3 [(buf.validate.field).repeated = {
+    max_items: 32
+    items: {
+      string: {
+        min_len: 1
+        max_len: 2048
+      }
+    }
+  }];
 }
 
 // SessionProvider is a host whose credential a session gets: the egress
 // gateway sets it on requests to hostname with scheme, from a token the named
-// broker exchanges for audience. No credential is part of it.
+// broker exchanges for audience. No credential is part of it. One host may
+// carry a provider per path prefix: a request takes the provider with the
+// longest prefix its path lies under, the one without a prefix otherwise.
 message SessionProvider {
+  reserved 4, 5;
+  reserved "username", "broker";
   string hostname = 1;
-  string audience = 2;
-  // "Bearer" or "Basic".
+  // The provider instance as clients read it before provider existed: equal
+  // to provider on a new Session, and read as provider when that is empty on
+  // a Session stored before it.
+  string audience = 2 [deprecated = true];
+  // "Basic" (git) or "Bearer" (the provider's API).
   string scheme = 3;
-  // The user name of the Basic scheme; empty for Bearer.
-  string username = 4;
-  // The token broker that exchanges the person's token for audience.
-  string broker = 5;
+  // The request paths under this prefix, a path starting and ending with
+  // "/" (GitLab's "/api/"); empty for every path of hostname.
+  string path_prefix = 6;
+  // The provider instance, one DNS label: the credential rule on hostname
+  // names ate-secret://<the installation's credential authority>/<provider>/git
+  // for Basic and .../api for Bearer.
+  string provider = 7;
 }
 
 // SessionVolumeSource names an existing read-write-many volume and how the
@@ -200,6 +235,25 @@ message CreateSessionRequest {
     max_len: 16384
     pattern: "^[^\\p{Z}\\p{Cc}]*$"
   }];
+  // Optional. The caller binds the session's actor to its person at the
+  // installation's providers that verify the actor's own JWT once the session
+  // exists. A session without volume_source then lists those providers, so the
+  // egress gateway hands its actor that JWT on their hosts; without it, such a
+  // session lists none and its runtime keeps sending the caller's credential
+  // there, since a provider refuses an actor nobody bound. A session with
+  // volume_source gets what its admission admits either way.
+  bool bind_actor = 8;
+  // Optional tool images mounted into this session's runtime.
+  repeated SessionToolImage tool_images = 9 [(buf.validate.field) = {
+    repeated: {max_items: 16}
+    cel: [
+      {
+        id: "session.tool_image_names_unique"
+        message: "tool image names must be unique"
+        expression: "this.map(t, t.name).unique()"
+      }
+    ]
+  }];
 }
 
 message CreateSessionResponse {
@@ -224,6 +278,16 @@ message ListSessionsRequest {
   reserved "agent_template", "harness";
   // Filters by the Agent that produced each session's pinned revision.
   ResourceReference agent = 6;
+  // Filters by the namespace of the Agent that produced each session's pinned
+  // revision, including Agents that no longer exist. Empty lists every
+  // namespace.
+  string namespace = 7 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {
+      max_len: 63
+      pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+    }
+  }];
 }
 
 message ListSessionsResponse {
