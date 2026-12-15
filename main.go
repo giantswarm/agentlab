@@ -144,6 +144,8 @@ Claude Code: claude mcp add --transport http muster https://muster.127.0.0.1.nip
 		inGroup(groupTesting, skillsTestCmd()),
 		inGroup(groupTesting, substrateStepTestCmd()),
 		inGroup(groupTesting, kagentStepTestCmd()),
+		inGroup(groupTesting, seedCmd()),
+		inGroup(groupTesting, inventoryCmd()),
 		inGroup(groupTesting, harnessMatrixTestCmd()),
 		inGroup(groupTesting, substrateTunnelTestCmd()),
 		inGroup(groupTesting, a2aTestCmd()),
@@ -2496,7 +2498,7 @@ func approvalTestCmd() *cobra.Command {
 func approvalFixtureCmd() *cobra.Command {
 	var listen string
 	cmd := &cobra.Command{
-		Use: "approval-fixture", Hidden: true,
+		Use: lab.ApprovalFixtureCommand, Hidden: true,
 		RunE: func(cmd *cobra.Command, args []string) error { return lab.ServeApprovalFixture(listen) },
 	}
 	cmd.Flags().StringVar(&listen, "listen", "0.0.0.0:8080", "HTTP listen address")
@@ -2610,6 +2612,66 @@ func kagentStepTestCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&opts.ReadyTimeout, "ready-timeout", lab.KagentStepReadyTimeout, "how long the agent's golden boot before the step may take")
 	cmd.Flags().BoolVar(&opts.Stay, "stay", false, "leave the lab on the step instead of returning it to its own configuration")
 	cmd.MarkFlagsOneRequired("to", "chart")
+	return cmd
+}
+
+func seedCmd() *cobra.Command {
+	var opts lab.SeedOptions
+	cmd := &cobra.Command{
+		Use:   "seed [email]",
+		Short: "Seed the lab's kagent with the state a release step must carry, as the person (default the first admin), and write a manifest of every item with the check that proves it after the step: per Harness (kagent, claude, codex where it exists) an Agent with a running and a suspended conversation (a codeword, a file on the durable volume), a conversation paused at input-required on a tool approval, a read-only and a read-write share with expiry, a daily schedule triggered once, a push registration whose outbox stays undelivered, long-term memory (with a Vertex AI ModelConfig to take the embedding key from), a conversation on a Harness with a tool image, Agents of the shapes a conversion rewrites (egress, an Ollama think ModelConfig, a git skill credentialRef), and with --adopt objects made before; each item seeded, skipped with its reason or failed",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			if err := lab.RefuseUndrivenLab(cfg); err != nil {
+				return err
+			}
+			email := cfg.AdminUser().Email
+			if len(args) == 1 {
+				email = args[0]
+			}
+			if opts.Out == "" {
+				opts.Out = filepath.Join("state", "seed", time.Now().UTC().Format("20060102-150405")+".json")
+			}
+			return lab.Seed(cfg, email, opts)
+		},
+	}
+	cmd.Flags().StringVar(&opts.Out, "out", "", "the manifest file; the share tokens go beside it as <out>.tokens, mode 0600 (default: state/seed/<UTC time>.json in the lab directory)")
+	cmd.Flags().StringVar(&opts.Run, "run", "seed", "the value of the agentlab.giantswarm.io/seed label on every seeded object and the prefix of their names")
+	cmd.Flags().StringVar(&opts.ShareWith, "share-with", "dev@lab.local", "the lab user the shares are checked as")
+	cmd.Flags().StringVar(&opts.ModelConfig, "model-config", "", "the kagent ModelConfig the seeded agents run on (default: the kagent namespace's default, as agent-manager reports it)")
+	cmd.Flags().StringVar(&opts.Adopt, "adopt", "", "a label selector of Agents and ModelConfigs in the kagent namespace made before the seed to record in the manifest, with their sessions")
+	cmd.Flags().StringToStringVar(&opts.AdoptSessions, "adopt-session", nil, "<session id>=<codeword> of an adopted session, the codeword its check asks back (repeatable)")
+	cmd.Flags().DurationVar(&opts.ReadyTimeout, "ready-timeout", 10*time.Minute, "how long each seeded agent's golden boot may take")
+	cmd.Flags().StringSliceVar(&opts.Only, "only", nil, "run only these steps ("+strings.Join(lab.SeedSteps, ", ")+") into the manifest at --out, which must exist: their items replaced, the others kept")
+	return cmd
+}
+
+func inventoryCmd() *cobra.Command {
+	var opts lab.InventoryOptions
+	cmd := &cobra.Command{
+		Use:   "inventory",
+		Short: "Record the lab's agents state before a release step, and with --verify compare it with an earlier record after the step or a rollback: every table of the kagent-pg databases (rows hashed under their primary key; leases, workers and outbox partitions counted only), every object of api.kagent.dev and ate.dev (dumped, spec hashed), the files of the actors' volumes on the nodes, the snapshot store's objects, and a backup (an on-demand CNPG Backup when the Cluster configures a method, a pg_dump of each database otherwise); a table whose columns changed is reported and compared by key only",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			if err := lab.RefuseUndrivenLab(cfg); err != nil {
+				return err
+			}
+			if opts.Out == "" {
+				opts.Out = filepath.Join("state", "inventory", time.Now().UTC().Format("20060102-150405")+".json")
+			}
+			return lab.InventoryCmd(cfg, opts)
+		},
+	}
+	cmd.Flags().StringVar(&opts.Out, "out", "", "the inventory file; object dumps and the backup go into <out>.d (default: state/inventory/<UTC time>.json in the lab directory)")
+	cmd.Flags().StringVar(&opts.Verify, "verify", "", "an earlier inventory to compare with: every difference listed, the command failing on one")
 	return cmd
 }
 
