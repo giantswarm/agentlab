@@ -44,15 +44,13 @@ its own `*-test` subcommands — see [Testing](cli.md#testing) — run against a
 live lab.
 
 The kagent API v2 client stubs the proofs call (`internal/kagent/gen`,
-`kagent.api.v1alpha1`'s `AgentTemplateService`, `AgentService`,
-`SessionService`, `SystemService`) are generated with `buf` from verbatim
-copies of the
-controller's protos under `hack/kagent-proto/` (with Agent Substrate's
-`ateapi.proto`, which `system.proto` imports), pinned to a commit of the
+`kagent.api.v1`'s `AgentTemplateService`, `AgentService`, `SessionService`,
+`SystemService`) are generated with `buf` from verbatim copies of the
+controller's protos under `hack/kagent-proto/`, pinned to a commit of the
 kagent line the platform release resolves (`KAGENT_PROTO_COMMIT` in
-`Makefile.custom.mk`). `hack/kagent-proto/agentlab/` is the lab's own: the
-kagent 1.0 line's `GetSubstrateStatus` messages, which `skills-test` falls
-back to when a controller answers `GetSubstrateSummary` Unimplemented. The
+`Makefile.custom.mk`), and Agent Substrate's ate-api client
+(`substrate.ateapi.v1`, `api/ateapi/v1/ateapi.proto`, which `system.proto`
+imports) from the Substrate line's tag `SUBSTRATE_PROTO_TAG`. The
 A2A v1 service comes from the `a2a-go/v2` module the controller itself is
 built with. To move the pin: set the commit, `make generate-kagent` (needs
 `buf`, `protoc-gen-go`, `protoc-gen-go-grpc` on the PATH), commit the protos

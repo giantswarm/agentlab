@@ -61,7 +61,7 @@ func TestSubstrateTunnelActorScript(t *testing.T) {
 
 func TestSubstrateTunnelTemplateFrom(t *testing.T) {
 	tmpl := substrateTunnelTemplateFrom(workspacesActorRuntime{workerPool: "pool", snapshotLocation: "loc"})
-	if got := tmpl.GetWorkerSelector().GetMatchLabels()[workspacesKagentWorkerPoolLabel]; got != "pool" {
+	if got := tmpl.GetWorkerSelector().GetMatchLabels()[workspacesKagentWorkerPoolNameLabel]; got != "pool" {
 		t.Errorf("worker selector = %q, want pool", got)
 	}
 	if got := tmpl.GetSnapshotConfig().GetStorageLocation(); got != "loc" {

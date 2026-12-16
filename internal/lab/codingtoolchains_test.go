@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
 )
 
 func TestToolchainNames(t *testing.T) {

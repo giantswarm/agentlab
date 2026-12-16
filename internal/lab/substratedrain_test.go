@@ -11,8 +11,6 @@ import (
 	"google.golang.org/grpc/status"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
 )
 
 // TestPodReadyOff: the drain begins with the first ate-api-server pod that
@@ -45,52 +43,33 @@ func TestDrainablePods(t *testing.T) {
 }
 
 // TestGoldensOff: after the step every template that had a golden before
-// must hold one in the layout the candidate writes — the one from before the
-// step when it was in that layout already (a patch step, 1.8.1 to 1.8.2,
-// keeps the goldens), a new one otherwise (a layout change takes them
-// again) — and no template may record a terminal error, the
-// GoldenActorCrashed a drain left on every template of a Substrate without
-// the retry.
+// must hold one, the one from before the step or one taken again, and no
+// template may record a terminal error, the GoldenActorCrashed a drain left
+// on every template of a Substrate without the retry.
 func TestGoldensOff(t *testing.T) {
 	const a, b, c, aBefore, bBefore = "tmpl-a", "tmpl-b", "tmpl-c", "kagent/a-uid", "kagent/b-uid"
-	const perVolume, next = snapshotLayoutPerVolume, snapshotLayoutGVisorNightly20260909
 	before := goldenSet{
 		golden:  map[string]string{a: aBefore, b: bBefore},
-		layout:  map[string]int32{a: perVolume, b: snapshotLayoutUnrecorded},
 		failure: map[string]string{},
 	}
 
-	// The candidate writes the layout a's golden is in: a's is kept, b's
-	// (recorded without a layout) is taken again into it.
+	// a's golden kept, b's taken again, a new template beside them.
 	kept := goldenSet{
 		golden:    map[string]string{a: aBefore, b: "kagent/b-uid-2", c: "kagent/c-uid"},
-		layout:    map[string]int32{a: perVolume, b: perVolume, c: perVolume},
 		failure:   map[string]string{},
 		templates: map[string]bool{a: true, b: true, c: true},
 	}
-	if off := goldensOff(before, kept, perVolume); len(off) != 0 {
-		t.Errorf("a's golden kept, b's taken again into the candidate's layout: %v, want none", off)
+	if off := goldensOff(before, kept); len(off) != 0 {
+		t.Errorf("a's golden kept, b's taken again: %v, want none", off)
 	}
-	// The candidate writes a newer layout: every golden is taken again into it.
-	retaken := goldenSet{
-		golden:    map[string]string{a: "kagent/a-uid-3", b: "kagent/b-uid-3"},
-		layout:    map[string]int32{a: next, b: next},
-		templates: map[string]bool{a: true, b: true},
-	}
-	if off := goldensOff(before, retaken, next); len(off) != 0 {
-		t.Errorf("every golden taken again into the new layout: %v, want none", off)
-	}
-	// Not there: a's golden kept in the older layout, b's gone, a's re-take
-	// crashed.
+	// Not there: b's gone, a's re-take crashed.
 	stale := goldenSet{
 		golden:    map[string]string{a: aBefore},
-		layout:    map[string]int32{a: perVolume},
 		failure:   map[string]string{a: "GoldenActorCrashed: resume failed: assigned worker is draining"},
 		templates: map[string]bool{a: true, b: true},
 	}
-	off := goldensOff(before, stale, next)
+	off := goldensOff(before, stale)
 	want := []string{
-		"tmpl-a still holds kagent/a-uid, taken before the step in layout 2, not the layout 3 the candidate writes",
 		"tmpl-b has no golden (was kagent/b-uid)",
 		`tmpl-a records the terminal error "GoldenActorCrashed: resume failed: assigned worker is draining"`,
 	}
@@ -101,34 +80,24 @@ func TestGoldensOff(t *testing.T) {
 	// listed: nothing is left to take again, the others are judged alone.
 	deleted := goldenSet{
 		golden:    map[string]string{a: "kagent/a-uid-3"},
-		layout:    map[string]int32{a: next},
 		templates: map[string]bool{a: true},
 	}
-	if off := goldensOff(before, deleted, next); len(off) != 0 {
+	if off := goldensOff(before, deleted); len(off) != 0 {
 		t.Errorf("b deleted during the run, a taken again: %v, want none", off)
-	}
-	deleted.layout[a] = perVolume
-	if off := goldensOff(before, deleted, next); len(off) != 1 || !strings.HasPrefix(off[0], a+" ") {
-		t.Errorf("b deleted during the run, a in the old layout: %v, want only a's", off)
-	}
-	// A golden taken again into a layout the proof does not expect of the
-	// candidate is named as such: currentSnapshotLayout is behind Substrate.
-	if got := goldenOff(aBefore, "kagent/a-uid-3", next, perVolume); got != "was taken again as kagent/a-uid-3 in layout 3, not the layout 2 the candidate writes" {
-		t.Errorf("goldenOff of an unexpected layout = %q", got)
 	}
 }
 
-// TestGoldensWorded: the PASS line names each template's golden kept in its
-// layout, or the one before and the one taken again with their layouts.
+// TestGoldensWorded: the PASS line names each template's golden kept, or the
+// one before and the one taken again.
 func TestGoldensWorded(t *testing.T) {
 	const a, b, aBefore, bBefore = "tmpl-a", "tmpl-b", "kagent/a-uid", "kagent/b-uid"
-	before := goldenSet{golden: map[string]string{a: aBefore, b: bBefore}, layout: map[string]int32{b: 2}}
-	after := goldenSet{golden: map[string]string{a: "kagent/a-uid-2", b: bBefore}, layout: map[string]int32{a: 2, b: 2}, templates: map[string]bool{a: true, b: true}}
-	if got, want := goldensWorded(before, after), "2 templates (tmpl-a kagent/a-uid -> kagent/a-uid-2 (layout 0 -> 2); tmpl-b keeps kagent/b-uid (layout 2))"; got != want {
+	before := goldenSet{golden: map[string]string{a: aBefore, b: bBefore}}
+	after := goldenSet{golden: map[string]string{a: "kagent/a-uid-2", b: bBefore}, templates: map[string]bool{a: true, b: true}}
+	if got, want := goldensWorded(before, after), "2 templates (tmpl-a kagent/a-uid -> kagent/a-uid-2; tmpl-b keeps kagent/b-uid)"; got != want {
 		t.Errorf("goldensWorded = %q, want %q", got, want)
 	}
 	delete(after.templates, b)
-	if got, want := goldensWorded(before, after), "2 templates (tmpl-a kagent/a-uid -> kagent/a-uid-2 (layout 0 -> 2); tmpl-b deleted during the run (was kagent/b-uid))"; got != want {
+	if got, want := goldensWorded(before, after), "2 templates (tmpl-a kagent/a-uid -> kagent/a-uid-2; tmpl-b deleted during the run (was kagent/b-uid))"; got != want {
 		t.Errorf("goldensWorded with b deleted = %q, want %q", got, want)
 	}
 	if got := goldensWorded(goldenSet{}, after); !strings.Contains(got, "no template") {
@@ -161,10 +130,10 @@ func TestPodsOnImage(t *testing.T) {
 // one of another actor, a GetWorker, a line prefixed by its stream, and lines
 // that are no RPC.
 const ateAPILog = `{"time":"2026-10-12T04:00:12.500000000Z","level":"INFO","msg":"ateapi starting","version":"dev"}
-{"time":"2026-10-12T04:00:12.500000000Z","level":"INFO","msg":"Handle RPC","method":"/ateapi.Control/ResumeActor","req":{"actor":{"atespace":"kagent","name":"session-s1"},"fencing_token":{"holder":"h","generation":3}},"resp":{"actor":{"metadata":{"atespace":"kagent","name":"session-s1","uid":"u1"},"status":{"state":2}}},"err":null,"elapsed-time":"2.5s","principal":{"ID":"system:serviceaccount:kagent:kagent-controller","Kind":"jwt","Issuer":""}}
-[ate-api-server-b/ate-api-server] {"time":"2026-10-12T04:01:30.000000000Z","level":"INFO","msg":"Handle RPC","method":"/ateapi.Control/ResumeActor","req":{"actor":{"atespace":"kagent","name":"session-s1"}},"resp":null,"err":"rpc error: code = Unavailable desc = resume failed: assigned worker is draining","elapsed-time":"1.2s","principal":{"ID":"system:serviceaccount:kagent:kagent-controller","Kind":"jwt","Issuer":""}}
-{"time":"2026-10-12T04:00:20.000000000Z","level":"INFO","msg":"Handle RPC","method":"/ateapi.Control/ResumeActor","req":{"actor":{"atespace":"kagent","name":"session-s2"}},"resp":{"actor":{"status":{"state":2}}},"err":null,"elapsed-time":"729.694µs"}
-{"time":"2026-10-12T04:00:21.000000000Z","level":"INFO","msg":"Handle RPC","method":"/ateapi.Control/GetWorker","req":{"worker":{"name":"w"}},"resp":null,"err":"rpc error: code = NotFound desc = Worker w not found","elapsed-time":"359.267µs"}
+{"time":"2026-10-12T04:00:12.500000000Z","level":"INFO","msg":"Handle RPC","method":"/substrate.ateapi.v1.Control/ResumeActor","req":{"actor":{"atespace":"kagent","name":"session-s1"},"fencing_token":{"holder":"h","generation":3}},"resp":{"actor":{"metadata":{"atespace":"kagent","name":"session-s1","uid":"u1"},"status":{"state":2}}},"err":null,"elapsed-time":"2.5s","principal":{"ID":"system:serviceaccount:kagent:kagent-controller","Kind":"jwt","Issuer":""}}
+[ate-api-server-b/ate-api-server] {"time":"2026-10-12T04:01:30.000000000Z","level":"INFO","msg":"Handle RPC","method":"/substrate.ateapi.v1.Control/ResumeActor","req":{"actor":{"atespace":"kagent","name":"session-s1"}},"resp":null,"err":"rpc error: code = Unavailable desc = resume failed: assigned worker is draining","elapsed-time":"1.2s","principal":{"ID":"system:serviceaccount:kagent:kagent-controller","Kind":"jwt","Issuer":""}}
+{"time":"2026-10-12T04:00:20.000000000Z","level":"INFO","msg":"Handle RPC","method":"/substrate.ateapi.v1.Control/ResumeActor","req":{"actor":{"atespace":"kagent","name":"session-s2"}},"resp":{"actor":{"status":{"state":2}}},"err":null,"elapsed-time":"729.694µs"}
+{"time":"2026-10-12T04:00:21.000000000Z","level":"INFO","msg":"Handle RPC","method":"/substrate.ateapi.v1.Control/GetWorker","req":{"worker":{"name":"w"}},"resp":null,"err":"rpc error: code = NotFound desc = Worker w not found","elapsed-time":"359.267µs"}
 not json at all
 `
 
@@ -231,9 +200,8 @@ func TestResumeAgain(t *testing.T) {
 // never issued says why.
 func TestDrainResumeWorded(t *testing.T) {
 	start := time.Date(2026, 10, 12, 4, 0, 0, 0, time.UTC)
-	res := &drainResume{handover: start.Add(9 * time.Second), issuedAt: start.Add(9 * time.Second), answered: start.Add(31 * time.Second), attempts: 2,
-		session: &apiv1alpha1.Session{State: apiv1alpha1.RuntimeState_RUNTIME_STATE_READY}}
-	if got, want := res.worded(start), "the resume issued at +9s (the release before's ate-api-server pods gone at +9s), 2 attempt(s), answered READY at +31s"; got != want {
+	res := &drainResume{handover: start.Add(9 * time.Second), issuedAt: start.Add(9 * time.Second), answered: start.Add(31 * time.Second), attempts: 2, reply: "kstep-1 marker"}
+	if got, want := res.worded(start), "the resume issued at +9s (the release before's ate-api-server pods gone at +9s), 2 attempt(s), answered at +31s"; got != want {
 		t.Errorf("worded = %q, want %q", got, want)
 	}
 	res.err = errors.New("ResumeSession s1: rpc error: code = FailedPrecondition desc = session runtime is lost")

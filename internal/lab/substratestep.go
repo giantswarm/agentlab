@@ -21,32 +21,28 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // The Substrate step proof: agents keep their conversation and their durable
-// volume across a Substrate release, one that changes the snapshot layout and
-// one that keeps it alike.
+// volume across a Substrate release.
 //
-// A Session's actor is suspended to a snapshot between turns, and every new
-// Session starts from its template's golden snapshot. A Substrate release
-// that lays a snapshot out differently (1.7 to 1.8: one tar per durable
-// volume instead of one for all) must read what the release before it wrote:
-// the suspended conversation is restored from the old layout, and the golden
-// is taken again in the new one. A release that keeps the layout (1.8.1 to
-// 1.8.2) keeps the goldens, and a new Session starts from the one taken
-// before the step. The proof drives exactly that on the lab, in one run: an
+// kagent's idle settlement suspends a Session's actor to a snapshot between
+// turns, and every new Session starts from its template's golden snapshot. A
+// Substrate release must read what the release before it wrote: the
+// suspended conversation is restored from it, and every golden is kept or
+// taken again. The proof drives exactly that on the lab, in one run: an
 // agent on the Substrate release the chart installs, a conversation of a few
-// turns that writes a known file to the actor's durable directory, suspended;
-// the step under it (the substrate and substrate-crds components pinned to
-// the target release through a values overlay, dev images of the step's own,
-// the meta chart upgraded in place); then the suspended conversation resumed
-// — it must still know the earlier turns and read the file back — and a new
-// conversation on the same agent, which must start from a golden in the
-// layout the new release writes (currentSnapshotLayout): taken again on a
-// layout change, kept otherwise. The lab returns to the chart's Substrate
-// afterwards. docs/platform.md "The Substrate step proof".
+// turns that writes a known file to the actor's durable directory, its actor
+// idle-suspended; the step under it (the substrate and substrate-crds
+// components pinned to the target release through a values overlay, dev
+// images of the step's own, the meta chart upgraded in place); then a turn
+// that resumes the suspended conversation — it must still know the earlier
+// turns and read the file back — and a new conversation on the same agent,
+// which must start from a golden, kept across the step or taken again. The
+// lab returns to the chart's Substrate afterwards. docs/platform.md "The
+// Substrate step proof".
 
 // What the proof creates and checks; all of it is removed by the same run.
 const (
@@ -88,7 +84,7 @@ type SubstrateStepOptions struct {
 	// reports it).
 	ModelConfig string
 	// ReadyTimeout bounds the golden boot before the step, RetakeTimeout the
-	// goldens' re-take after it on a layout change.
+	// goldens' re-take after it.
 	ReadyTimeout, RetakeTimeout time.Duration
 	// Stay leaves the lab on To instead of returning it to the chart's
 	// Substrate.
@@ -130,7 +126,7 @@ func SubstrateStepTest(cfg *config.Config, email string, opts SubstrateStepOptio
 		opts.RetakeTimeout = SubstrateStepRetakeTimeout
 	}
 
-	run := &substrateStepRun{cfg: cfg, stepped: stepped, to: to, layout: currentSnapshotLayout(to), opts: opts, stages: newProofStages()}
+	run := &substrateStepRun{cfg: cfg, stepped: stepped, to: to, opts: opts, stages: newProofStages()}
 	err = run.prove(user)
 	// The way back runs on every exit once the step was taken, after the
 	// proof's agent is gone: no snapshot of the proof is left to read.
@@ -149,7 +145,6 @@ func SubstrateStepTest(cfg *config.Config, email string, opts SubstrateStepOptio
 type substrateStepRun struct {
 	cfg, stepped *config.Config
 	to           *semver.Version
-	layout       int32 // the snapshot layout the candidate writes (currentSnapshotLayout)
 	opts         SubstrateStepOptions
 	stages       *proofStages
 
@@ -164,10 +159,10 @@ type substrateStepRun struct {
 	lines         []string        // the PASS lines, in step order
 	earlier       map[string]bool // what an earlier run left that the first cleanup could not remove (splitLeftovers)
 
-	// Every golden of the lab before the step, read from ate-api with its
-	// layout (substratedrain.go): the drain case judges every one of them
+	// Every golden of the lab before the step, read from ate-api
+	// (substratedrain.go): the drain case judges every one of them
 	// after the step, the new conversation the proof's own. The drain and
-	// the resume issued during it, once the candidate alone serves ate-api.
+	// the turn sent during it, once the candidate alone serves ate-api.
 	goldensBefore goldenSet
 	drain         *workerDrain
 	drainResume   *drainResume
@@ -230,7 +225,7 @@ func (r *substrateStepRun) prove(user *config.User) error {
 		}
 	}()
 
-	r.stages.begin("agent", "Step 2: an agent on Substrate %s with a conversation of three turns and a known file on its durable volume, suspended", before.version)
+	r.stages.begin("agent", "Step 2: an agent on Substrate %s with a conversation of three turns and a known file on its durable volume, its actor idle-suspended", before.version)
 	if err := r.seed(user.Email); err != nil {
 		return err
 	}
@@ -241,17 +236,17 @@ func (r *substrateStepRun) prove(user *config.User) error {
 	}
 
 	if !r.opts.NoDrain {
-		r.stages.begin("restore", "Step 3a: the resume issued during the drain reached Substrate %s: a ResumeActor of the Session's actor in the candidate's ate-api-server RPC log while the drain ran", r.after.version)
+		r.stages.begin("restore", "Step 3a: the turn sent during the drain resumed the actor on Substrate %s: a ResumeActor of the Session's actor in the candidate's ate-api-server RPC log while the drain ran", r.after.version)
 		if err := r.restoreDuringDrain(); err != nil {
 			return err
 		}
-		r.stages.begin("retake", "Step 3b: every golden of the lab in the snapshot layout Substrate %s writes (%d) after the drain — kept, or taken again on a layout change — no terminal error", r.after.version, r.layout)
+		r.stages.begin("retake", "Step 3b: every golden of the lab back on Substrate %s after the drain — kept, or taken again — no terminal error", r.after.version)
 		if err := r.goldensAfterDrain(); err != nil {
 			return err
 		}
 	}
 
-	r.stages.begin("resume", "Step 4a: the suspended conversation resumes on Substrate %s with its earlier turns and the file", r.after.version)
+	r.stages.begin("resume", "Step 4a: a turn resumes the suspended conversation on Substrate %s with its earlier turns and the file", r.after.version)
 	if err := r.resume(); err != nil {
 		return err
 	}
@@ -275,8 +270,9 @@ func (r *substrateStepRun) prove(user *config.User) error {
 
 // seed boots the agent on the Substrate before the step, has three turns
 // with it — a codeword, a file on the durable volume, the codeword asked
-// back — and suspends the conversation, so its snapshot and the template's
-// golden are in the layout of the release before the step.
+// back — and waits for kagent's idle settlement to suspend the
+// conversation's actor, so its snapshot and the template's golden are the
+// release before the step's.
 func (r *substrateStepRun) seed(email string) error {
 	if _, err := applyManifests(context.Background(), []byte(substrateStepTemplate(r.opts.ModelConfig))); err != nil {
 		return err
@@ -320,11 +316,8 @@ func (r *substrateStepRun) seed(email string) error {
 		return fmt.Errorf("turn 3: the agent did not answer the codeword %s of turn 1 before the step: %s", r.codeword, excerpt(reply, 200))
 	}
 
-	suspended, err := r.api.suspendSession(ctx, r.session)
+	quiesced, err := r.api.awaitIdleSuspended(ctx, r.session)
 	if err != nil {
-		return err
-	}
-	if suspended, err = r.awaitSuspended(ctx, suspended); err != nil {
 		return err
 	}
 	t, err := r.template(revision)
@@ -335,13 +328,13 @@ func (r *substrateStepRun) seed(email string) error {
 	if r.goldensBefore, err = readGoldens(); err != nil {
 		return err
 	}
-	r.pass("on %s: three turns (codeword %s, %s holding %q on the durable volume, the codeword answered back), Session %s %s, the template's %s (layout %d)",
-		r.before.version, r.codeword, substrateStepFile, r.marker, r.session, sessionState(suspended), t.golden, r.goldensBefore.layout[t.name])
+	r.pass("on %s: three turns (codeword %s, %s holding %q on the durable volume, the codeword answered back), Session %s %s with its actor suspended by kagent's idle settlement, the template's %s",
+		r.before.version, r.codeword, substrateStepFile, r.marker, r.session, sessionState(quiesced), t.golden)
 	return nil
 }
 
 // turn is one turn on the conversation, its answer or the error.
-func (r *substrateStepRun) turn(ctx context.Context, session *apiv1alpha1.Session, prompt string) (string, error) {
+func (r *substrateStepRun) turn(ctx context.Context, session *apiv1.Session, prompt string) (string, error) {
 	t, err := r.api.turn(ctx, session, userMessage(prompt))
 	if err != nil {
 		return "", err
@@ -352,33 +345,6 @@ func (r *substrateStepRun) turn(ctx context.Context, session *apiv1alpha1.Sessio
 	}
 	note("answered: %s", excerpt(reply, 160))
 	return reply, nil
-}
-
-// awaitSuspended polls the session until the controller reports it
-// SUSPENDED: the snapshot is written.
-func (r *substrateStepRun) awaitSuspended(ctx context.Context, session *apiv1alpha1.Session) (*apiv1alpha1.Session, error) {
-	return awaitSessionSuspended(ctx, r.api, session)
-}
-
-// awaitSessionSuspended polls the session until the controller reports it
-// SUSPENDED: the snapshot is written.
-func awaitSessionSuspended(ctx context.Context, api *kagentAPI, session *apiv1alpha1.Session) (*apiv1alpha1.Session, error) {
-	id := session.GetId()
-	var err error
-	suspended := waitFor(int(sessionReadyTimeout/pollInterval), pollInterval, func() bool {
-		if session.GetState() == apiv1alpha1.RuntimeState_RUNTIME_STATE_SUSPENDED {
-			return true
-		}
-		session, err = api.getSession(ctx, id)
-		return err != nil
-	})
-	if err != nil {
-		return session, err
-	}
-	if !suspended {
-		return session, fmt.Errorf("session %s is still %s %s after the suspend", id, sessionState(session), sessionReadyTimeout)
-	}
-	return session, nil
 }
 
 // template is the agent's ActorTemplate of the given revision, with its
@@ -464,20 +430,16 @@ func (r *substrateStepRun) drainTitle() string {
 	return fmt.Sprintf(", its worker pods deleted every %s for %s from the candidate's ate-api-server Ready and the Session resumed during that drain, once the release before's ate-api-server pods are gone (the drain case)", substrateDrainEvery, substrateDrainFor)
 }
 
-// resume resumes the suspended conversation — in the drain case the resume
-// issued during the drain, judged by the restore step already — and asks it
-// for the codeword of its first turn and the file it wrote.
+// resume judges the turn that resumed the suspended conversation — in the
+// drain case the one sent during the drain, whose restore the restore step
+// judged already — which asks for the codeword of its first turn and the
+// file it wrote.
 func (r *substrateStepRun) resume() error {
 	ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout+sessionReadyTimeout)
 	defer cancel()
-	session, err := r.resumeNow(ctx)
+	reply, err := r.resumeNow(ctx)
 	if err != nil {
-		return fmt.Errorf("%s: %w", r.restoreCause(session), err)
-	}
-	note("Session %s resumed: %s", r.session, sessionState(session))
-	reply, err := r.turn(ctx, session, resumePrompt(substrateStepFile))
-	if err != nil {
-		return fmt.Errorf("the turn after the resume: %w (%s)", err, r.restoreCause(nil))
+		return fmt.Errorf("%w (%s)", err, r.restoreCause(nil))
 	}
 	conversation, volume := resumedReplyProves(reply, r.codeword, r.marker)
 	if !conversation {
@@ -491,17 +453,31 @@ func (r *substrateStepRun) resume() error {
 	return nil
 }
 
-// resumeNow is the resume: the one issued during the drain, or one issued
-// now without the drain case.
-func (r *substrateStepRun) resumeNow(ctx context.Context) (*apiv1alpha1.Session, error) {
+// resumeNow is the answer of the turn that resumes the conversation: the one
+// sent during the drain, or one sent now without the drain case.
+func (r *substrateStepRun) resumeNow(ctx context.Context) (string, error) {
 	if r.drainResume == nil {
-		return r.api.resumeSession(ctx, r.session)
+		reply, err := r.resumeTurn(ctx)
+		if err != nil {
+			return "", fmt.Errorf("the turn that resumes the conversation: %w", err)
+		}
+		return reply, nil
 	}
 	<-r.drainResume.done
 	if r.drainResume.err != nil {
-		return r.drainResume.session, fmt.Errorf("the resume issued during the drain: %w", r.drainResume.err)
+		return "", fmt.Errorf("the turn sent during the drain: %w", r.drainResume.err)
 	}
-	return r.drainResume.session, nil
+	return r.drainResume.reply, nil
+}
+
+// resumeTurn is the turn on the suspended conversation that resumes its
+// actor and asks for the codeword of its first turn and the file it wrote.
+func (r *substrateStepRun) resumeTurn(ctx context.Context) (string, error) {
+	session, err := r.api.getSession(ctx, r.session)
+	if err != nil {
+		return "", err
+	}
+	return r.turn(ctx, session, resumePrompt(substrateStepFile))
 }
 
 // resumedDuring words when the drain case's resume was issued.
@@ -566,7 +542,7 @@ func (r *substrateStepRun) restoreDuringDrain() error {
 		return fmt.Errorf("no ResumeActor of %s reached the candidate while the drain ran (%s): %s; %s", actor, window, where, r.drainResume.worded(start))
 	}
 	if r.drainResume.err != nil {
-		return fmt.Errorf("the resume issued during the drain reached the candidate (%d ResumeActor of %s: %s) and ended: %w (%s)", len(during), actor, resumesWorded(during, start), r.drainResume.err, r.restoreCause(r.drainResume.session))
+		return fmt.Errorf("the turn sent during the drain reached the candidate (%d ResumeActor of %s: %s) and ended: %w (%s)", len(during), actor, resumesWorded(during, start), r.drainResume.err, r.restoreCause(nil))
 	}
 	r.pass("restore under the drain: %d ResumeActor of %s reached the candidate (%s): %s; %s", len(during), actor, window, resumesWorded(during, start), r.drainResume.worded(start))
 	return nil
@@ -575,7 +551,7 @@ func (r *substrateStepRun) restoreDuringDrain() error {
 // restoreCause words why a resume failed, from the session's failure and the
 // crash messages of the agent's actors in ate-api; the restore refusal of a
 // snapshot in the layout before the per-volume one is named as such.
-func (r *substrateStepRun) restoreCause(session *apiv1alpha1.Session) string {
+func (r *substrateStepRun) restoreCause(session *apiv1.Session) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if session == nil || session.GetId() == "" {
@@ -626,7 +602,7 @@ func agentAteActors(ctx context.Context, api *ateAPI, agent string) ([]*ateapi.A
 	var actors []*ateapi.Actor
 	token := ""
 	for range substrateMaxPages {
-		resp, err := api.ListActors(ctx, &ateapi.ListActorsRequest{Atespace: kagentNamespace, PageToken: token})
+		resp, err := api.ListActors(ctx, &ateapi.ListActorsRequest{Atespace: kagentNamespace, Options: &ateapi.ListOptions{PageToken: token}})
 		if err != nil {
 			return actors, fmt.Errorf("ListActors: %w", err)
 		}
@@ -655,7 +631,7 @@ func ateTemplates(ctx context.Context, api *ateAPI, keep func(name string) bool)
 	var templates []*ateapi.ActorTemplate
 	token := ""
 	for range substrateMaxPages {
-		resp, err := api.ListActorTemplates(ctx, &ateapi.ListActorTemplatesRequest{Atespace: kagentNamespace, PageToken: token})
+		resp, err := api.ListActorTemplates(ctx, &ateapi.ListActorTemplatesRequest{Atespace: kagentNamespace, Options: &ateapi.ListOptions{PageToken: token}})
 		if err != nil {
 			return templates, fmt.Errorf("ListActorTemplates: %w", err)
 		}
@@ -676,7 +652,7 @@ func ateTemplates(ctx context.Context, api *ateAPI, keep func(name string) bool)
 // Substrate can read empty while ate-api keeps the agent's ActorTemplate (and
 // an actor that crashed on a restore), and the next run's agent, the same
 // spec, compiles to the same template name — on the release before a step,
-// with a golden in the newer layout. Returns what is still there.
+// with a golden the newer release took. Returns what is still there.
 func substrateStepCleanup(api *kagentAPI) []stepLeftover {
 	// What kagent leaves is read again below, after the sweep.
 	_ = proofAgentsCleanup(api, substrateStepAgent)
@@ -766,7 +742,7 @@ func removeAteLeftovers(agent string) []stepLeftover {
 				noted[name] = true
 			}
 			ref := &ateapi.ObjectRef{Atespace: kagentNamespace, Name: name}
-			if _, err := api.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref, AnyState: true}); err != nil && status.Code(err) != codes.NotFound {
+			if _, err := api.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref}); err != nil && status.Code(err) != codes.NotFound {
 				failed[name] = err
 			} else {
 				delete(failed, name)
@@ -802,20 +778,13 @@ func removeAteLeftovers(agent string) []stepLeftover {
 	return left
 }
 
-// goldenExpected words the golden the new conversation starts from: the one
-// from before the step when the candidate writes the layout it is in, else
-// one taken again in the candidate's layout.
+// goldenExpected words the golden the new conversation starts from.
 func (r *substrateStepRun) goldenExpected() string {
-	was := r.goldensBefore.layout[r.templateName]
-	if was == r.layout {
-		return fmt.Sprintf("the golden kept across the step: Substrate %s writes the layout %d it is in", r.after.version, r.layout)
-	}
-	return fmt.Sprintf("a golden taken again on Substrate %s in its layout %d (the golden before the step is in layout %d)", r.after.version, r.layout, was)
+	return fmt.Sprintf("a golden on Substrate %s: the one kept across the step, or one taken again", r.after.version)
 }
 
-// newConversation waits for the template's golden to be in the layout the
-// new release writes — the one from before the step when it was in it
-// already, one taken again otherwise (goldenOff) — then has one turn on a
+// newConversation waits for the template to hold a golden — the one from
+// before the step or one taken again (goldenOff) — then has one turn on a
 // new conversation of the same agent.
 func (r *substrateStepRun) newConversation() error {
 	name := r.templateName
@@ -833,7 +802,7 @@ func (r *substrateStepRun) newConversation() error {
 		if after, readErr = readGoldens(); readErr != nil {
 			return false
 		}
-		off = goldenOff(was, after.golden[name], after.layout[name], r.layout)
+		off = goldenOff(was, after.golden[name])
 		return off == ""
 	})
 	if !current {
@@ -842,7 +811,7 @@ func (r *substrateStepRun) newConversation() error {
 			cause = readErr.Error()
 		}
 		r.retakeEvidence(actorTemplatePrefix(substrateStepAgent))
-		return fmt.Errorf("the golden is not in the snapshot layout Substrate %s writes within %s (%s): a new conversation would start from a golden in another layout", r.after.version, r.opts.RetakeTimeout, cause)
+		return fmt.Errorf("the template holds no golden on Substrate %s within %s (%s): a new conversation would have none to start from", r.after.version, r.opts.RetakeTimeout, cause)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
 	defer cancel()
@@ -858,27 +827,26 @@ func (r *substrateStepRun) newConversation() error {
 	if !strings.Contains(strings.ToUpper(reply), newConversationAnswer) {
 		return fmt.Errorf("the new conversation answered %q, not %s", excerpt(reply, 200), newConversationAnswer)
 	}
-	now, layout := after.golden[name], after.layout[name]
+	now := after.golden[name]
 	if now == was {
-		r.pass("new conversation: Session %s answered on the golden kept across the step (%s, in layout %d on %s and %s alike)", session.GetId(), now, layout, r.before.version, r.after.version)
+		r.pass("new conversation: Session %s answered on the golden kept across the step (%s on %s and %s alike)", session.GetId(), now, r.before.version, r.after.version)
 		return nil
 	}
-	r.pass("new conversation: Session %s answered on the golden taken again on %s (%s in layout %d, was %s in layout %d)", session.GetId(), r.after.version, now, layout, was, r.goldensBefore.layout[name])
+	r.pass("new conversation: Session %s answered on the golden taken again on %s (%s, was %s)", session.GetId(), r.after.version, now, was)
 	return nil
 }
 
 // goldensAfterDrain waits for every golden of the lab before the step to be
-// in the layout the candidate writes — kept, or taken again on a layout
-// change — with no terminal error: the drain case's verdict on the re-take,
+// back — kept, or taken again — with no terminal error: the drain case's verdict on the re-take,
 // judged before the resume so that a failed resume still leaves it in the
 // output.
 func (r *substrateStepRun) goldensAfterDrain() error {
-	after, err := awaitGoldensCurrent(r.goldensBefore, r.layout, r.opts.RetakeTimeout)
+	after, err := awaitGoldensCurrent(r.goldensBefore, r.opts.RetakeTimeout)
 	if err != nil {
 		r.retakeEvidence("")
 		return err
 	}
-	r.pass("every golden in the layout %s writes (%d) after the drain, no terminal error: %s", r.after.version, r.layout, goldensWorded(r.goldensBefore, after))
+	r.pass("every golden back on %s after the drain, no terminal error: %s", r.after.version, goldensWorded(r.goldensBefore, after))
 	return nil
 }
 
@@ -1052,52 +1020,6 @@ func stepFrom(before string, to *semver.Version) error {
 		return fmt.Errorf("the lab runs Substrate %s, and %s is no step to a newer release: the proof starts on the release before the step — the chart's Substrate range as released (drop any platform.valuesFiles overlay that pins substrate, then `agentlab platform`)", before, to)
 	}
 	return nil
-}
-
-// Substrate's snapshot layouts, as a golden records the one it was written in
-// (GoldenSnapshotStatus.snapshot_layout; internal/snapshotlayout in
-// giantswarm/substrate numbers them).
-const (
-	// snapshotLayoutUnrecorded is what a golden recorded by a release before
-	// the field reads; 1.8.1-rc.4 is the first release to record one.
-	snapshotLayoutUnrecorded int32 = 0
-	// snapshotLayoutPerVolume is one rootfs-upper tar per container and one
-	// durable-dir-<volume>.tar per durable volume.
-	snapshotLayoutPerVolume int32 = 2
-	// snapshotLayoutGVisorNightly20260909 is PerVolume with the checkpoint
-	// image of the gVisor nightly of 2026-09-09: runsc restores only its own
-	// build's checkpoint images, so a golden of an older build is taken again.
-	snapshotLayoutGVisorNightly20260909 int32 = 3
-)
-
-// snapshotLayouts is the layout each Substrate release writes, from the first
-// release that writes it on, oldest first; a release before the first records
-// none (snapshotLayoutUnrecorded).
-var snapshotLayouts = []struct {
-	from   *semver.Version
-	layout int32
-}{
-	{semver.MustParse("1.8.1-rc.4"), snapshotLayoutPerVolume},
-	{semver.MustParse("1.17.5-rc.2"), snapshotLayoutGVisorNightly20260909},
-}
-
-// currentSnapshotLayout is the snapshot layout a Substrate release writes and
-// records on the goldens it takes (the release's snapshotlayout.Current): a
-// golden in an older layout, or recorded without one, it takes again; a
-// golden in this layout it keeps, so a step that keeps the layout (1.8.1 to
-// 1.8.2) keeps its goldens. Substrate exposes the constant on no API, so the
-// proof keeps it per release (snapshotLayouts). A release that writes a new
-// layout is added there; until then the proof reports its goldens taken again
-// into a layout it does not expect.
-func currentSnapshotLayout(release *semver.Version) int32 {
-	layout := snapshotLayoutUnrecorded
-	for _, l := range snapshotLayouts {
-		if release.LessThan(l.from) {
-			break
-		}
-		layout = l.layout
-	}
-	return layout
 }
 
 // substrateStepOverlay is the step's values overlay: the substrate and

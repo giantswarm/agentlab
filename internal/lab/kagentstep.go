@@ -14,19 +14,19 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // The kagent step proof: an agent, its conversation and its durable volume
 // survive a step of the kagent line under them. An agent on the kagent
 // release the lab runs, a conversation of two turns (a codeword, a known file
-// written to the actor's durable directory), suspended; the step (the kagent
-// and kagent-crds components pinned to a kagent release through a values
-// overlay, the meta chart moved to a candidate release, or both, the platform
-// upgraded in place); then the conversation from before the step resumed, a
-// turn on it that must answer the codeword and read the file back unchanged,
-// a suspend and a resume more, and
-// the conversation and the agent deleted. The lab returns to its own
+// written to the actor's durable directory), its actor suspended by kagent's
+// idle settlement; the step (the kagent and kagent-crds components pinned to
+// a kagent release through a values overlay, the meta chart moved to a
+// candidate release, or both, the platform upgraded in place); then a turn on
+// the conversation from before the step, which resumes it and must answer
+// the codeword and read the file back unchanged, an idle suspend and a resume
+// by a turn more, and the conversation and the agent deleted. The lab returns to its own
 // configuration afterwards. docs/platform.md "The kagent step proof".
 
 // What the proof creates; all of it is removed by the same run.
@@ -216,7 +216,7 @@ func (r *kagentStepRun) prove(user *config.User) error {
 		}
 	}()
 
-	r.stages.begin("agent", "Step 2: an agent on kagent %s with a conversation of two turns and a known file on its durable volume, suspended", before.kagent)
+	r.stages.begin("agent", "Step 2: an agent on kagent %s with a conversation of two turns and a known file on its durable volume, its actor idle-suspended", before.kagent)
 	if err := r.seed(user.Email); err != nil {
 		return err
 	}
@@ -229,14 +229,17 @@ func (r *kagentStepRun) prove(user *config.User) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*(kagentTurnTimeout+sessionReadyTimeout))
 	defer cancel()
 
-	r.stages.begin("resume", "Step 4: the conversation from before the step resumes on kagent %s", r.after.kagent)
-	session, err := r.api.resumeSession(ctx, r.session)
+	r.stages.begin("resume", "Step 4: the conversation from before the step is there on kagent %s, ready for the turn that resumes its actor", r.after.kagent)
+	session, err := r.api.getSession(ctx, r.session)
 	if err != nil {
-		return fmt.Errorf("the session %s did not resume on kagent %s: %w", r.session, r.after.kagent, err)
+		return fmt.Errorf("the session %s on kagent %s: %w", r.session, r.after.kagent, err)
+	}
+	if session, err = r.api.awaitSessionReady(ctx, session); err != nil {
+		return fmt.Errorf("the session %s on kagent %s: %w", r.session, r.after.kagent, err)
 	}
 	r.pass("resume: Session %s from kagent %s is %s on kagent %s", r.session, r.before.kagent, sessionState(session), r.after.kagent)
 
-	r.stages.begin("turn", "Step 5: a turn on the resumed conversation answers the codeword of its first turn and reads the file back from the durable volume")
+	r.stages.begin("turn", "Step 5: a turn on the conversation resumes it, answers the codeword of its first turn and reads the file back from the durable volume")
 	reply, err := r.turn(ctx, session, resumePrompt(kagentStepFile))
 	if err != nil {
 		return fmt.Errorf("the turn after the resume: %w", err)
@@ -251,7 +254,7 @@ func (r *kagentStepRun) prove(user *config.User) error {
 	r.pass("turn: Session %s answered the codeword %s of its turn on kagent %s", r.session, r.codeword, r.before.kagent)
 	r.pass("volume check: %s holds %q, written on kagent %s, read on kagent %s", kagentStepFile, r.marker, r.before.kagent, r.after.kagent)
 
-	r.stages.begin("suspend", "Step 6: the conversation suspends and resumes again on kagent %s", r.after.kagent)
+	r.stages.begin("suspend", "Step 6: the conversation's actor idle-suspends again on kagent %s and a turn resumes it", r.after.kagent)
 	if err := r.suspendResume(ctx); err != nil {
 		return err
 	}
@@ -291,7 +294,8 @@ func (r *kagentStepRun) target() string {
 }
 
 // seed boots the agent, has two turns with it — a codeword, a file on the
-// durable volume — and suspends the conversation.
+// durable volume — and waits for kagent's idle settlement to suspend the
+// conversation's actor.
 func (r *kagentStepRun) seed(email string) error {
 	if _, err := applyManifests(context.Background(), []byte(kagentStepTemplate(r.opts.ModelConfig))); err != nil {
 		return err
@@ -325,19 +329,16 @@ func (r *kagentStepRun) seed(email string) error {
 	if !strings.Contains(reply, r.marker) {
 		return fmt.Errorf("turn 2: the agent did not write %s (did it run its bash tool?): %s", kagentStepFile, excerpt(reply, 200))
 	}
-	suspended, err := r.api.suspendSession(ctx, r.session)
+	quiesced, err := r.api.awaitIdleSuspended(ctx, r.session)
 	if err != nil {
 		return err
 	}
-	if suspended, err = awaitSessionSuspended(ctx, r.api, suspended); err != nil {
-		return err
-	}
-	r.pass("on kagent %s: Session %s took two turns (codeword %s, %s holding %q on the durable volume) and is %s", r.before.kagent, r.session, r.codeword, kagentStepFile, r.marker, sessionState(suspended))
+	r.pass("on kagent %s: Session %s took two turns (codeword %s, %s holding %q on the durable volume) and is %s, its actor suspended by kagent's idle settlement", r.before.kagent, r.session, r.codeword, kagentStepFile, r.marker, sessionState(quiesced))
 	return nil
 }
 
 // turn is one turn on the conversation, its answer or the error.
-func (r *kagentStepRun) turn(ctx context.Context, session *apiv1alpha1.Session, prompt string) (string, error) {
+func (r *kagentStepRun) turn(ctx context.Context, session *apiv1.Session, prompt string) (string, error) {
 	t, err := r.api.turn(ctx, session, userMessage(prompt))
 	if err != nil {
 		return "", err
@@ -428,21 +429,22 @@ func (r *kagentStepRun) chartOnly() bool {
 	return errFrom == nil && errTo == nil && from.Equal(to)
 }
 
-// suspendResume suspends the resumed conversation and resumes it once more:
-// the stepped controller's own suspend and restore.
+// suspendResume waits for the stepped controller's idle settlement to
+// suspend the conversation's actor once more and has a turn restore it: the
+// turn answers the codeword of the first turn.
 func (r *kagentStepRun) suspendResume(ctx context.Context) error {
-	suspended, err := r.api.suspendSession(ctx, r.session)
+	quiesced, err := r.api.awaitIdleSuspended(ctx, r.session)
 	if err != nil {
-		return fmt.Errorf("the suspend on kagent %s: %w", r.after.kagent, err)
+		return fmt.Errorf("the idle suspend on kagent %s: %w", r.after.kagent, err)
 	}
-	if suspended, err = awaitSessionSuspended(ctx, r.api, suspended); err != nil {
-		return fmt.Errorf("the suspend on kagent %s: %w", r.after.kagent, err)
-	}
-	resumed, err := r.api.resumeSession(ctx, r.session)
+	reply, err := r.turn(ctx, quiesced, recallPrompt)
 	if err != nil {
-		return fmt.Errorf("the resume after the suspend on kagent %s: %w", r.after.kagent, err)
+		return fmt.Errorf("the turn after the idle suspend on kagent %s: %w", r.after.kagent, err)
 	}
-	r.pass("suspend: Session %s %s and %s again on kagent %s", r.session, sessionState(suspended), sessionState(resumed), r.after.kagent)
+	if !strings.Contains(reply, r.codeword) {
+		return fmt.Errorf("after the idle suspend on kagent %s the agent did not answer the codeword %s: %s", r.after.kagent, r.codeword, excerpt(reply, 200))
+	}
+	r.pass("suspend: Session %s %s with its actor idle-suspended, and the next turn restored it with the codeword %s on kagent %s", r.session, sessionState(quiesced), r.codeword, r.after.kagent)
 	return nil
 }
 

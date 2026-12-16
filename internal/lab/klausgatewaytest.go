@@ -24,7 +24,7 @@ import (
 	"github.com/giantswarm/klaus-gateway/pkg/auth/musterlink"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // The Swarmgeist proof: klaus-gateway on kagent API v2, headless, through
@@ -1004,7 +1004,7 @@ func klausGatewayLeftovers(api *kagentAPI) []string {
 }
 
 // instanceIDs joins the ids of instances for a message.
-func sessionIDs(sessions []*apiv1alpha1.Session) string {
+func sessionIDs(sessions []*apiv1.Session) string {
 	ids := make([]string, 0, len(sessions))
 	for _, session := range sessions {
 		ids = append(ids, session.GetId())
@@ -1016,12 +1016,12 @@ func sessionIDs(sessions []*apiv1alpha1.Session) string {
 
 // fixtureSessions is the caller's conversations of the fixture:
 // ListSessions narrowed to the Agent.
-func fixtureSessions(ctx context.Context, api *kagentAPI) ([]*apiv1alpha1.Session, error) {
+func fixtureSessions(ctx context.Context, api *kagentAPI) ([]*apiv1.Session, error) {
 	return sessionsOf(ctx, api, klausGatewayTestAgent)
 }
 
 // instancesOf is the caller's conversations of one template.
-func sessionsOf(ctx context.Context, api *kagentAPI, agent string) ([]*apiv1alpha1.Session, error) {
+func sessionsOf(ctx context.Context, api *kagentAPI, agent string) ([]*apiv1.Session, error) {
 	sessions, err := api.listSessionsOf(ctx, agentRef(agent))
 	if err != nil {
 		return nil, fmt.Errorf("listing the Sessions of %s: %w", agent, err)
@@ -1067,7 +1067,7 @@ func assertOnlySessions(api *kagentAPI, ids ...string) error {
 
 // assertNothingWaiting checks no task of the session is left at
 // input-required.
-func assertNothingWaiting(api *kagentAPI, session *apiv1alpha1.Session) error {
+func assertNothingWaiting(api *kagentAPI, session *apiv1.Session) error {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	tasks, err := api.listTasks(ctx, session)
@@ -1083,7 +1083,7 @@ func assertNothingWaiting(api *kagentAPI, session *apiv1alpha1.Session) error {
 }
 
 // taskIDs is the set of a session's task ids.
-func (a *kagentAPI) taskIDs(ctx context.Context, session *apiv1alpha1.Session) (map[a2a.TaskID]bool, error) {
+func (a *kagentAPI) taskIDs(ctx context.Context, session *apiv1.Session) (map[a2a.TaskID]bool, error) {
 	tasks, err := a.listTasks(ctx, session)
 	if err != nil {
 		return nil, err
@@ -1098,7 +1098,7 @@ func (a *kagentAPI) taskIDs(ctx context.Context, session *apiv1alpha1.Session) (
 // waitCanceledTask polls the session's tasks until one not in before is
 // TASK_STATE_CANCELED and returns its id; what the new tasks say otherwise is
 // the error.
-func (a *kagentAPI) waitCanceledTask(session *apiv1alpha1.Session, before map[a2a.TaskID]bool, timeout time.Duration) (string, error) {
+func (a *kagentAPI) waitCanceledTask(session *apiv1.Session, before map[a2a.TaskID]bool, timeout time.Duration) (string, error) {
 	var canceled string
 	var seen []string
 	waitFor(int(timeout/pollInterval), pollInterval, func() bool {
@@ -1978,7 +1978,7 @@ func (p *slackProof) awaitSignIn(user, threadTS string, from int) (string, []sla
 
 // boundSession is the Session the gateway bound the thread to (its
 // session_bound record), read back from the controller.
-func (p *slackProof) boundSession(api *kagentAPI, t *slackThread) (*apiv1alpha1.Session, error) {
+func (p *slackProof) boundSession(api *kagentAPI, t *slackThread) (*apiv1.Session, error) {
 	bound := p.records(recordBound, t.ts)
 	if len(bound) == 0 || bound[len(bound)-1].Session == "" {
 		logs, _ := p.logs()
@@ -2025,7 +2025,7 @@ type decisionOutcome struct {
 // input-required at the controller, and each decision must rewrite its card
 // to name the person. The task's state at the controller once it settles is
 // the outcome.
-func (p *slackProof) decideUntilSettled(api *kagentAPI, session *apiv1alpha1.Session, t *slackThread, turn *slackTurn, approve bool) (*decisionOutcome, error) {
+func (p *slackProof) decideUntilSettled(api *kagentAPI, session *apiv1.Session, t *slackThread, turn *slackTurn, approve bool) (*decisionOutcome, error) {
 	action, verdict := slackActionDeny, slackDeniedBy
 	if approve {
 		action, verdict = slackActionApprove, slackApprovedBy

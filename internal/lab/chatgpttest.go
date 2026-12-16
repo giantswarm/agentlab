@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // The ChatGPT subscription proof: codex on a person's own ChatGPT login
@@ -424,7 +424,7 @@ func (p *chatgptProof) startTurn(cp *chatgptPerson, agent, message string) (*cha
 
 // waitFirstTask is the Session's first task once it ended, in full: ListTasks
 // leaves out the artifacts and the history that carry the answer.
-func waitFirstTask(ctx context.Context, api *kagentAPI, session *apiv1alpha1.Session) (*a2a.Task, error) {
+func waitFirstTask(ctx context.Context, api *kagentAPI, session *apiv1.Session) (*a2a.Task, error) {
 	for {
 		tasks, err := api.listTasks(ctx, session)
 		if err != nil {
