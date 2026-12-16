@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // `agentlab coding-test --part reference`: the coding use case's reference
@@ -107,8 +107,8 @@ type referenceProof struct {
 	greeting  string
 	login     string
 	number    int
-	builder   *apiv1alpha1.Session
-	reviewer  *apiv1alpha1.Session
+	builder   *apiv1.Session
+	reviewer  *apiv1.Session
 	agentUIDs map[string]string
 	gaps      []string
 }
@@ -321,7 +321,7 @@ func (rp *referenceProof) workspace() error {
 
 // startSession starts a Session of the agent, with the workspace's grant
 // unless grant is false, tracked for removal.
-func (rp *referenceProof) startSession(agent string, grant bool, toolchains ...string) (*apiv1alpha1.Session, error) {
+func (rp *referenceProof) startSession(agent string, grant bool, toolchains ...string) (*apiv1.Session, error) {
 	token := ""
 	if grant {
 		a, err := rp.admin.authorizeWorkspace(referenceWorkspace)
@@ -832,20 +832,23 @@ func (rp *referenceProof) audit() error {
 	defer cancel()
 	var problems []string
 	for _, s := range []struct {
-		session *apiv1alpha1.Session
+		session *apiv1.Session
 		agent   string
 	}{{rp.builder, referenceBuilderAgent}, {rp.reviewer, referenceReviewerAgent}} {
 		got, err := rp.api.getSession(ctx, s.session.GetId())
 		if err != nil {
 			return err
 		}
-		if got.GetAgent().GetName() != s.agent {
-			problems = append(problems, fmt.Sprintf("Session %s runs Agent %q, want %s", got.GetId(), got.GetAgent().GetName(), s.agent))
+		if got.GetAgent().GetRef().GetName() != s.agent {
+			problems = append(problems, fmt.Sprintf("Session %s runs Agent %q, want %s", got.GetId(), got.GetAgent().GetRef().GetName(), s.agent))
 		}
 		if got.GetCreator() != rp.email {
 			problems = append(problems, fmt.Sprintf("Session %s's creator is %q, want the person %s", got.GetId(), got.GetCreator(), rp.email))
 		}
-		note("Session %s: Agent %s (uid %s), creator %s, %d provider bindings", got.GetId(), got.GetAgent().GetName(), rp.agentUIDs[s.agent], got.GetCreator(), len(got.GetProviders()))
+		if uid := got.GetAgent().GetUid(); uid != rp.agentUIDs[s.agent] {
+			problems = append(problems, fmt.Sprintf("Session %s runs Agent uid %q, want %s's uid %s", got.GetId(), uid, s.agent, rp.agentUIDs[s.agent]))
+		}
+		note("Session %s: Agent %s (uid %s), creator %s", got.GetId(), got.GetAgent().GetRef().GetName(), got.GetAgent().GetUid(), got.GetCreator())
 	}
 	if rp.builder.GetId() == rp.reviewer.GetId() {
 		problems = append(problems, "the builder and the reviewer ran in one Session")

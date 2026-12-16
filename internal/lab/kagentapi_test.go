@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -24,9 +23,8 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
-	"github.com/giantswarm/agentlab/internal/kagent/gen/agentlab/kagentv10"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 const (
@@ -54,16 +52,16 @@ const (
 // and FailedPrecondition while an Agent compiles.
 type fakeKagent struct {
 	a2apb.UnimplementedA2AServiceServer
-	apiv1alpha1.UnimplementedAgentTemplateServiceServer
-	apiv1alpha1.UnimplementedAgentServiceServer
-	apiv1alpha1.UnimplementedSessionServiceServer
-	apiv1alpha1.UnimplementedSystemServiceServer
+	apiv1.UnimplementedAgentTemplateServiceServer
+	apiv1.UnimplementedAgentServiceServer
+	apiv1.UnimplementedSessionServiceServer
+	apiv1.UnimplementedSystemServiceServer
 
 	mu sync.Mutex
 
-	templates []*apiv1alpha1.AgentTemplate
-	agents    []*apiv1alpha1.Agent
-	sessions  map[string]*apiv1alpha1.Session
+	templates []*apiv1.AgentTemplate
+	agents    []*apiv1.Agent
+	sessions  map[string]*apiv1.Session
 	byRequest map[string]string
 	tasks     map[a2a.TaskID]*a2a.Task
 	// events are played back by SendStreamingMessage; eventsByTask when the
@@ -76,10 +74,6 @@ type fakeKagent struct {
 	// settling makes DeleteSession answer FailedPrecondition that many
 	// times first, as for a session whose runtime cleanup is still running.
 	settling int
-	// busy makes SuspendSession and ResumeSession answer FailedPrecondition
-	// "not yet settled" that many times first, as for a session whose turn's
-	// runtime work the controller still settles.
-	busy int
 	// answers are what a method answers first, in order, before the fake's
 	// own answer: an outage of the controller, say.
 	answers map[string][]error
@@ -89,11 +83,8 @@ type fakeKagent struct {
 
 	// substrate is the summary GetSubstrateSummary answers; actorPages the
 	// pages ListSubstrateActors walks, token "p<n>" naming page n.
-	substrate  *apiv1alpha1.GetSubstrateSummaryResponse
-	actorPages []*apiv1alpha1.ListSubstrateActorsResponse
-	// legacy, when set, makes the fake a kagent 1.0 controller: the 1.1
-	// Substrate RPCs answer Unimplemented and GetSubstrateStatus answers it.
-	legacy *kagentv10.GetSubstrateStatusResponse
+	substrate  *apiv1.GetSubstrateSummaryResponse
+	actorPages []*apiv1.ListSubstrateActorsResponse
 
 	calls map[string][]metadata.MD
 	// order is every recorded call's method in the order they came, and
@@ -107,7 +98,7 @@ type fakeKagent struct {
 
 func newFakeKagent() *fakeKagent {
 	return &fakeKagent{
-		sessions:     map[string]*apiv1alpha1.Session{},
+		sessions:     map[string]*apiv1.Session{},
 		byRequest:    map[string]string{},
 		tasks:        map[a2a.TaskID]*a2a.Task{},
 		eventsByTask: map[a2a.TaskID][]a2a.Event{},
@@ -121,12 +112,12 @@ func newFakeKagent() *fakeKagent {
 func (f *fakeKagent) serve(t *testing.T, token string, opts ...grpc.DialOption) *kagentAPI {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer(grpc.UnknownServiceHandler(f.legacySubstrateStatus))
+	srv := grpc.NewServer()
 	a2apb.RegisterA2AServiceServer(srv, f)
-	apiv1alpha1.RegisterAgentTemplateServiceServer(srv, f)
-	apiv1alpha1.RegisterAgentServiceServer(srv, f)
-	apiv1alpha1.RegisterSessionServiceServer(srv, f)
-	apiv1alpha1.RegisterSystemServiceServer(srv, f)
+	apiv1.RegisterAgentTemplateServiceServer(srv, f)
+	apiv1.RegisterAgentServiceServer(srv, f)
+	apiv1.RegisterSessionServiceServer(srv, f)
+	apiv1.RegisterSystemServiceServer(srv, f)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 	conn, err := grpc.NewClient("passthrough:///bufnet", append(opts,
@@ -187,7 +178,7 @@ func edge(ctx context.Context) (string, error) {
 // creator sees it, so does a caller presenting a share token; another
 // user's Session answers NotFound. A fixture Session without a creator is
 // everyone's.
-func visible(ctx context.Context, session *apiv1alpha1.Session, who string) bool {
+func visible(ctx context.Context, session *apiv1.Session, who string) bool {
 	return session.GetCreator() == "" || session.GetCreator() == who || len(metadata.ValueFromIncomingContext(ctx, "x-share-token")) != 0
 }
 
@@ -205,7 +196,7 @@ func (f *fakeKagent) routed(ctx context.Context, tenant string) error {
 	defer f.mu.Unlock()
 	f.tenants = append(f.tenants, tenant)
 	for _, session := range f.sessions {
-		if session.GetAgent().GetNamespace() == namespace && session.GetAgent().GetName() == name {
+		if session.GetAgent().GetRef().GetNamespace() == namespace && session.GetAgent().GetRef().GetName() == name {
 			return nil
 		}
 	}
@@ -318,56 +309,53 @@ func (f *fakeKagent) CancelTask(ctx context.Context, req *a2apb.CancelTaskReques
 	return pbconv.ToProtoTask(&canceled)
 }
 
-func (f *fakeKagent) ListAgentTemplates(ctx context.Context, req *apiv1alpha1.ListAgentTemplatesRequest) (*apiv1alpha1.ListAgentTemplatesResponse, error) {
+func (f *fakeKagent) ListAgentTemplates(ctx context.Context, req *apiv1.ListAgentTemplatesRequest) (*apiv1.ListAgentTemplatesResponse, error) {
 	f.record(ctx, "ListAgentTemplates")
 	if _, err := edge(ctx); err != nil {
 		return nil, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []*apiv1alpha1.AgentTemplate
+	var out []*apiv1.AgentTemplate
 	for _, t := range f.templates {
 		if listedIn(t.GetRef(), req.GetNamespace()) {
 			out = append(out, t)
 		}
 	}
-	return &apiv1alpha1.ListAgentTemplatesResponse{AgentTemplates: out}, nil
+	return &apiv1.ListAgentTemplatesResponse{AgentTemplates: out}, nil
 }
 
-func (f *fakeKagent) ListAgents(ctx context.Context, req *apiv1alpha1.ListAgentsRequest) (*apiv1alpha1.ListAgentsResponse, error) {
+func (f *fakeKagent) ListAgents(ctx context.Context, req *apiv1.ListAgentsRequest) (*apiv1.ListAgentsResponse, error) {
 	f.record(ctx, "ListAgents")
 	if _, err := edge(ctx); err != nil {
 		return nil, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []*apiv1alpha1.Agent
+	var out []*apiv1.Agent
 	for _, a := range f.agents {
 		if listedIn(a.GetRef(), req.GetNamespace()) {
 			out = append(out, a)
 		}
 	}
-	return &apiv1alpha1.ListAgentsResponse{Agents: out}, nil
+	return &apiv1.ListAgentsResponse{Agents: out}, nil
 }
 
 // listedIn mirrors the list calls' namespace: one namespace, or every one
 // for an empty namespace (the fake grants the caller every namespace).
-func listedIn(ref *apiv1alpha1.ResourceReference, namespace string) bool {
+func listedIn(ref *apiv1.ResourceReference, namespace string) bool {
 	return namespace == "" || ref.GetNamespace() == namespace
 }
 
-func (f *fakeKagent) GetSubstrateSummary(ctx context.Context, _ *apiv1alpha1.GetSubstrateSummaryRequest) (*apiv1alpha1.GetSubstrateSummaryResponse, error) {
+func (f *fakeKagent) GetSubstrateSummary(ctx context.Context, _ *apiv1.GetSubstrateSummaryRequest) (*apiv1.GetSubstrateSummaryResponse, error) {
 	f.record(ctx, "GetSubstrateSummary")
 	if _, err := edge(ctx); err != nil {
 		return nil, err
 	}
-	if f.legacy != nil {
-		return nil, status.Error(codes.Unimplemented, "unknown method GetSubstrateSummary for service kagent.api.v1alpha1.SystemService")
-	}
 	return f.substrate, nil
 }
 
-func (f *fakeKagent) ListSubstrateActors(ctx context.Context, req *apiv1alpha1.ListSubstrateActorsRequest) (*apiv1alpha1.ListSubstrateActorsResponse, error) {
+func (f *fakeKagent) ListSubstrateActors(ctx context.Context, req *apiv1.ListSubstrateActorsRequest) (*apiv1.ListSubstrateActorsResponse, error) {
 	f.record(ctx, "ListSubstrateActors")
 	if _, err := edge(ctx); err != nil {
 		return nil, err
@@ -382,29 +370,12 @@ func (f *fakeKagent) ListSubstrateActors(ctx context.Context, req *apiv1alpha1.L
 		}
 	}
 	if len(f.actorPages) == 0 {
-		return &apiv1alpha1.ListSubstrateActorsResponse{}, nil
+		return &apiv1.ListSubstrateActorsResponse{}, nil
 	}
 	return f.actorPages[page], nil
 }
 
-// legacySubstrateStatus serves the kagent 1.0 line's GetSubstrateStatus,
-// which the 1.1 SystemService no longer registers, when the fake is legacy.
-func (f *fakeKagent) legacySubstrateStatus(_ any, stream grpc.ServerStream) error {
-	method, _ := grpc.MethodFromServerStream(stream)
-	if method != legacySubstrateStatusMethod || f.legacy == nil {
-		return status.Errorf(codes.Unimplemented, "unknown method %s", method)
-	}
-	f.record(stream.Context(), "GetSubstrateStatus")
-	if _, err := edge(stream.Context()); err != nil {
-		return err
-	}
-	if err := stream.RecvMsg(&kagentv10.GetSubstrateStatusRequest{}); err != nil {
-		return err
-	}
-	return stream.SendMsg(f.legacy)
-}
-
-func (f *fakeKagent) GetCurrentUser(ctx context.Context, _ *apiv1alpha1.GetCurrentUserRequest) (*apiv1alpha1.GetCurrentUserResponse, error) {
+func (f *fakeKagent) GetCurrentUser(ctx context.Context, _ *apiv1.GetCurrentUserRequest) (*apiv1.GetCurrentUserResponse, error) {
 	f.record(ctx, "GetCurrentUser")
 	who, err := edge(ctx)
 	if err != nil {
@@ -421,10 +392,10 @@ func (f *fakeKagent) GetCurrentUser(ctx context.Context, _ *apiv1alpha1.GetCurre
 	if err != nil {
 		return nil, err
 	}
-	return &apiv1alpha1.GetCurrentUserResponse{Claims: value}, nil
+	return &apiv1.GetCurrentUserResponse{Claims: value}, nil
 }
 
-func (f *fakeKagent) CreateSession(ctx context.Context, req *apiv1alpha1.CreateSessionRequest) (*apiv1alpha1.CreateSessionResponse, error) {
+func (f *fakeKagent) CreateSession(ctx context.Context, req *apiv1.CreateSessionRequest) (*apiv1.CreateSessionResponse, error) {
 	f.record(ctx, "CreateSession")
 	who, err := edge(ctx)
 	if err != nil {
@@ -438,23 +409,23 @@ func (f *fakeKagent) CreateSession(ctx context.Context, req *apiv1alpha1.CreateS
 	}
 	key := who + "|" + req.GetRequestId()
 	if id, ok := f.byRequest[key]; ok {
-		return &apiv1alpha1.CreateSessionResponse{Session: f.sessions[id]}, nil
+		return &apiv1.CreateSessionResponse{Session: f.sessions[id]}, nil
 	}
 	n := len(f.sessions) + 1
-	session := &apiv1alpha1.Session{
+	session := &apiv1.Session{
 		Id:        fmt.Sprintf("0192f1c2-7d1e-7a3b-9c4d-%012d", n),
 		Creator:   who,
-		Agent:     req.GetAgent(),
-		State:     apiv1alpha1.RuntimeState_RUNTIME_STATE_READY,
-		Operation: apiv1alpha1.RuntimeOperation_RUNTIME_OPERATION_NONE,
+		Agent:     &apiv1.AgentProvenance{Ref: req.GetAgent(), Uid: "uid-" + req.GetAgent().GetName()},
+		State:     apiv1.RuntimeState_RUNTIME_STATE_READY,
+		Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE,
 	}
 	session.ContextId = session.Id
 	f.sessions[session.Id] = session
 	f.byRequest[key] = session.Id
-	return &apiv1alpha1.CreateSessionResponse{Session: session}, nil
+	return &apiv1.CreateSessionResponse{Session: session}, nil
 }
 
-func (f *fakeKagent) GetSession(ctx context.Context, req *apiv1alpha1.GetSessionRequest) (*apiv1alpha1.GetSessionResponse, error) {
+func (f *fakeKagent) GetSession(ctx context.Context, req *apiv1.GetSessionRequest) (*apiv1.GetSessionResponse, error) {
 	f.record(ctx, "GetSession")
 	if err := f.answer("GetSession"); err != nil {
 		return nil, err
@@ -469,10 +440,10 @@ func (f *fakeKagent) GetSession(ctx context.Context, req *apiv1alpha1.GetSession
 	if !ok || !visible(ctx, session, who) {
 		return nil, status.Error(codes.NotFound, "Session not found")
 	}
-	return &apiv1alpha1.GetSessionResponse{Session: session}, nil
+	return &apiv1.GetSessionResponse{Session: session}, nil
 }
 
-func (f *fakeKagent) ListSessions(ctx context.Context, req *apiv1alpha1.ListSessionsRequest) (*apiv1alpha1.ListSessionsResponse, error) {
+func (f *fakeKagent) ListSessions(ctx context.Context, req *apiv1.ListSessionsRequest) (*apiv1.ListSessionsResponse, error) {
 	f.record(ctx, "ListSessions")
 	// The controller's validation of the page.
 	if limit := req.GetPage().GetLimit(); limit < 0 || limit > 100 {
@@ -484,20 +455,20 @@ func (f *fakeKagent) ListSessions(ctx context.Context, req *apiv1alpha1.ListSess
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []*apiv1alpha1.Session
+	var out []*apiv1.Session
 	for _, session := range f.sessions {
 		if session.GetCreator() != who {
 			continue
 		}
-		if agent := req.GetAgent(); agent != nil && (session.GetAgent().GetNamespace() != agent.GetNamespace() || session.GetAgent().GetName() != agent.GetName()) {
+		if agent := req.GetAgent(); agent != nil && (session.GetAgent().GetRef().GetNamespace() != agent.GetNamespace() || session.GetAgent().GetRef().GetName() != agent.GetName()) {
 			continue
 		}
 		out = append(out, session)
 	}
-	return &apiv1alpha1.ListSessionsResponse{Sessions: out, Page: &apiv1alpha1.PageResponse{}}, nil
+	return &apiv1.ListSessionsResponse{Sessions: out, Page: &apiv1.PageResponse{}}, nil
 }
 
-func (f *fakeKagent) DeleteSession(ctx context.Context, req *apiv1alpha1.DeleteSessionRequest) (*apiv1alpha1.DeleteSessionResponse, error) {
+func (f *fakeKagent) DeleteSession(ctx context.Context, req *apiv1.DeleteSessionRequest) (*apiv1.DeleteSessionResponse, error) {
 	f.record(ctx, "DeleteSession")
 	who, err := edge(ctx)
 	if err != nil {
@@ -515,54 +486,12 @@ func (f *fakeKagent) DeleteSession(ctx context.Context, req *apiv1alpha1.DeleteS
 	}
 	f.deleted = append(f.deleted, req.GetSessionId())
 	delete(f.sessions, req.GetSessionId())
-	return &apiv1alpha1.DeleteSessionResponse{Session: session}, nil
-}
-
-// SuspendSession reports the session SUSPENDED once it is settled.
-func (f *fakeKagent) SuspendSession(ctx context.Context, req *apiv1alpha1.SuspendSessionRequest) (*apiv1alpha1.SuspendSessionResponse, error) {
-	session, err := f.operate(ctx, "SuspendSession", req.GetSessionId(), apiv1alpha1.RuntimeState_RUNTIME_STATE_SUSPENDED)
-	if err != nil {
-		return nil, err
-	}
-	return &apiv1alpha1.SuspendSessionResponse{Session: session}, nil
-}
-
-// ResumeSession reports the session READY once it is settled.
-func (f *fakeKagent) ResumeSession(ctx context.Context, req *apiv1alpha1.ResumeSessionRequest) (*apiv1alpha1.ResumeSessionResponse, error) {
-	session, err := f.operate(ctx, "ResumeSession", req.GetSessionId(), apiv1alpha1.RuntimeState_RUNTIME_STATE_READY)
-	if err != nil {
-		return nil, err
-	}
-	return &apiv1alpha1.ResumeSessionResponse{Session: session}, nil
-}
-
-// operate is a suspend or resume: the controller's "not yet settled" while
-// busy lasts, then the session in the state the operation leaves it.
-func (f *fakeKagent) operate(ctx context.Context, method, id string, to apiv1alpha1.RuntimeState) (*apiv1alpha1.Session, error) {
-	f.record(ctx, method)
-	if err := f.answer(method); err != nil {
-		return nil, err
-	}
-	if _, err := edge(ctx); err != nil {
-		return nil, err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	session, ok := f.sessions[id]
-	if !ok {
-		return nil, status.Error(codes.NotFound, "Session not found")
-	}
-	if f.busy > 0 {
-		f.busy--
-		return nil, status.Error(codes.FailedPrecondition, "begin Session operation: runtime cleanup or lifecycle work is not yet settled")
-	}
-	session.State = to
-	return session, nil
+	return &apiv1.DeleteSessionResponse{Session: session}, nil
 }
 
 // RevokeSessionShare withdraws a share; one unknown, or of a session gone,
 // is NotFound, as the controller answers.
-func (f *fakeKagent) RevokeSessionShare(ctx context.Context, req *apiv1alpha1.RevokeSessionShareRequest) (*apiv1alpha1.RevokeSessionShareResponse, error) {
+func (f *fakeKagent) RevokeSessionShare(ctx context.Context, req *apiv1.RevokeSessionShareRequest) (*apiv1.RevokeSessionShareResponse, error) {
 	f.record(ctx, "RevokeSessionShare")
 	if _, err := edge(ctx); err != nil {
 		return nil, err
@@ -574,7 +503,7 @@ func (f *fakeKagent) RevokeSessionShare(ctx context.Context, req *apiv1alpha1.Re
 		return nil, status.Error(codes.NotFound, "SessionShare not found")
 	}
 	delete(f.shares, req.GetShareId())
-	return &apiv1alpha1.RevokeSessionShareResponse{}, nil
+	return &apiv1.RevokeSessionShareResponse{}, nil
 }
 
 // readyFake is a fake with one session of the proof's Agent, the shape most
@@ -589,28 +518,28 @@ func readyFake(t *testing.T) *fakeKagent {
 // fakeSession is one READY session of an Agent of the kagent namespace, as
 // the controller serves it to the person whose bearer is given; its context
 // id is fakeContextID for fakeSessionID and the id itself otherwise.
-func fakeSession(id, creator, agent string) *apiv1alpha1.Session {
+func fakeSession(id, creator, agent string) *apiv1.Session {
 	contextID := id
 	if id == fakeSessionID {
 		contextID = fakeContextID
 	}
-	return &apiv1alpha1.Session{
+	return &apiv1.Session{
 		Id: id, Creator: creator, ContextId: contextID,
-		Agent:     &apiv1alpha1.ResourceReference{Namespace: kagentNamespace, Name: agent},
-		State:     apiv1alpha1.RuntimeState_RUNTIME_STATE_READY,
-		Operation: apiv1alpha1.RuntimeOperation_RUNTIME_OPERATION_NONE,
+		Agent:     &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: kagentNamespace, Name: agent}},
+		State:     apiv1.RuntimeState_RUNTIME_STATE_READY,
+		Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE,
 	}
 }
 
 // fakeTemplate builds an AgentTemplate the way the controller serves it: the
 // whole CR as a StructuredObject plus the denormalised fields.
-func fakeTemplate(t *testing.T, name string, annotations map[string]any) *apiv1alpha1.AgentTemplate {
+func fakeTemplate(t *testing.T, name string, annotations map[string]any) *apiv1.AgentTemplate {
 	t.Helper()
 	return fakeTemplateIn(t, kagentNamespace, name, annotations)
 }
 
 // fakeTemplateIn is fakeTemplate in the namespace.
-func fakeTemplateIn(t *testing.T, namespace, name string, annotations map[string]any) *apiv1alpha1.AgentTemplate {
+func fakeTemplateIn(t *testing.T, namespace, name string, annotations map[string]any) *apiv1.AgentTemplate {
 	t.Helper()
 	meta := map[string]any{nameKey: name, fieldNamespace: namespace}
 	if annotations != nil {
@@ -623,9 +552,9 @@ func fakeTemplateIn(t *testing.T, namespace, name string, annotations map[string
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &apiv1alpha1.AgentTemplate{
-		Ref:         &apiv1alpha1.ResourceReference{Namespace: namespace, Name: name},
-		Resource:    &apiv1alpha1.StructuredObject{ApiVersion: agentTemplateAPIVersion, Kind: kindAgentTemplate, Value: value},
+	return &apiv1.AgentTemplate{
+		Ref:         &apiv1.ResourceReference{Namespace: namespace, Name: name},
+		Resource:    &apiv1.StructuredObject{ApiVersion: agentTemplateAPIVersion, Kind: kindAgentTemplate, Value: value},
 		Description: "Proof agent " + name,
 	}
 }
@@ -633,14 +562,14 @@ func fakeTemplateIn(t *testing.T, namespace, name string, annotations map[string
 // fakeAgent builds an Agent the way the controller serves it: the whole CR
 // as a StructuredObject, referencing the template and the Harness, with the
 // annotations and the Ready condition given (nil conditions: no status yet).
-func fakeAgent(t *testing.T, name, template, harness string, annotations map[string]any, conditions []any) *apiv1alpha1.Agent {
+func fakeAgent(t *testing.T, name, template, harness string, annotations map[string]any, conditions []any) *apiv1.Agent {
 	t.Helper()
 	return fakeAgentIn(t, kagentNamespace, name, template, harness, annotations, conditions)
 }
 
 // fakeAgentIn is fakeAgent in the namespace; template "" writes the Agent
 // inline, with no templateRef.
-func fakeAgentIn(t *testing.T, namespace, name, template, harness string, annotations map[string]any, conditions []any) *apiv1alpha1.Agent {
+func fakeAgentIn(t *testing.T, namespace, name, template, harness string, annotations map[string]any, conditions []any) *apiv1.Agent {
 	t.Helper()
 	meta := map[string]any{nameKey: name, fieldNamespace: namespace}
 	if annotations != nil {
@@ -663,15 +592,15 @@ func fakeAgentIn(t *testing.T, namespace, name, template, harness string, annota
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &apiv1alpha1.Agent{
-		Ref:      &apiv1alpha1.ResourceReference{Namespace: namespace, Name: name},
-		Resource: &apiv1alpha1.StructuredObject{ApiVersion: kagentAPIVersion, Kind: kindAgent, Value: value},
+	return &apiv1.Agent{
+		Ref:      &apiv1.ResourceReference{Namespace: namespace, Name: name},
+		Resource: &apiv1.StructuredObject{ApiVersion: kagentAPIVersion, Kind: kindAgent, Value: value},
 	}
 }
 
 // withLatestSuccessfulRevision records the revision the controller keeps
 // serving while a newer one prepares.
-func withLatestSuccessfulRevision(agent *apiv1alpha1.Agent, revision string) *apiv1alpha1.Agent {
+func withLatestSuccessfulRevision(agent *apiv1.Agent, revision string) *apiv1.Agent {
 	status := agent.GetResource().GetValue().GetFields()[fieldStatus].GetStructValue()
 	status.Fields[latestSuccessfulRevisionKey] = structpb.NewStringValue(revision)
 	return agent
@@ -781,7 +710,7 @@ func TestCreateSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.GetCreator() != fakeToken || first.GetAgent().GetName() != a2aTestAgent || first.GetAgent().GetNamespace() != kagentNamespace || sessionState(first) != "READY" {
+	if first.GetCreator() != fakeToken || first.GetAgent().GetRef().GetName() != a2aTestAgent || first.GetAgent().GetRef().GetNamespace() != kagentNamespace || sessionState(first) != "READY" {
 		t.Errorf("created %v", first)
 	}
 	if calls := len(f.calls["CreateSession"]); calls != 2 {
@@ -796,7 +725,7 @@ func TestCreateSession(t *testing.T) {
 		t.Errorf("another request_id: %v %v", other.GetId(), err)
 	}
 	coding, err := api.createSession(t.Context(), fakeCodingAgent, "req-3")
-	if err != nil || coding.GetAgent().GetName() != fakeCodingAgent {
+	if err != nil || coding.GetAgent().GetRef().GetName() != fakeCodingAgent {
 		t.Errorf("a session of another Agent: %v %v", coding.GetAgent(), err)
 	}
 	listed, err := api.listSessions(t.Context())
@@ -873,66 +802,6 @@ func TestDeleteSessionWaitsForSettle(t *testing.T) {
 	cancel()
 	if err := api.deleteSession(ctx, stuck.GetId()); err == nil {
 		t.Error("a canceled context did not end the retry")
-	}
-}
-
-// TestSuspendResumeWaitForSettle: a suspend or resume the controller answers
-// "not yet settled" is retried until it goes through; one that never settles
-// fails after the bound with the controller's last answer; any other
-// FailedPrecondition is final at once.
-func TestSuspendResumeWaitForSettle(t *testing.T) {
-	timeout, backoff := sessionOperationSettleTimeout, sessionSettleBackoff
-	t.Cleanup(func() { sessionOperationSettleTimeout, sessionSettleBackoff = timeout, backoff })
-	sessionOperationSettleTimeout, sessionSettleBackoff = 500*time.Millisecond, 10*time.Millisecond
-
-	f := readyFake(t)
-	api := f.serve(t, fakeToken)
-
-	f.busy = 2
-	suspended, err := api.suspendSession(t.Context(), fakeSessionID)
-	if err != nil {
-		t.Fatalf("a suspend that settles: %v", err)
-	}
-	if suspended.GetState() != apiv1alpha1.RuntimeState_RUNTIME_STATE_SUSPENDED {
-		t.Errorf("suspend answered %s", sessionState(suspended))
-	}
-	if calls := len(f.calls["SuspendSession"]); calls != 3 {
-		t.Errorf("not yet settled was not retried through: %d suspends", calls)
-	}
-
-	f.busy = 2
-	resumed, err := api.resumeSession(t.Context(), fakeSessionID)
-	if err != nil {
-		t.Fatalf("a resume that settles: %v", err)
-	}
-	if resumed.GetState() != apiv1alpha1.RuntimeState_RUNTIME_STATE_READY {
-		t.Errorf("resume answered %s", sessionState(resumed))
-	}
-	if calls := len(f.calls["ResumeSession"]); calls != 3 {
-		t.Errorf("not yet settled was not retried through: %d resumes", calls)
-	}
-
-	f.busy = 1000
-	started := time.Now()
-	_, err = api.suspendSession(t.Context(), fakeSessionID)
-	if err == nil {
-		t.Fatal("a suspend that never settles was reported done")
-	}
-	if elapsed := time.Since(started); elapsed > 2*sessionOperationSettleTimeout {
-		t.Errorf("the retry ran %s, past its %s bound", elapsed, sessionOperationSettleTimeout)
-	}
-	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "no final answer within 500ms") || !strings.Contains(err.Error(), "not yet settled") {
-		t.Errorf("the error names neither the bound nor the last answer: %v", err)
-	}
-
-	final := status.Error(codes.FailedPrecondition, "session is not suspended")
-	before := 0
-	err = untilSettled(t.Context(), "ResumeSession", fakeSessionID, sessionOperationSettleTimeout, notYetSettled, func() error {
-		before++
-		return final
-	})
-	if before != 1 || !errors.Is(err, final) {
-		t.Errorf("another FailedPrecondition was retried (%d calls) or lost: %v", before, err)
 	}
 }
 
@@ -1029,11 +898,11 @@ func TestHITLRoundTrip(t *testing.T) {
 func TestListingOf(t *testing.T) {
 	f := newFakeKagent()
 	annotations := map[string]any{displayNameAnnotation: a2aTestDisplayName, iconURLAnnotation: a2aTestIconURL}
-	f.templates = []*apiv1alpha1.AgentTemplate{
+	f.templates = []*apiv1.AgentTemplate{
 		fakeTemplate(t, a2aTestAgent, annotations),
 		fakeTemplate(t, "compiling", nil),
 	}
-	f.agents = []*apiv1alpha1.Agent{
+	f.agents = []*apiv1.Agent{
 		fakeAgent(t, a2aTestAgent, a2aTestAgent, kagentHarness, nil, fakeReady(true, "")),
 		fakeAgent(t, "compiling", "compiling", kagentHarness, nil, fakeReady(false, "waiting for the ActorTemplate golden snapshot")),
 		fakeAgent(t, "annotated", "compiling", testOtherHarness, annotations, fakeReady(true, "")),
@@ -1157,13 +1026,13 @@ func TestSubstrateState(t *testing.T) {
 		return &ateapi.Actor{Metadata: &ateapi.ResourceMetadata{Atespace: kagentNamespace, Name: id}}
 	}
 	f := newFakeKagent()
-	f.substrate = &apiv1alpha1.GetSubstrateSummaryResponse{
-		WorkerPools:    []*apiv1alpha1.SubstrateWorkerPool{{Ref: &apiv1alpha1.ResourceReference{Namespace: kagentNamespace, Name: testWorkerPool}}},
+	f.substrate = &apiv1.GetSubstrateSummaryResponse{
+		WorkerPools:    []*apiv1.SubstrateWorkerPool{{Ref: &apiv1.ResourceReference{Namespace: kagentNamespace, Name: testWorkerPool}}},
 		ActorTemplates: []*ateapi.ActorTemplate{{Metadata: &ateapi.ResourceMetadata{Atespace: kagentNamespace, Name: testTemplateName}}},
 	}
-	f.actorPages = []*apiv1alpha1.ListSubstrateActorsResponse{
-		{Actors: []*ateapi.Actor{actor("a1")}, Page: &apiv1alpha1.PageResponse{NextPageToken: "p1"}},
-		{Page: &apiv1alpha1.PageResponse{NextPageToken: "p2"}},
+	f.actorPages = []*apiv1.ListSubstrateActorsResponse{
+		{Actors: []*ateapi.Actor{actor("a1")}, Page: &apiv1.PageResponse{NextPageToken: "p1"}},
+		{Page: &apiv1.PageResponse{NextPageToken: "p2"}},
 		{Actors: []*ateapi.Actor{actor("a2")}},
 	}
 	api := f.serve(t, fakeToken)
@@ -1191,57 +1060,20 @@ func TestSubstrateState(t *testing.T) {
 		}
 	}
 
-	f.substrate = &apiv1alpha1.GetSubstrateSummaryResponse{AteApiError: "templates: refused"}
-	f.actorPages = []*apiv1alpha1.ListSubstrateActorsResponse{{AteApiError: "actors: refused"}}
+	f.substrate = &apiv1.GetSubstrateSummaryResponse{AteApiError: "templates: refused"}
+	f.actorPages = []*apiv1.ListSubstrateActorsResponse{{AteApiError: "actors: refused"}}
 	state, err = api.substrateState(t.Context(), kagentNamespace)
 	if err != nil || !slices.Equal(state.ateAPIErrors, []string{"templates: refused", "actors: refused"}) {
 		t.Errorf("ate-api errors = %v, %v", state.ateAPIErrors, err)
 	}
 
-	f.substrate = &apiv1alpha1.GetSubstrateSummaryResponse{}
-	f.actorPages = []*apiv1alpha1.ListSubstrateActorsResponse{
-		{Page: &apiv1alpha1.PageResponse{NextPageToken: "p1"}},
-		{Page: &apiv1alpha1.PageResponse{NextPageToken: "p1"}},
+	f.substrate = &apiv1.GetSubstrateSummaryResponse{}
+	f.actorPages = []*apiv1.ListSubstrateActorsResponse{
+		{Page: &apiv1.PageResponse{NextPageToken: "p1"}},
+		{Page: &apiv1.PageResponse{NextPageToken: "p1"}},
 	}
 	if _, err := api.substrateState(t.Context(), kagentNamespace); err == nil || !strings.Contains(err.Error(), "with itself") {
 		t.Errorf("a token answered with itself: %v", err)
-	}
-}
-
-// TestSubstrateStateLegacy: a controller of the kagent 1.0 line answers
-// GetSubstrateSummary Unimplemented; the state is read through its
-// GetSubstrateStatus on the same wire path, with the person's bearer.
-func TestSubstrateStateLegacy(t *testing.T) {
-	f := newFakeKagent()
-	f.legacy = &kagentv10.GetSubstrateStatusResponse{
-		WorkerPools:    []*kagentv10.SubstrateWorkerPool{{Namespace: kagentNamespace, Name: testWorkerPool, Replicas: 2, AteomImage: testAteomImage}},
-		ActorTemplates: []*kagentv10.SubstrateActorTemplate{{Namespace: kagentNamespace, Name: testTemplateName, Phase: conditionReady, GoldenSnapshot: "s3://ate-snapshots/kagent/x"}},
-		Actors: []*kagentv10.SubstrateActor{{
-			ActorId: "a1", Status: "Resuming", ActorTemplateNamespace: kagentNamespace, ActorTemplateName: testTemplateName,
-			AteomPodNamespace: kagentNamespace, AteomPodName: testWorkerPod, AteomPodIp: testWorkerIP,
-		}},
-		AteApiError: "workers: refused",
-	}
-	api := f.serve(t, fakeToken)
-
-	state, err := api.substrateState(t.Context(), kagentNamespace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := substrateState{
-		pools:        []substratePool{{namespace: kagentNamespace, name: testWorkerPool, replicas: 2, image: testAteomImage}},
-		templates:    []substrateTemplate{{namespace: kagentNamespace, name: testTemplateName, phase: conditionReady, golden: "golden snapshot s3://ate-snapshots/kagent/x"}},
-		actors:       []substrateActor{{id: "a1", templateNamespace: kagentNamespace, templateName: testTemplateName, state: "Resuming", workerNamespace: kagentNamespace, workerPod: testWorkerPod, workerIP: testWorkerIP}},
-		ateAPIErrors: []string{"workers: refused"},
-	}
-	if !reflect.DeepEqual(state, want) {
-		t.Errorf("state = %+v\nwant    %+v", state, want)
-	}
-	if got := f.lastMD("GetSubstrateStatus").Get(authorizationMetadata); !slices.Equal(got, []string{"Bearer " + fakeToken}) {
-		t.Errorf("GetSubstrateStatus authorization = %v", got)
-	}
-	if len(f.calls["ListSubstrateActors"]) != 0 {
-		t.Error("the 1.0 path listed actors on the 1.1 RPC")
 	}
 }
 
@@ -1254,9 +1086,9 @@ func TestSubstrateConversions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := poolOf(&apiv1alpha1.SubstrateWorkerPool{
-		Ref:      &apiv1alpha1.ResourceReference{Namespace: kagentNamespace, Name: testWorkerPool},
-		Resource: &apiv1alpha1.StructuredObject{Kind: "WorkerPool", Value: spec},
+	pool := poolOf(&apiv1.SubstrateWorkerPool{
+		Ref:      &apiv1.ResourceReference{Namespace: kagentNamespace, Name: testWorkerPool},
+		Resource: &apiv1.StructuredObject{Kind: "WorkerPool", Value: spec},
 	})
 	if want := (substratePool{namespace: kagentNamespace, name: testWorkerPool, replicas: 4, image: "ateom:v1"}); pool != want {
 		t.Errorf("pool = %+v", pool)

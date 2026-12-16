@@ -25,7 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // The app-flow proof drives what the stand-in application's backend does: a
@@ -134,11 +134,11 @@ func TestAppFlow(t *testing.T) {
 	require.Contains(t, text, appFlowSessionMarker)
 }
 
-func orgAgentRef(t *testing.T) *apiv1alpha1.ResourceReference {
-	return &apiv1alpha1.ResourceReference{Namespace: appFlowOrgNS(t), Name: appFlowAgent}
+func orgAgentRef(t *testing.T) *apiv1.ResourceReference {
+	return &apiv1.ResourceReference{Namespace: appFlowOrgNS(t), Name: appFlowAgent}
 }
 
-func startDirect(t *testing.T, am *musterSession, api *kagentAPI) *apiv1alpha1.Session {
+func startDirect(t *testing.T, am *musterSession, api *kagentAPI) *apiv1.Session {
 	t.Helper()
 	res, err := am.callTool("start_session", map[string]any{nameKey: appFlowAgent, namespaceKey: appFlowOrgNS(t), startSessionRequestIDArg: uuid.NewString()})
 	require.NoError(t, err)

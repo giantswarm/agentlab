@@ -12,7 +12,7 @@ import (
 
 	a2a "github.com/a2aproject/a2a-go/v2/a2a"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -257,7 +257,7 @@ func (p *signInProof) prove(harness string) error {
 // pausedOnSignIn starts a conversation of agent the way Slack and the
 // portal do (startBoundSession) and asks for the fixture's tool: the turn
 // must pause at input-required on muster's sign-in link.
-func (p *signInProof) pausedOnSignIn(agent string) (*apiv1alpha1.Session, *turn, error) {
+func (p *signInProof) pausedOnSignIn(agent string) (*apiv1.Session, *turn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.opts.Timeout)
 	defer cancel()
 	session, err := startBoundSession(ctx, p.muster, p.api, p.sessions, agent)
@@ -279,7 +279,7 @@ func (p *signInProof) pausedOnSignIn(agent string) (*apiv1alpha1.Session, *turn,
 }
 
 // answer resumes the paused task with action.
-func (p *signInProof) answer(session *apiv1alpha1.Session, paused *turn, action string) (*turn, error) {
+func (p *signInProof) answer(session *apiv1.Session, paused *turn, action string) (*turn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
 	defer cancel()
 	t, err := p.api.answerSignIn(ctx, session, paused, action)
@@ -294,7 +294,7 @@ func (p *signInProof) answer(session *apiv1alpha1.Session, paused *turn, action 
 }
 
 // followUp is one more turn of the conversation, which must complete.
-func (p *signInProof) followUp(session *apiv1alpha1.Session) error {
+func (p *signInProof) followUp(session *apiv1.Session) error {
 	t, err := p.api.turnOn(session, userMessage(signInTestFollowUp))
 	if err != nil {
 		return err

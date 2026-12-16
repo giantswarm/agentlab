@@ -2,9 +2,9 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             (unknown)
-// source: kagent/api/v1alpha1/agent_templates.proto
+// source: kagent/api/v1/agent_templates.proto
 
-package apiv1alpha1
+package apiv1
 
 import (
 	context "context"
@@ -20,11 +20,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AgentTemplateService_ListAgentTemplates_FullMethodName  = "/kagent.api.v1alpha1.AgentTemplateService/ListAgentTemplates"
-	AgentTemplateService_GetAgentTemplate_FullMethodName    = "/kagent.api.v1alpha1.AgentTemplateService/GetAgentTemplate"
-	AgentTemplateService_CreateAgentTemplate_FullMethodName = "/kagent.api.v1alpha1.AgentTemplateService/CreateAgentTemplate"
-	AgentTemplateService_UpdateAgentTemplate_FullMethodName = "/kagent.api.v1alpha1.AgentTemplateService/UpdateAgentTemplate"
-	AgentTemplateService_DeleteAgentTemplate_FullMethodName = "/kagent.api.v1alpha1.AgentTemplateService/DeleteAgentTemplate"
+	AgentTemplateService_ListAgentTemplates_FullMethodName  = "/kagent.api.v1.AgentTemplateService/ListAgentTemplates"
+	AgentTemplateService_GetAgentTemplate_FullMethodName    = "/kagent.api.v1.AgentTemplateService/GetAgentTemplate"
+	AgentTemplateService_CreateAgentTemplate_FullMethodName = "/kagent.api.v1.AgentTemplateService/CreateAgentTemplate"
+	AgentTemplateService_UpdateAgentTemplate_FullMethodName = "/kagent.api.v1.AgentTemplateService/UpdateAgentTemplate"
+	AgentTemplateService_DeleteAgentTemplate_FullMethodName = "/kagent.api.v1.AgentTemplateService/DeleteAgentTemplate"
 )
 
 // AgentTemplateServiceClient is the client API for AgentTemplateService service.
@@ -249,7 +249,7 @@ func _AgentTemplateService_DeleteAgentTemplate_Handler(srv interface{}, ctx cont
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var AgentTemplateService_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "kagent.api.v1alpha1.AgentTemplateService",
+	ServiceName: "kagent.api.v1.AgentTemplateService",
 	HandlerType: (*AgentTemplateServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
@@ -274,5 +274,5 @@ var AgentTemplateService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
-	Metadata: "kagent/api/v1alpha1/agent_templates.proto",
+	Metadata: "kagent/api/v1/agent_templates.proto",
 }

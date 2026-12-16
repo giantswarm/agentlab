@@ -15,7 +15,7 @@ import (
 	a2a "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -248,7 +248,7 @@ type signInPause struct {
 	turn    *slackTurn
 	prompt  slackMessage
 	link    string
-	session *apiv1alpha1.Session
+	session *apiv1.Session
 	task    *a2a.Task
 	before  int
 }
@@ -319,7 +319,7 @@ func (s *signInSurfaces) paused(t *slackThread, turn *slackTurn, before int) (*s
 	return &signInPause{turn: turn, prompt: prompt, link: link, session: session, task: task, before: len(msgs)}, nil
 }
 
-func (s *signInSurfaces) task(session *apiv1alpha1.Session, id string) (*a2a.Task, error) {
+func (s *signInSurfaces) task(session *apiv1.Session, id string) (*a2a.Task, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	return s.api.getTask(ctx, session, a2a.TaskID(id))

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // The coding proof's Agent Plugin stages (docs/platform.md "The coding
@@ -302,7 +302,7 @@ func (p *codingProof) pluginSkillsKnown() []string {
 // model, the agent's own listing; on the mockllm, the requests the runtime
 // sent it from mark on carrying the example skill (wantExample) or none
 // carrying it. It returns the listing turn's readings, nil on the mockllm.
-func (p *codingProof) provePluginSkills(ctx context.Context, session *apiv1alpha1.Session, wantExample bool, mark int, hook bool) (codingProbe, error) {
+func (p *codingProof) provePluginSkills(ctx context.Context, session *apiv1.Session, wantExample bool, mark int, hook bool) (codingProbe, error) {
 	var want []string
 	if wantExample {
 		want = append(want, pluginExampleSkill)

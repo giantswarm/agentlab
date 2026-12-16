@@ -16,7 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // `agentlab coding-test --part devctl`: a coding agent waits for a pull
@@ -319,7 +319,7 @@ func (dp *devctlProof) workspace() error {
 
 // openPullRequest starts the Session with the admin's grant and has the
 // agent push a branch and open a pull request as the person.
-func (dp *devctlProof) openPullRequest() (*apiv1alpha1.Session, error) {
+func (dp *devctlProof) openPullRequest() (*apiv1.Session, error) {
 	session, err := dp.startSession()
 	if err != nil {
 		return nil, err
@@ -348,7 +348,7 @@ func (dp *devctlProof) openPullRequest() (*apiv1alpha1.Session, error) {
 
 // startSession starts a Session of the agent on the workspace with the
 // admin's grant, tracked for removal: the Session's actor is the person.
-func (dp *devctlProof) startSession() (*apiv1alpha1.Session, error) {
+func (dp *devctlProof) startSession() (*apiv1.Session, error) {
 	a, err := dp.admin.authorizeWorkspace(devctlProofWorkspace)
 	if err != nil {
 		return nil, err
@@ -452,7 +452,7 @@ type devctlProgressCall struct {
 
 // waits runs the agent's turn and, beside it, the proof's own pr_wait with a
 // progressToken, and judges both.
-func (dp *devctlProof) waits(session *apiv1alpha1.Session) error {
+func (dp *devctlProof) waits(session *apiv1.Session) error {
 	progress := make(chan devctlProgressCall, 1)
 	go func() { progress <- dp.progressWait() }()
 

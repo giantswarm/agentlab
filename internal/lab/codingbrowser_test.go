@@ -15,8 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
 )
 
 func TestJudgeBrowserProof(t *testing.T) {
@@ -116,7 +115,7 @@ func TestBrowserMusterTarget(t *testing.T) {
 	policy := testBrowserPolicy()
 	target, err := browserMusterTarget(policy)
 	require.NoError(t, err)
-	require.Equal(t, "http://muster.agent-platform.svc.cluster.local:8090/mcp", target)
+	require.Equal(t, defaultMusterMCPURL, target)
 	policy.Rules[0].Http.Effects.ReplaceHeaders[0].ActorJwt = nil
 	_, err = browserMusterTarget(policy)
 	require.ErrorContains(t, err, "actor-JWT")
@@ -125,10 +124,10 @@ func TestBrowserMusterTarget(t *testing.T) {
 }
 
 func testBrowserPolicy() *ateapi.EgressPolicy {
-	return &ateapi.EgressPolicy{Rules: []*ateapi.EgressRule{{Http: &ateapi.HTTPRule{
+	return &ateapi.EgressPolicy{Rules: []*ateapi.EgressRule{{Http: &ateapi.HttpRule{
 		Hostnames: []string{"muster.agent-platform.svc.cluster.local"},
 		Ports:     &ateapi.Ports{Numbers: []int32{8090}},
-		Effects:   &ateapi.HttpRuleEffects{ReplaceHeaders: []*ateapi.CredentialHeader{{Header: "Authorization", ActorJwt: &ateapi.ActorJWTSource{}}}},
+		Effects:   &ateapi.HttpRuleEffects{ReplaceHeaders: []*ateapi.CredentialHeader{{Header: "Authorization", ActorJwt: &ateapi.ActorJwtSource{}}}},
 	}}}}
 }
 
@@ -137,9 +136,11 @@ type browserPolicyClient struct {
 	policies []*ateapi.EgressPolicy
 	failure  error
 	reads    int
+	names    []string
 }
 
-func (c *browserPolicyClient) GetActorEgressPolicy(ctx context.Context, _ *ateapi.GetActorEgressPolicyRequest, _ ...grpc.CallOption) (*ateapi.EgressPolicy, error) {
+func (c *browserPolicyClient) GetActorEgressPolicy(ctx context.Context, req *ateapi.GetActorEgressPolicyRequest, _ ...grpc.CallOption) (*ateapi.EgressPolicy, error) {
+	c.names = append(c.names, req.GetName())
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -187,13 +188,21 @@ func TestBrowserPolicyDeadline(t *testing.T) {
 	})
 }
 
-func TestBrowserSessionTarget(t *testing.T) {
-	session := &apiv1alpha1.Session{Providers: []*apiv1alpha1.SessionProvider{{Audience: componentMuster, Scheme: "Bearer", Hostname: "muster.other.svc"}}}
-	target, err := browserSessionTarget(session)
+// TestBrowserActorTarget: the browser targets the one muster destination
+// the actor's egress policy carries its actor JWT to, read from the actor's
+// default policy; a policy without one, or a read that fails, is an error.
+func TestBrowserActorTarget(t *testing.T) {
+	client := &browserPolicyClient{policies: []*ateapi.EgressPolicy{testBrowserPolicy()}}
+	target, err := browserActorTarget(t.Context(), client, "browser-actor")
 	require.NoError(t, err)
-	require.Equal(t, "http://muster.other.svc:8090/mcp", target)
-	_, err = browserSessionTarget(&apiv1alpha1.Session{})
-	require.Error(t, err)
+	require.Equal(t, defaultMusterMCPURL, target)
+	require.Equal(t, []string{actorEgressPolicyName}, client.names)
+
+	_, err = browserActorTarget(t.Context(), &browserPolicyClient{policies: []*ateapi.EgressPolicy{{}}}, "browser-actor")
+	require.ErrorContains(t, err, "actor-JWT")
+	failure := errors.New("policy unavailable")
+	_, err = browserActorTarget(t.Context(), &browserPolicyClient{failure: failure}, "browser-actor")
+	require.ErrorIs(t, err, failure)
 }
 
 func TestJudgeBrowserAttachment(t *testing.T) {

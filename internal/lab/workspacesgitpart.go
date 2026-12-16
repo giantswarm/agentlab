@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // `agentlab workspaces-test --part git`: git and gh as the person from a
@@ -329,7 +329,7 @@ func (gp *gitProof) write(harness, agent string) error {
 
 // probe runs the command as a turn on the Session and returns its lines,
 // requiring the last key.
-func (gp *gitProof) probe(ctx context.Context, session *apiv1alpha1.Session, command, last string) (map[string]string, error) {
+func (gp *gitProof) probe(ctx context.Context, session *apiv1.Session, command, last string) (map[string]string, error) {
 	var values map[string]string
 	_, _, err := probeTurnWith(ctx, gp.api, session, command, "", gitPurpose, func(reply string) error {
 		values = parseProbeLines(reply)
@@ -490,8 +490,9 @@ func judgeGitBare(v map[string]string) error {
 }
 
 // pauseResume has the Session leave a file uncommitted on a new branch and
-// ask the person, suspends it while it waits, and resumes it for the
-// answer: the same volume, directory and setup, the branch and the file.
+// ask the person, waits for kagent's idle settlement to suspend its actor
+// while it waits, and has the answer resume it: the same volume, directory
+// and setup, the branch and the file.
 func (gp *gitProof) pauseResume(r *gitHarnessRun) error {
 	ctx, cancel := context.WithTimeout(context.Background(), gp.timeout)
 	defer cancel()
@@ -511,18 +512,11 @@ func (gp *gitProof) pauseResume(r *gitHarnessRun) error {
 	if r.setUp, err = gp.setUp(r.session); err != nil {
 		return err
 	}
-	suspended, err := gp.api.suspendSession(ctx, r.session)
+	resumed, err := gp.api.awaitIdleSuspended(ctx, r.session)
 	if err != nil {
 		return err
 	}
-	if suspended.GetState() != apiv1alpha1.RuntimeState_RUNTIME_STATE_SUSPENDED {
-		return fmt.Errorf("the Session %s is %s after SuspendSession, want suspended", r.session, sessionState(suspended))
-	}
-	note("%s on %s: %s uncommitted on %s in %s, the question asked; suspended while the person answers", r.session, r.harness, gitPauseFile, branch, before["pwd"])
-	resumed, err := gp.api.resumeSession(ctx, r.session)
-	if err != nil {
-		return err
-	}
+	note("%s on %s: %s uncommitted on %s in %s, the question asked; its actor idle-suspended while the person answers, the answer resumes it", r.session, r.harness, gitPauseFile, branch, before["pwd"])
 	if h := resumed.GetVolumeSource().GetVolume().GetVolumeHandle(); h != gp.volume.Handle {
 		return fmt.Errorf("the resumed Session %s is on volume %q, want %s", r.session, h, gp.volume.Handle)
 	}

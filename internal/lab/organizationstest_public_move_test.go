@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -175,15 +175,15 @@ func TestMoveBackRefusal(t *testing.T) {
 // DELETED; other agents' are not hers to judge here.
 func TestLiveSessionsOf(t *testing.T) {
 	const ns, name = "public-agents-agentlab-b", "agentlab-organizations-moved"
-	session := func(id, agentNS, agentName string, state apiv1alpha1.RuntimeState) *apiv1alpha1.Session {
-		return &apiv1alpha1.Session{Id: id, Agent: &apiv1alpha1.ResourceReference{Namespace: agentNS, Name: agentName}, State: state}
+	session := func(id, agentNS, agentName string, state apiv1.RuntimeState) *apiv1.Session {
+		return &apiv1.Session{Id: id, Agent: &apiv1.AgentProvenance{Ref: &apiv1.ResourceReference{Namespace: agentNS, Name: agentName}}, State: state}
 	}
-	sessions := []*apiv1alpha1.Session{
-		session("deleted", ns, name, apiv1alpha1.RuntimeState_RUNTIME_STATE_DELETED),
-		session("ready", ns, name, apiv1alpha1.RuntimeState_RUNTIME_STATE_READY),
-		session("suspended", ns, name, apiv1alpha1.RuntimeState_RUNTIME_STATE_SUSPENDED),
-		session("other-agent", ns, "agentlab-organizations-public", apiv1alpha1.RuntimeState_RUNTIME_STATE_READY),
-		session("private-copy", "agents-agentlab-b", name, apiv1alpha1.RuntimeState_RUNTIME_STATE_READY),
+	sessions := []*apiv1.Session{
+		session("deleted", ns, name, apiv1.RuntimeState_RUNTIME_STATE_DELETED),
+		session("ready", ns, name, apiv1.RuntimeState_RUNTIME_STATE_READY),
+		session("suspended", ns, name, apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED),
+		session("other-agent", ns, "agentlab-organizations-public", apiv1.RuntimeState_RUNTIME_STATE_READY),
+		session("private-copy", "agents-agentlab-b", name, apiv1.RuntimeState_RUNTIME_STATE_READY),
 	}
 	got := liveSessionsOf(sessions, ns, name)
 	if len(got) != 2 || !strings.HasPrefix(got[0], "ready ") || !strings.HasPrefix(got[1], "suspended ") {

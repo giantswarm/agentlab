@@ -224,9 +224,8 @@ workspace volumes with it, and installs it under the new name.
    with a handle no PersistentVolume holds are refused at create, with
    ate-api-server's reason. Each actor reports through the volume: its own
    session's files and nothing of the other's, the mirrors readable and a
-   write into them refused, a file of its own written. Actor a is paused and
-   resumed: its heartbeat carries on with the same boot id, still reading its
-   file and the mirrors. Both actors are deleted; the PersistentVolume and
+   write into them refused, a file of its own written. Both actors are
+   deleted; the PersistentVolume and
    every file stay. A Substrate without existing volumes refuses the
    template, and the step reports the skip with that refusal. A fresh lab
    has no atespace `kagent` until kagent runs an actor there: the step
