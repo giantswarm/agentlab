@@ -20,6 +20,32 @@ import (
 	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
+func dialTurnAPI(cfg *config.Config, email string) (*kagentAPI, error) {
+	user := cfg.FindUser(email)
+	if user == nil {
+		return nil, fmt.Errorf("no lab user %q in agentlab.yaml", email)
+	}
+	token, err := passwordGrant(cfg, config.AgentPlatformClientID, config.AgentPlatformClientSecret,
+		user.Email, user.Password, musterLoginScopes)
+	if err != nil {
+		return nil, err
+	}
+	return dialKagentAPI(cfg, token)
+}
+
+// ObserveSuspension waits for an existing Session's actor without starting a turn.
+func ObserveSuspension(ctx context.Context, cfg *config.Config, email, sessionID string) error {
+	api, err := dialTurnAPI(cfg, email)
+	if err != nil {
+		return err
+	}
+	defer api.close()
+	ctx, cancel := context.WithTimeout(ctx, kagentTurnTimeout)
+	defer cancel()
+	_, err = api.awaitIdleSuspended(ctx, sessionID)
+	return err
+}
+
 // Turn is `agentlab turn`: one conversation with an agent as a lab user, the
 // way the surfaces drive it — the person's Dex id_token on the kagent
 // controller's gRPC route through the edge. With no template it prints the
@@ -39,21 +65,12 @@ import (
 // stops, unless decide is "approve" or "reject": then every request is
 // answered that way until the task settles.
 func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessionID, decide, reason, eventsFile, shareWith string, shareTTL time.Duration, keep, suspend bool) error {
-	user := cfg.FindUser(email)
-	if user == nil {
-		return fmt.Errorf("no lab user %q in agentlab.yaml", email)
-	}
-	token, err := passwordGrant(cfg, config.AgentPlatformClientID, config.AgentPlatformClientSecret,
-		user.Email, user.Password, musterLoginScopes)
-	if err != nil {
-		return err
-	}
-	api, err := dialKagentAPI(cfg, token)
+	api, err := dialTurnAPI(cfg, email)
 	if err != nil {
 		return err
 	}
 	defer api.close()
-	ms, err := openMusterSession(cfg, token, "agentlab-turn")
+	ms, err := openMusterSession(cfg, api.token, "agentlab-turn")
 	if err != nil {
 		return err
 	}
@@ -72,13 +89,13 @@ func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessi
 	if template == "" && sessionID == "" {
 		listings, err := api.rosterListings(ctx)
 		if code := status.Code(err); err != nil && code != codes.Unknown {
-			fmt.Printf("roster refused for %s: %s: %s\n", user.Email, code, status.Convert(err).Message())
+			fmt.Printf("roster refused for %s: %s: %s\n", email, code, status.Convert(err).Message())
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		fmt.Printf("roster for %s (%d agents):\n", user.Email, len(listings))
+		fmt.Printf("roster for %s (%d agents):\n", email, len(listings))
 		for _, l := range listings {
 			fmt.Println(rosterEntry(l))
 		}
@@ -104,7 +121,6 @@ func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessi
 			if session, err = api.awaitIdleSuspended(ctx, sessionID); err != nil {
 				return err
 			}
-			fmt.Printf("suspended: %s (%s, its actor suspended by kagent's idle settlement; the turn resumes it)\n", sessionID, sessionState(session))
 		}
 	}
 	turnAPI := api

@@ -939,11 +939,12 @@ const skillsMintValue = "mintGitAuthSecret"
 // mintGrantVerbs are the verbs of the skills-Secret Role minting grants.
 var mintGrantVerbs = []string{"get", "update"}
 
-// Read verbs shared by the namespace discovery grant and RBAC assertions.
+// Verbs shared by the namespace discovery grant and RBAC assertions.
 const (
-	verbGet   = "get"
-	verbList  = "list"
-	verbPatch = "patch"
+	verbCreate = "create"
+	verbGet    = "get"
+	verbList   = "list"
+	verbPatch  = "patch"
 )
 
 // chartSourceGrant is the chart-source Role's row: the agent chart's shared

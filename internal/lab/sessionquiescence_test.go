@@ -10,7 +10,6 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc"
 
 	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
 	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
@@ -47,7 +46,7 @@ func TestSessionActor(t *testing.T) {
 	}
 }
 
-// actorStates answers GetActor with each state in turn, the last one for
+// actorStates answers an inventory lookup with each state in turn, the last one for
 // good, or with failure first when set.
 type actorStates struct {
 	states  []ateapi.ActorState
@@ -55,13 +54,13 @@ type actorStates struct {
 	reads   int
 }
 
-func (a *actorStates) GetActor(_ context.Context, req *ateapi.GetActorRequest, _ ...grpc.CallOption) (*ateapi.Actor, error) {
+func (a *actorStates) read(_ context.Context, ref *ateapi.ObjectRef) (*ateapi.Actor, error) {
 	a.reads++
 	if a.failure != nil {
 		return nil, a.failure
 	}
 	state := a.states[min(a.reads, len(a.states))-1]
-	actor := &ateapi.Actor{Metadata: &ateapi.ResourceMetadata{Atespace: req.GetActor().GetAtespace(), Name: req.GetActor().GetName()}, Status: &ateapi.ActorStatus{State: state}}
+	actor := &ateapi.Actor{Metadata: &ateapi.ResourceMetadata{Atespace: ref.GetAtespace(), Name: ref.GetName()}, Status: &ateapi.ActorStatus{State: state}}
 	if state == ateapi.ActorState_ACTOR_STATE_CRASHED {
 		actor.Status.Crash = &ateapi.ActorCrash{Message: testCrash}
 	}
@@ -75,31 +74,31 @@ func TestAwaitActorState(t *testing.T) {
 	ref := &ateapi.ObjectRef{Atespace: kagentNamespace, Name: "session-s1"}
 	synctest.Test(t, func(t *testing.T) {
 		ate := &actorStates{states: []ateapi.ActorState{ateapi.ActorState_ACTOR_STATE_RUNNING, ateapi.ActorState_ACTOR_STATE_SUSPENDING, ateapi.ActorState_ACTOR_STATE_SUSPENDED}}
-		actor, err := awaitActorState(t.Context(), ate, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, time.Minute, time.Second)
+		actor, err := awaitActorState(t.Context(), ate.read, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, time.Minute, time.Second)
 		require.NoError(t, err)
 		require.Equal(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED, actor.GetStatus().GetState())
 		require.Equal(t, 3, ate.reads)
 	})
 	synctest.Test(t, func(t *testing.T) {
 		ate := &actorStates{states: []ateapi.ActorState{ateapi.ActorState_ACTOR_STATE_RUNNING, ateapi.ActorState_ACTOR_STATE_CRASHED}}
-		_, err := awaitActorState(t.Context(), ate, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, time.Minute, time.Second)
+		_, err := awaitActorState(t.Context(), ate.read, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, time.Minute, time.Second)
 		require.ErrorContains(t, err, "crashed: "+testCrash)
 		require.Equal(t, 2, ate.reads)
 	})
 	synctest.Test(t, func(t *testing.T) {
 		ate := &actorStates{states: []ateapi.ActorState{ateapi.ActorState_ACTOR_STATE_RUNNING}}
-		_, err := awaitActorState(t.Context(), ate, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, 10*time.Second, time.Second)
+		_, err := awaitActorState(t.Context(), ate.read, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, 10*time.Second, time.Second)
 		require.ErrorContains(t, err, "is not SUSPENDED after 10s (last: RUNNING)")
 	})
 	synctest.Test(t, func(t *testing.T) {
 		failure := errors.New("ate-api unavailable")
-		_, err := awaitActorState(t.Context(), &actorStates{failure: failure}, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, 10*time.Second, time.Second)
+		_, err := awaitActorState(t.Context(), (&actorStates{failure: failure}).read, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, 10*time.Second, time.Second)
 		require.ErrorContains(t, err, "last: ate-api unavailable")
 	})
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, err := awaitActorState(ctx, &actorStates{states: []ateapi.ActorState{ateapi.ActorState_ACTOR_STATE_RUNNING}}, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, time.Minute, time.Second)
+		_, err := awaitActorState(ctx, (&actorStates{states: []ateapi.ActorState{ateapi.ActorState_ACTOR_STATE_RUNNING}}).read, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, time.Minute, time.Second)
 		require.ErrorIs(t, err, context.Canceled)
 	})
 }
