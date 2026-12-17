@@ -53,26 +53,18 @@ message Session {
   // Output only. A2A conversation ID, equal to this session's ID.
   // Forks receive a new conversation ID and new task IDs.
   string context_id = 14;
-  // Output only, a Giant Swarm line field (numbers 16 to 21 are the line's,
-  // kept from its 1.x schema). Why the latest suspend of the runtime after a
-  // turn failed; the boundary stays claimed and is suspended again. A boundary
-  // that records a snapshot clears it.
-  QuiescenceFailure last_quiescence_failure = 16;
+  reserved "last_quiescence_failure";
   // Giant Swarm line field: the workspace volume this session works in and how its
   // actor mounts it, as given on create. Unset for a session created without one.
-  SessionVolumeSource volume_source = 17;
+  SessionVolumeSource volume_source = 10001;
   // Output only, a Giant Swarm line field. The repositories (owner/repository)
   // of the workspace that changed since the volume's last sync, as the
   // session's admission grant named them; the runtime fetches them into the
   // session's directory.
-  repeated string changed = 19;
-  // Output only, a Giant Swarm line field. When the session's latest turn was
-  // dispatched: the owner of a volume source cleans up the directories of the
-  // sessions nobody returned to by it.
-  google.protobuf.Timestamp last_turn_time = 20;
+  repeated string changed = 10002;
   // Output only, a Giant Swarm line field. The tool images the session was
   // created with, mounted after its Harness's.
-  repeated SessionToolImage tool_images = 21;
+  repeated SessionToolImage tool_images = 10003;
 }
 
 // SessionToolImage is a digest-pinned OCI image mounted read-only into one
@@ -100,18 +92,6 @@ message SessionToolImage {
       }
     }
   }];
-}
-
-// QuiescenceFailure explains a turn whose runtime could not be suspended after
-// it settled. The turn is stored; until a suspend records its snapshot it
-// cannot be checkpointed.
-message QuiescenceFailure {
-  // The turn whose boundary failed.
-  string task_id = 1;
-  // SuspendFailed.
-  string reason = 2;
-  string message = 3;
-  google.protobuf.Timestamp failed_at = 4;
 }
 
 // SessionVolumeSource names an existing read-write-many volume and how the
@@ -203,10 +183,10 @@ message CreateSessionRequest {
   // works in and how its actor mounts it. The controller's configured
   // admission must admit it; without an admission every request that names
   // one is refused FailedPrecondition. Shown on the session.
-  SessionVolumeSource volume_source = 6;
+  SessionVolumeSource volume_source = 10002;
   // Optional, a Giant Swarm line field. The proof the admission verifies for
   // volume_source, opaque to kagent. Never stored and never shown.
-  string admission_token = 7 [(buf.validate.field).string = {
+  string admission_token = 10003 [(buf.validate.field).string = {
     max_len: 16384
     pattern: "^[^\\p{Z}\\p{Cc}]*$"
   }];

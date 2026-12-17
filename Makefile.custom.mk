@@ -42,7 +42,7 @@ test: export GODEBUG := $(if $(GODEBUG),$(GODEBUG)$(comma))netdns=go
 # `make generate-kagent`, and commit hack/kagent-proto/ and internal/kagent/gen/
 # together.
 KAGENT_PROTO_REPO ?= https://github.com/giantswarm/kagent-upstream.git
-KAGENT_PROTO_COMMIT ?= 40505c71b9d3bcb3087049e8c2338bc2a59eca3f
+KAGENT_PROTO_COMMIT ?= 11f79ac7008c77ea671516b4448ee94b27b404f4
 KAGENT_PROTO_FILES := common agent_templates agents sessions runtime system
 
 # Tag of giantswarm/substrate whose ate-api-server protocol
