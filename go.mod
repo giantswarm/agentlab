@@ -15,7 +15,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
-	github.com/charmbracelet/x/ansi v0.12.0
+	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/fluxcd/cli-utils v1.5.0
 	github.com/giantswarm/giantswarm-platform-manager v0.107.0
 	github.com/giantswarm/go-selfupdate v1.7.7
