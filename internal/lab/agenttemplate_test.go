@@ -41,7 +41,7 @@ func readyTemplate(name string) *unstructured.Unstructured {
 func agentObjectSeed(name, harness string) *unstructured.Unstructured {
 	agent := customObject(gvkAgent, kagentNamespace, name, nil)
 	agent.SetGeneration(1)
-	_ = unstructured.SetNestedField(agent.Object, name, "spec", "templateRef", nameKey)
+	_ = unstructured.SetNestedField(agent.Object, name, crSpec, agentTemplateKey, templateRefKey, nameKey)
 	_ = unstructured.SetNestedField(agent.Object, harness, "spec", "harnessRef", nameKey)
 	return agent
 }

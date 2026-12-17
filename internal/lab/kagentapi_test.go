@@ -568,7 +568,7 @@ func fakeAgent(t *testing.T, name, template, harness string, annotations map[str
 }
 
 // fakeAgentIn is fakeAgent in the namespace; template "" writes the Agent
-// inline, with no templateRef.
+// inline, with no spec.template.ref.
 func fakeAgentIn(t *testing.T, namespace, name, template, harness string, annotations map[string]any, conditions []any) *apiv1.Agent {
 	t.Helper()
 	meta := map[string]any{nameKey: name, fieldNamespace: namespace}
@@ -581,9 +581,9 @@ func fakeAgentIn(t *testing.T, namespace, name, template, harness string, annota
 	}
 	spec := map[string]any{"harnessRef": map[string]any{nameKey: harness}}
 	if template == "" {
-		spec["template"] = map[string]any{descriptionKey: "Inline agent " + name}
+		spec[agentTemplateKey] = map[string]any{templateInlineKey: map[string]any{descriptionKey: "Inline agent " + name}}
 	} else {
-		spec["templateRef"] = map[string]any{nameKey: template}
+		spec[agentTemplateKey] = map[string]any{templateRefKey: map[string]any{nameKey: template}}
 	}
 	value, err := structpb.NewStruct(map[string]any{
 		fieldAPIVersion: kagentAPIVersion, fieldKind: kindAgent, fieldMetadata: meta,

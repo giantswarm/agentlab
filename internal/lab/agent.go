@@ -28,7 +28,7 @@ import (
 // AgentTemplate named after the release — annotated
 // ui.giantswarm.io/display-name and ui.giantswarm.io/icon-url — one Agent of
 // the same name pairing it with the Harness `agent.harness` names
-// (spec.templateRef, spec.harnessRef) and, unless the toolset is exactly
+// (spec.template.ref, spec.harnessRef) and, unless the toolset is exactly
 // [preset:none], one RemoteMCPServer named after the agent that points at
 // muster and carries the toolset as the X-Muster-Toolset header; the
 // template binds it as its tools. The HelmRelease's `values.toolset` is the

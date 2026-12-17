@@ -227,7 +227,7 @@ func edgeAgent(ns, template string, labels map[string]string) map[string]any {
 	if len(labels) > 0 {
 		u.SetLabels(labels)
 	}
-	_ = unstructured.SetNestedField(u.Object, template, crSpec, "templateRef", nameKey)
+	_ = unstructured.SetNestedField(u.Object, template, crSpec, agentTemplateKey, templateRefKey, nameKey)
 	_ = unstructured.SetNestedField(u.Object, klausGatewayNoHarness, crSpec, "harnessRef", nameKey)
 	return u.Object
 }

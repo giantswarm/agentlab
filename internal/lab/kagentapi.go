@@ -545,7 +545,7 @@ func (l agentListing) qualifiedName() string {
 
 // listingOf derives the roster entry from a listed Agent: the references
 // from its spec, the annotations from its metadata (the AgentTemplate's when
-// the Agent carries none — its templateRef is a local reference, so the
+// the Agent carries none — its spec.template.ref is a local reference, so the
 // template of that name in the Agent's own namespace), the readiness from
 // its status. An Agent is selectable once it has a
 // latestSuccessfulRevision: kagent starts new conversations on that revision
@@ -557,7 +557,7 @@ func listingOf(agent *apiv1.Agent, templates map[templateKey]*apiv1.AgentTemplat
 	l := agentListing{
 		Name:      agent.GetRef().GetName(),
 		Namespace: agent.GetRef().GetNamespace(),
-		Template:  stringOf(nestedMap(spec, "templateRef")[nameKey]),
+		Template:  stringOf(nestedMap(nestedMap(spec, agentTemplateKey), templateRefKey)[nameKey]),
 		Harness:   stringOf(nestedMap(spec, "harnessRef")[nameKey]),
 	}
 	annotations, _ := nestedMap(resource, crMetadata)["annotations"].(map[string]any)
