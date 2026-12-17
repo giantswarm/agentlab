@@ -1266,6 +1266,28 @@ func podsCmd() *cobra.Command {
 	return cmd
 }
 
+// checkTurnTarget refuses a turn command that names no single target: the
+// roster (--list), a new Session of an Agent (--template, optionally
+// --namespace and --harness) or a kept Session (--session, which already
+// names its Agent), each but the roster with one prompt.
+func checkTurnTarget(list bool, namespace, template, harness, session string, prompts int) error {
+	switch {
+	case namespace != "" && (list || session != ""):
+		return fmt.Errorf("--namespace picks the Agent a new Session is created of: it goes with --template, not with --list or --session")
+	case list && (template != "" || session != "" || prompts == 1):
+		return fmt.Errorf("--list takes no template, no session and no prompt")
+	case session != "" && (template != "" || harness != ""):
+		return fmt.Errorf("--session continues a Session of its own Agent: it takes no --template and no --harness")
+	case list:
+		return nil
+	case session == "" && (template == "" || prompts != 1):
+		return fmt.Errorf("give --list, --template <name> and one prompt, --session <id> and one prompt, or --session <id> --delete")
+	case prompts != 1:
+		return fmt.Errorf("--session <id> needs one prompt (or --delete)")
+	}
+	return nil
+}
+
 // turnCmd is `agentlab turn`: one conversation with an agent as a lab user
 // through the edge, or the roster that user sees.
 func turnCmd() *cobra.Command {
@@ -1273,7 +1295,7 @@ func turnCmd() *cobra.Command {
 	var shareTTL time.Duration
 	var list, keep, suspend, del bool
 	cmd := &cobra.Command{
-		Use:   "turn (--list | --template <name> [--namespace <ns>] <prompt> | --session <id> --delete)",
+		Use:   "turn (--list | --template <name> [--namespace <ns>] <prompt> | --session <id> <prompt> | --session <id> --delete)",
 		Short: "One turn with an agent as a lab user through the edge, the roster that user sees in every namespace (--list), or the delete of a kept Session (--delete)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1296,14 +1318,8 @@ func turnCmd() *cobra.Command {
 				}
 				return lab.DeleteSession(cfg, user, session)
 			}
-			if namespace != "" && (list || session != "") {
-				return fmt.Errorf("--namespace picks the Agent a new Session is created of: it goes with --template, not with --list or --session")
-			}
-			switch {
-			case list && (template != "" || len(args) == 1):
-				return fmt.Errorf("--list takes no template and no prompt")
-			case !list && (template == "" || len(args) != 1):
-				return fmt.Errorf("give --list, --template <name> and one prompt, or --session <id> --delete")
+			if err := checkTurnTarget(list, namespace, template, harness, session, len(args)); err != nil {
+				return err
 			}
 			prompt := ""
 			if len(args) == 1 {
