@@ -14,8 +14,8 @@ import (
 // pages reach model-manager through the installation's muster as the
 // signed-in person (x_model-manager_* tools over POST /api/muster/call, the
 // hop agent-manager's calls take); the portal has no model-manager REST
-// proxy. One read — list_backends, the Serving page's first — and, on a host
-// backend with a downloaded model, one write: load_model and unload_model,
+// proxy. One read — list_serving_backends, the Serving page's first — and, on a host
+// backend with a downloaded model, one write: serve_model and stop_serving_model,
 // the model left as it was found. Both are attributed at muster to the
 // person, the write also in model-manager's own log. A viewer's write is
 // refused: wire_model, the ModelConfig model-manager writes as the caller (a
@@ -32,7 +32,7 @@ const (
 	modelManagerLoggedUnload = `msg="model unloaded"`
 )
 
-// portalModelInfo is one entry of list_models: the name, the size and
+// portalModelInfo is one entry of list_downloaded_models: the name, the size and
 // whether the backend holds it in memory and kagent has a ModelConfig for it.
 type portalModelInfo struct {
 	Name        string `json:"name"`
@@ -59,7 +59,7 @@ func proveModelsPage(cfg *config.Config, primary, viewer *portalSession) ([]stri
 			Version string `json:"version"`
 		} `json:"backends"`
 	}
-	if err := portalMusterCall(primary, modelManagerToolPrefix+"list_backends", nil, &listed); err != nil {
+	if err := portalMusterCall(primary, modelManagerToolPrefix+"list_serving_backends", nil, &listed); err != nil {
 		return verdicts, err
 	}
 	names := make([]string, 0, len(listed.Backends))
@@ -67,7 +67,7 @@ func proveModelsPage(cfg *config.Config, primary, viewer *portalSession) ([]stri
 		names = append(names, b.Backend)
 	}
 	if missing := missingBackends(cfg.ChartBackends(), names); len(missing) > 0 {
-		return verdicts, fmt.Errorf("list_backends through the portal lists %v, missing %v of the lab's %v", names, missing, cfg.ChartBackends())
+		return verdicts, fmt.Errorf("list_serving_backends through the portal lists %v, missing %v of the lab's %v", names, missing, cfg.ChartBackends())
 	}
 	if err := musterAttributes(started, email, subject, 1); err != nil {
 		return verdicts, err
@@ -85,7 +85,7 @@ func proveModelsPage(cfg *config.Config, primary, viewer *portalSession) ([]stri
 	var inventory struct {
 		Models []portalModelInfo `json:"models"`
 	}
-	if err := portalMusterCall(primary, modelManagerToolPrefix+"list_models", onBackend, &inventory); err != nil {
+	if err := portalMusterCall(primary, modelManagerToolPrefix+"list_downloaded_models", onBackend, &inventory); err != nil {
 		return verdicts, err
 	}
 	spec, _ := backendSpec(backend)
@@ -138,7 +138,7 @@ func proveModelsPage(cfg *config.Config, primary, viewer *portalSession) ([]stri
 	return verdicts, nil
 }
 
-// missingBackends is the lab's backends list_backends does not list.
+// missingBackends is the lab's backends list_serving_backends does not list.
 func missingBackends(want, listed []string) []string {
 	var missing []string
 	for _, b := range want {

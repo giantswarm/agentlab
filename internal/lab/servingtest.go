@@ -142,7 +142,7 @@ func ServingTest(cfg *config.Config, email string, opts ServingTestOptions) erro
 		Healthy      bool            `json:"healthy"`
 		Capabilities map[string]bool `json:"capabilities"`
 	}
-	if err := api.getJSON("get_backend", onKServe, &backend); err != nil {
+	if err := api.getJSON("get_serving_backend", onKServe, &backend); err != nil {
 		return err
 	}
 	if backend.Backend != kserveBackend || !backend.Healthy {
@@ -159,16 +159,14 @@ func ServingTest(cfg *config.Config, email string, opts ServingTestOptions) erro
 			Model  string `json:"model"`
 		} `json:"presets"`
 	}
-	if err := api.getJSON("list_presets", onKServe, &presets); err != nil {
+	if err := api.getJSON("list_serving_presets", onKServe, &presets); err != nil {
 		return err
 	}
 	var shipped []string
 	found := false
-	presetModel := ""
 	for _, p := range presets.Presets {
 		if p.Name == preset {
 			found = true
-			presetModel = p.Model
 			if p.GPUs != 0 {
 				return fmt.Errorf("preset %s requests %d GPU(s); the lab preset requests none (the node has no GPU)", preset, p.GPUs)
 			}
@@ -178,7 +176,7 @@ func ServingTest(cfg *config.Config, email string, opts ServingTestOptions) erro
 		shipped = append(shipped, p.Name)
 	}
 	if !found {
-		return fmt.Errorf("list_presets does not list %s (the connectivity chart publishes modelServing.presets as ConfigMaps model-manager reads)", preset)
+		return fmt.Errorf("list_serving_presets does not list %s (the connectivity chart publishes modelServing.presets as ConfigMaps model-manager reads)", preset)
 	}
 	slices.Sort(shipped)
 	note("%d other presets published: %s", len(shipped), strings.Join(shipped, ", "))
@@ -192,7 +190,7 @@ func ServingTest(cfg *config.Config, email string, opts ServingTestOptions) erro
 		BudgetBytes   int64  `json:"budgetBytes"`
 		RequiredBytes int64  `json:"requiredBytes"`
 	}
-	if err := api.getJSON("check_fit", map[string]any{"preset": preset, backendField: kserveBackend}, &fit); err != nil {
+	if err := api.getJSON("check_model_fit", map[string]any{"preset": preset, backendField: kserveBackend}, &fit); err != nil {
 		return err
 	}
 	if !fit.Fits {
@@ -224,32 +222,16 @@ func ServingTest(cfg *config.Config, email string, opts ServingTestOptions) erro
 	}
 	obj, err := getObject(ctx, gvrLLMInferenceServices, servingNamespace, preset)
 	if err != nil {
-		return fmt.Errorf("load_model succeeded but %s is not there: %w", describe(gvrLLMInferenceServices, servingNamespace, preset), err)
+		return fmt.Errorf("serve_model succeeded but %s is not there: %w", describe(gvrLLMInferenceServices, servingNamespace, preset), err)
 	}
-	// A loading model says where it is: get_model carries the served entry's
-	// phase and steps from the first read, not only once it is Ready — asked
-	// by the preset and by the model it serves alike.
-	for _, ref := range []string{preset, presetModel} {
-		if ref == "" {
-			continue
-		}
-		var loading struct {
-			Running *struct {
-				Phase string `json:"phase"`
-				Steps []struct {
-					Name  string `json:"name"`
-					State string `json:"state"`
-				} `json:"steps"`
-			} `json:"running"`
-		}
-		if err := api.getJSON("get_model", map[string]any{modelField: ref, backendField: kserveBackend}, &loading); err != nil {
-			return err
-		}
-		if loading.Running == nil || loading.Running.Phase == "" || len(loading.Running.Steps) == 0 {
-			return fmt.Errorf("get_model %s right after the load reports no running phase and steps: a caller polling for readiness gets no signal", ref)
-		}
-		note("get_model %s while loading: phase %s, %d steps (%s %s first)", ref, loading.Running.Phase, len(loading.Running.Steps), loading.Running.Steps[0].Name, loading.Running.Steps[0].State)
+	loading, err := readServed(&api, preset, onKServe)
+	if err != nil {
+		return err
 	}
+	if loading == nil || loading.Phase == "" || len(loading.Steps) == 0 {
+		return fmt.Errorf("list_served_models reports no running phase and steps for %s", preset)
+	}
+	note("list_served_models %s while loading: phase %s, %d steps (%s %s first)", preset, loading.Phase, len(loading.Steps), loading.Steps[0].Name, loading.Steps[0].State)
 	image, _ := llmisvcMainImage(obj)
 	uri, _, _ := unstructured.NestedString(obj.Object, "spec", "model", "uri")
 	note("LLMInferenceService %s/%s: model %s, template image %s", servingNamespace, preset, uri, firstNonEmpty(image, "(the well-known template's)"))
@@ -297,46 +279,37 @@ func ServingTest(cfg *config.Config, email string, opts ServingTestOptions) erro
 		note("the LLM endpoint document is published: the model goes on %s", wantEndpoint)
 	}
 
-	step("The served model as model-manager reports it (list_loaded_models)")
+	step("The served model as model-manager reports it (list_served_models)")
 	var served *servedModel
 	if !waitFor(30, 2*time.Second, func() bool {
-		var loaded struct {
-			Models []servedModel `json:"loaded"`
-		}
-		if err := api.getJSON("list_loaded_models", onKServe, &loaded); err != nil {
-			return false
-		}
-		served = findServed(preset, loaded.Models)
-		return served != nil && (llmEndpoint == "" || served.PublicName != "")
+		var err error
+		served, err = readServed(&api, preset, onKServe)
+		return err == nil && served != nil && (llmEndpoint == "" || served.PublicName != "")
 	}) {
 		if served == nil {
-			return fmt.Errorf("list_loaded_models does not list %s", preset)
+			return fmt.Errorf("list_served_models does not list %s", preset)
 		}
-		return fmt.Errorf("list_loaded_models never reported a public name for %s on the LLM endpoint %s", preset, llmEndpoint)
+		return fmt.Errorf("list_served_models never reported a public name for %s on the LLM endpoint %s", preset, llmEndpoint)
 	}
 	if served.Kind != "LLMInferenceService" {
-		return fmt.Errorf("list_loaded_models lists %s as a %s, wanted an LLMInferenceService (the llm-d path)", served.Name, served.Kind)
+		return fmt.Errorf("list_served_models lists %s as a %s, wanted an LLMInferenceService (the llm-d path)", served.Name, served.Kind)
 	}
 	if served.Endpoint != wantEndpoint {
-		return fmt.Errorf("list_loaded_models reports the endpoint %s, wanted %s", served.Endpoint, wantEndpoint)
+		return fmt.Errorf("list_served_models reports the endpoint %s, wanted %s", served.Endpoint, wantEndpoint)
 	}
 	note("%s: %s, %s, public name %q, at %s (node %s)", served.Name, served.Kind, served.Status, served.PublicName, served.Endpoint, served.Node)
 
 	step("The ModelConfig model-manager wired into kagent")
 	mcName := ""
 	if !waitFor(30, 2*time.Second, func() bool {
-		var m struct {
-			ModelConfig struct {
-				Name string `json:"name"`
-			} `json:"modelConfig"`
-		}
-		if err := api.getJSON("get_model", map[string]any{modelField: served.Name, backendField: kserveBackend}, &m); err != nil {
+		current, err := readServed(&api, preset, onKServe)
+		if err != nil || current == nil {
 			return false
 		}
-		mcName = m.ModelConfig.Name
+		mcName = current.ModelConfig.Name
 		return mcName != ""
 	}) {
-		return fmt.Errorf("get_model %s never reported a wired ModelConfig", preset)
+		return fmt.Errorf("list_served_models never reported a wired ModelConfig for %s", preset)
 	}
 	if err := waitModelConfigAccepted(mcName); err != nil {
 		return err
@@ -430,7 +403,7 @@ func ServingTest(cfg *config.Config, email string, opts ServingTestOptions) erro
 	return nil
 }
 
-// servedModel is one entry of list_loaded_models on the kserve backend.
+// servedModel is one entry of list_served_models on the kserve backend.
 type servedModel struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
@@ -439,6 +412,24 @@ type servedModel struct {
 	PublicName string `json:"publicName"`
 	Preset     string `json:"preset"`
 	Node       string `json:"node"`
+	Phase      string `json:"phase"`
+	Steps      []struct {
+		Name  string `json:"name"`
+		State string `json:"state"`
+	} `json:"steps"`
+	ModelConfig struct {
+		Name string `json:"name"`
+	} `json:"modelConfig"`
+}
+
+func readServed(api *modelManagerTools, preset string, args map[string]any) (*servedModel, error) {
+	var response struct {
+		Models []servedModel `json:"loaded"`
+	}
+	if err := api.getJSON("list_served_models", args, &response); err != nil {
+		return nil, err
+	}
+	return findServed(preset, response.Models), nil
 }
 
 // findServed is the listing's entry for the preset: listed under its model

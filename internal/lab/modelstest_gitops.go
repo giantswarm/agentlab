@@ -41,9 +41,9 @@ const (
 	modeCommit    = "commit"
 	repositoryArg = "repository"
 	pathArg       = "path"
-	deleteModel   = "delete_model"
-	loadModel     = "load_model"
-	unloadModel   = "unload_model"
+	deleteModel   = "delete_downloaded_model"
+	loadModel     = "serve_model"
+	unloadModel   = "stop_serving_model"
 	valuesEnabled = "enabled"
 	musterValues  = "muster"
 )
@@ -67,7 +67,7 @@ func proveDryRuns(api *modelManagerTools, backendName, model, mcName, jobID stri
 		return err
 	}
 	onModel := map[string]any{modelField: model, backendField: backendName, dryRunArg: true}
-	for _, tool := range []string{"pull_model", "wire_model", "unwire_model", loadModel, unloadModel, deleteModel} {
+	for _, tool := range []string{"download_model", "wire_model", "unwire_model", loadModel, unloadModel, deleteModel} {
 		var answer map[string]any
 		if err := api.getJSON(tool, onModel, &answer); err != nil {
 			return fmt.Errorf("%s dryRun: %w", tool, err)
@@ -95,7 +95,7 @@ func proveDryRuns(api *modelManagerTools, backendName, model, mcName, jobID stri
 	note("unchanged: ModelConfig %s at resourceVersion %s, %d models, loaded [%s], job %s %s",
 		mcName, after.modelConfigVersion, after.models, after.loaded, jobID, after.jobState)
 
-	for _, tool := range []string{"pull_model", deleteModel, loadModel} {
+	for _, tool := range []string{"download_model", deleteModel, loadModel} {
 		_, err := api.call(tool, map[string]any{modelField: model, backendField: backendName, modeArg: modeCommit, dryRunArg: true})
 		if refusalCode(err) != "unsupported" {
 			return fmt.Errorf("%s mode commit on %s answered %v, wanted unsupported", tool, backendName, err)
@@ -118,11 +118,11 @@ func modelsSnapshot(api *modelManagerTools, backendName, mcName, jobID string) (
 	if err != nil {
 		return modelsState{}, err
 	}
-	models, err := api.modelNames("list_models", backendName)
+	models, err := api.modelNames("list_downloaded_models", backendName)
 	if err != nil {
 		return modelsState{}, err
 	}
-	loaded, err := api.modelNames("list_loaded_models", backendName)
+	loaded, err := api.modelNames("list_served_models", backendName)
 	if err != nil {
 		return modelsState{}, err
 	}
@@ -195,7 +195,7 @@ func proveGitOpsOwned(api *modelManagerTools, backendName, model, mcName string)
 	}
 	onModel := map[string]any{modelField: model, backendField: backendName}
 	deleting := maps.Clone(onModel)
-	deleting["unwire"] = true
+	deleting["deleteModelConfig"] = true
 	for _, c := range []struct {
 		tool string
 		args map[string]any
@@ -216,12 +216,12 @@ func proveGitOpsOwned(api *modelManagerTools, backendName, model, mcName string)
 	if after.GetResourceVersion() != owned.GetResourceVersion() {
 		return fmt.Errorf("ModelConfig %s changed although every write was refused (resourceVersion %s -> %s)", mcName, owned.GetResourceVersion(), after.GetResourceVersion())
 	}
-	models, err := api.modelNames("list_models", backendName)
+	models, err := api.modelNames("list_downloaded_models", backendName)
 	if err != nil {
 		return err
 	}
 	if !slices.ContainsFunc(models, func(n string) bool { return sameModel(n, model) }) {
-		return fmt.Errorf("%s is gone from %s although delete_model was refused", model, backendName)
+		return fmt.Errorf("%s is gone from %s although delete_downloaded_model was refused", model, backendName)
 	}
 	note("ModelConfig %s untouched (resourceVersion %s), %s still downloaded", mcName, after.GetResourceVersion(), model)
 	return nil
