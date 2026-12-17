@@ -63,7 +63,6 @@ const (
 	fieldMessage     = "message"
 	fieldNamespace   = "namespace"
 	retriesExhausted = "install retries exhausted"
-	verbCreate       = "create"
 )
 
 var (

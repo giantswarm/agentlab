@@ -1,7 +1,6 @@
 package lab
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,61 +47,6 @@ const (
 	// agentKind is the kind of a kagent Agent.
 	agentKind = "Agent"
 )
-
-// The kagent controller's ConfigMap keys of its authorizer.
-const (
-	authorizationModeKey           = "KAGENT_AUTHORIZATION_MODE"
-	authorizationUsernamePrefixKey = "KAGENT_AUTHORIZATION_USERNAME_PREFIX"
-	authorizationGroupsClaimKey    = "KAGENT_AUTHORIZATION_GROUPS_CLAIM"
-	authorizationGroupsPrefixKey   = "KAGENT_AUTHORIZATION_GROUPS_PREFIX"
-)
-
-// controllerAuthorization is the kagent controller's authorizer as its
-// ConfigMap configures it.
-type controllerAuthorization struct {
-	mode, usernamePrefix, groupsClaim, groupsPrefix string
-}
-
-// controllerAuthorizationFrom reads the KAGENT_AUTHORIZATION_* keys; a key
-// that is not there is the controller's default (noop, no claim, no prefix).
-func controllerAuthorizationFrom(data map[string]string) controllerAuthorization {
-	return controllerAuthorization{
-		mode:           data[authorizationModeKey],
-		usernamePrefix: data[authorizationUsernamePrefixKey],
-		groupsClaim:    data[authorizationGroupsClaimKey],
-		groupsPrefix:   data[authorizationGroupsPrefixKey],
-	}
-}
-
-// problem words what keeps the authorizer from judging the lab's people as
-// the API server does, "" when nothing does: the kubernetes mode, the groups
-// read from the lab's claim, and the lab API server's oidc: prefixes.
-func (a controllerAuthorization) problem() string {
-	switch {
-	case a.mode != authorizationModeKubernetes:
-		return fmt.Sprintf("the kagent controller runs authorization mode %q, not %s: every signed-in person sees and runs every organization's agents. It needs kagent 1.19 or later with kagent.controller.authorization.mode kubernetes — agent-platform 4.151 or later (`agentlab configure --chart-version <version>`, then `agentlab platform`)",
-			cmp.Or(a.mode, "noop"), authorizationModeKubernetes)
-	case a.groupsClaim != tenantsTestGroupsClaim:
-		return fmt.Sprintf("the kagent controller reads the groups from claim %q, not %q: a member bound by group is refused (kagent.controller.authorization.groupsClaim)", a.groupsClaim, tenantsTestGroupsClaim)
-	case a.usernamePrefix != apiserverUserPrefix || a.groupsPrefix != apiserverUserPrefix:
-		return fmt.Sprintf("the kagent controller reviews users with prefix %q and groups with %q, the lab's API server binds both with %q: `agentlab platform` with this agentlab renders kagent.controller.authorization.usernamePrefix and groupsPrefix",
-			a.usernamePrefix, a.groupsPrefix, apiserverUserPrefix)
-	}
-	return ""
-}
-
-// readControllerAuthorization reads the authorizer's settings off the kagent
-// controller's ConfigMap.
-func readControllerAuthorization() (controllerAuthorization, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
-	defer cancel()
-	cm, err := getObject(ctx, gvrConfigMaps, kagentNamespace, kagentControllerConfigMap)
-	if err != nil {
-		return controllerAuthorization{}, fmt.Errorf("the kagent controller's ConfigMap %s/%s: %w", kagentNamespace, kagentControllerConfigMap, err)
-	}
-	data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
-	return controllerAuthorizationFrom(data), nil
-}
 
 // isPermissionDenied reports whether the controller refused a call for want
 // of RBAC: PermissionDenied on a kagent service call, the A2A error the SDK

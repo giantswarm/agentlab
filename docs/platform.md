@@ -1419,7 +1419,7 @@ the one that runs on both of those:
 | mcp call | the agent calls `x_agent-manager_list_agents` through its MCP binding (muster's `call_tool`, which runs every catalogue tool; on `codex` the mockllm's script calls it so) and finds itself listed |
 | turn gap | one turn starts a detached heartbeat in the sandbox: every 3 s it appends the time and muster's status for an MCP initialize with a placeholder `Authorization`; after 90 s without a turn the next turn reads it back. It ticked in its own turn, not once from 20 s after that turn's answer (Substrate suspends the actor once a turn settles) to the next turn's send, and again in the next turn. The egress gateway checks no turn: that nothing in the sandbox runs between turns is what keeps a call outside a turn from reaching muster |
 | instruction fixture (*claude*) | a record: what Claude Code loads from a repository's `CLAUDE.md`, `AGENTS.md`, `.claude/` settings, hook, skill, subagent and command and `.mcp.json` on the pinned release |
-| suspend and resume | kagent's idle settlement suspends the Session's actor (`SUSPENDED` through ate-api) and the next turn resumes it: the Session's file and conversation survive the snapshot |
+| suspend and resume | kagent suspends the Session's actor (`SUSPENDED` in kagent's `ListSubstrateActors`) and the next turn resumes it: the Session's file and conversation survive the snapshot |
 | usage | the resumed task's terminal status update carries its usage under kagent's usage extension (`https://kagent.dev/extensions/usage/v1`), counting tokens; no harness reports a cost |
 | share refused | a read-write share of the coding Session is refused: a collaborator's turn would run under what the first sender's turns left behind (git hooks, Makefiles, background processes) |
 | empty selection | `update_agent` with the example package's selection `[]`: the AgentTemplate carries it, the Agent is Ready on a new revision, and a new Session's agent has no `migrate-agent-plugin` (its listing on a real model; on the mockllm none of the new Session's requests carries it) |
@@ -1484,9 +1484,9 @@ each judged `PASS` or `FAIL` with its cause:
    boot (a golden of the release before); a conversation of three turns: a
    random codeword, the agent's `bash` tool writing a random marker to
    `/data/agentlab-substrate-step/marker` (`/data` is the actor's durable
-   directory), the codeword asked back; then the proof waits for kagent's
-   idle settlement to suspend the Session's actor (`GetActor` through
-   ate-api reads `SUSPENDED`; kagent has no public suspend) and records the
+   directory), the codeword asked back; then the proof waits for kagent
+   to suspend the Session's actor (kagent's `ListSubstrateActors` reads
+   `SUSPENDED`; kagent has no public suspend) and records the
    template's golden tag.
 3. **step** — `state/substrate-step-values.yaml` pins the `substrate` and
    `substrate-crds` components to `--to` exactly (which moves the control

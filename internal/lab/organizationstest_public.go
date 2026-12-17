@@ -1380,6 +1380,9 @@ func (pub *organizationsPublic) agentCallsPublicServer() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s's Session on %s/%s: %w", alice.Email, nsA, organizationsPublicToolsAgent, err)
 	}
+	if err := p.authorizationPrecheck(ctx, session.GetAgent().GetRef(), session.GetId()); err != nil {
+		return "", err
+	}
 	before, err := pub.fixtureCalls()
 	if err != nil {
 		return "", err

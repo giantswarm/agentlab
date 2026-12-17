@@ -378,13 +378,9 @@ func (a *kagentAPI) substrateState(ctx context.Context, namespace string) (subst
 	if e := summary.GetAteApiError(); e != "" {
 		state.ateAPIErrors = append(state.ateAPIErrors, e)
 	}
-	token := ""
-	for range substrateMaxPages {
-		page, err := a.system.ListSubstrateActors(a.callCtx(ctx), &apiv1.ListSubstrateActorsRequest{
-			Page: &apiv1.PageRequest{Limit: substratePageSize, PageToken: token},
-		})
+	for page, err := range a.substrateActorPages(ctx, "") {
 		if err != nil {
-			return substrateState{}, fmt.Errorf("ListSubstrateActors: %w", err)
+			return substrateState{}, err
 		}
 		if e := page.GetAteApiError(); e != "" {
 			state.ateAPIErrors = append(state.ateAPIErrors, e)
@@ -393,16 +389,54 @@ func (a *kagentAPI) substrateState(ctx context.Context, namespace string) (subst
 		for _, actor := range page.GetActors() {
 			state.actors = append(state.actors, actorOf(actor))
 		}
-		next := page.GetPage().GetNextPageToken()
-		if next == "" {
-			return state, nil
-		}
-		if next == token {
-			return substrateState{}, fmt.Errorf("ListSubstrateActors: the controller answered page token %q with itself", token)
-		}
-		token = next
 	}
-	return substrateState{}, fmt.Errorf("ListSubstrateActors: still paging after %d pages", substrateMaxPages)
+	return state, nil
+}
+
+func (a *kagentAPI) substrateActorPages(ctx context.Context, atespace string) iter.Seq2[*apiv1.ListSubstrateActorsResponse, error] {
+	return func(yield func(*apiv1.ListSubstrateActorsResponse, error) bool) {
+		token := ""
+		for range substrateMaxPages {
+			page, err := a.system.ListSubstrateActors(a.callCtx(ctx), &apiv1.ListSubstrateActorsRequest{
+				Atespace: atespace,
+				Page:     &apiv1.PageRequest{Limit: substratePageSize, PageToken: token},
+			})
+			if err != nil {
+				yield(nil, fmt.Errorf("ListSubstrateActors: %w", err))
+				return
+			}
+			if !yield(page, nil) {
+				return
+			}
+			next := page.GetPage().GetNextPageToken()
+			if next == "" {
+				return
+			}
+			if next == token {
+				yield(nil, fmt.Errorf("ListSubstrateActors: the controller answered page token %q with itself", token))
+				return
+			}
+			token = next
+		}
+		yield(nil, fmt.Errorf("ListSubstrateActors: still paging after %d pages", substrateMaxPages))
+	}
+}
+
+func (a *kagentAPI) readSubstrateActor(ctx context.Context, ref *ateapi.ObjectRef) (*ateapi.Actor, error) {
+	for page, err := range a.substrateActorPages(ctx, ref.GetAtespace()) {
+		if err != nil {
+			return nil, err
+		}
+		if detail := page.GetAteApiError(); detail != "" {
+			return nil, fmt.Errorf("ListSubstrateActors: %s", detail)
+		}
+		for _, actor := range page.GetActors() {
+			if actor.GetMetadata().GetAtespace() == ref.GetAtespace() && actor.GetMetadata().GetName() == ref.GetName() {
+				return actor, nil
+			}
+		}
+	}
+	return nil, status.Error(codes.NotFound, "actor absent from ListSubstrateActors")
 }
 
 // poolOf reads a WorkerPool's replicas and worker image off the CR the
@@ -770,16 +804,8 @@ func sessionActor(session *apiv1.Session) (*ateapi.ObjectRef, error) {
 	return &ateapi.ObjectRef{Atespace: atespace, Name: actor}, nil
 }
 
-// actorReader is the one ate-api call the quiescence wait makes.
-type actorReader interface {
-	GetActor(ctx context.Context, in *ateapi.GetActorRequest, opts ...grpc.CallOption) (*ateapi.Actor, error)
-}
-
-// awaitIdleSuspended waits for kagent's idle settlement to suspend the
-// session's actor: kagent has no public suspend, it suspends an actor whose
-// session has no running turn, and Substrate resumes the actor for the next
-// message. Returns the session as kagent reports it once ate-api reads the
-// actor SUSPENDED.
+// awaitIdleSuspended waits for the Session's actor to settle into SUSPENDED
+// and verifies that the Session can still be resumed.
 func (a *kagentAPI) awaitIdleSuspended(ctx context.Context, id string) (*apiv1.Session, error) {
 	session, err := a.getSession(ctx, id)
 	if err != nil {
@@ -789,12 +815,8 @@ func (a *kagentAPI) awaitIdleSuspended(ctx context.Context, id string) (*apiv1.S
 	if err != nil {
 		return session, err
 	}
-	ate, err := dialAteAPI(ctx)
+	actor, err := awaitActorState(ctx, a.readSubstrateActor, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, sessionQuiescenceTimeout, pollInterval)
 	if err != nil {
-		return session, err
-	}
-	defer ate.Close()
-	if _, err := awaitActorState(ctx, ate, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, sessionQuiescenceTimeout, pollInterval); err != nil {
 		return session, fmt.Errorf("session %s: %w", id, err)
 	}
 	if session, err = a.getSession(ctx, id); err != nil {
@@ -802,20 +824,27 @@ func (a *kagentAPI) awaitIdleSuspended(ctx context.Context, id string) (*apiv1.S
 	}
 	switch session.GetState() {
 	case apiv1.RuntimeState_RUNTIME_STATE_READY, apiv1.RuntimeState_RUNTIME_STATE_SUSPENDED:
+		note("session %s (%s): actor %s/%s is %s via kagent ListSubstrateActors", id, sessionState(session), ref.GetAtespace(), ref.GetName(), actorStateWorded(actor.GetStatus().GetState()))
 		return session, nil
 	}
 	return session, fmt.Errorf("session %s is %s once its actor %s/%s is suspended, want READY", id, sessionState(session), ref.GetAtespace(), ref.GetName())
 }
 
-// awaitActorState polls ate-api until the actor is in the state, every
+// awaitActorState polls the actor inventory until the actor is in the state, every
 // interval, bounded by timeout; a crashed actor ends the wait. Returns the
 // actor as last read.
-func awaitActorState(ctx context.Context, ate actorReader, ref *ateapi.ObjectRef, want ateapi.ActorState, timeout, interval time.Duration) (*ateapi.Actor, error) {
+func awaitActorState(ctx context.Context, read func(context.Context, *ateapi.ObjectRef) (*ateapi.Actor, error), ref *ateapi.ObjectRef, want ateapi.ActorState, timeout, interval time.Duration) (*ateapi.Actor, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	deadline := time.Now().Add(timeout)
 	var actor *ateapi.Actor
 	var readErr error
 	for {
-		actor, readErr = ate.GetActor(ctx, &ateapi.GetActorRequest{Actor: ref})
+		actor, readErr = read(ctx, ref)
+		switch status.Code(readErr) {
+		case codes.PermissionDenied, codes.Unauthenticated, codes.Unimplemented:
+			return nil, fmt.Errorf("reading actor %s/%s: %w", ref.GetAtespace(), ref.GetName(), readErr)
+		}
 		state := actor.GetStatus().GetState()
 		switch {
 		case readErr == nil && state == want:

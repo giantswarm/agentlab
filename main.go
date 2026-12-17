@@ -1295,7 +1295,7 @@ func turnCmd() *cobra.Command {
 	var shareTTL time.Duration
 	var list, keep, suspend, del bool
 	cmd := &cobra.Command{
-		Use:   "turn (--list | --template <name> [--namespace <ns>] <prompt> | --session <id> <prompt> | --session <id> --delete)",
+		Use:   "turn (--list | --template <name> [--namespace <ns>] <prompt> | --session <id> <prompt> | --session <id> --suspend | --session <id> --delete)",
 		Short: "One turn with an agent as a lab user through the edge, the roster that user sees in every namespace (--list), or the delete of a kept Session (--delete)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1317,6 +1317,12 @@ func turnCmd() *cobra.Command {
 					return fmt.Errorf("--delete takes only --session and --user")
 				}
 				return lab.DeleteSession(cfg, user, session)
+			}
+			if suspend && session != "" && len(args) == 0 {
+				if list || namespace != "" || template != "" || harness != "" || keep || shareWith != "" || shareTTL != 0 || decide != "" || reason != "" || events != "" {
+					return fmt.Errorf("--suspend without a prompt takes only --session and --user")
+				}
+				return lab.ObserveSuspension(cmd.Context(), cfg, user, session)
 			}
 			if err := checkTurnTarget(list, namespace, template, harness, session, len(args)); err != nil {
 				return err
@@ -1349,7 +1355,7 @@ func turnCmd() *cobra.Command {
 	_ = cmd.Flags().MarkDeprecated("instance", "use --session")
 	cmd.Flags().BoolVar(&keep, "keep", false, "leave the Session in place after the turn, for a later --session turn")
 	cmd.Flags().BoolVar(&del, "delete", false, "with --session: delete that Session (one kept by --keep) as the --user, its creator, instead of a turn")
-	cmd.Flags().BoolVar(&suspend, "suspend", false, "with --session: wait for kagent's idle settlement to suspend the session's actor to the snapshot store before the turn, so the turn restores it")
+	cmd.Flags().BoolVar(&suspend, "suspend", false, "with --session: report the actor once kagent's inventory shows SUSPENDED; with a prompt, then run a turn to restore it")
 	cmd.Flags().StringVar(&decide, "decide", "", "answer every tool approval the turn pauses for: approve or reject (default: print the paused state and stop)")
 	cmd.Flags().StringVar(&shareWith, "share-with", "", "with --session: the --user shares the session read-write with this lab user, the turn runs as that user with the share token, and the share is revoked afterwards")
 	cmd.Flags().DurationVar(&shareTTL, "share-ttl", 0, "with --share-with: how long the share's token grants access (default: until it is revoked)")
@@ -2361,12 +2367,26 @@ func agentsTestCmd() *cobra.Command {
 
 func organizationsTestCmd() *cobra.Command {
 	var opts lab.OrganizationsTestOptions
+	var precheckAgent, precheckSession string
 	cmd := &cobra.Command{
 		Use:     "organizations-test",
 		Aliases: []string{"tenants-test"},
 		Short:   "Headless Agent Platform organizations proof (platform.organizations): two Organizations with the Agent Platform enabled, one member each (alice and bob, bound by group as editors): each creates and runs an agent in their own organization and every surface (the Kubernetes API, the kagent API through the edge, Slack; the Dev Portal proven by the browser suite's organizations.spec.ts) lists the same agents -> the negative cross-organization tests, each naming its surface and boundary: Kubernetes (agents, sessions, connectors, models, Secrets, HelmReleases), the kagent API and A2A, muster's listing, the other organization's model, in-cluster endpoints on 443 through the egress gateway -> the management-cluster profile: the object-count ResourceQuota, a Kyverno PolicyException for agents-* that does not lift the sandbox admission policies, cleanup of an Orphaned organization with a member-owned running session, snapshot-prefix isolation and both proof organizations deleted at completion",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if opts.Part == "precheck" {
+				cfg, err := loadConfig()
+				if err != nil {
+					return err
+				}
+				if err := lab.RefuseUndrivenLab(cfg); err != nil {
+					return err
+				}
+				return lab.OrganizationsPrecheck(cmd.Context(), cfg, precheckAgent, precheckSession)
+			}
+			if precheckAgent != "" || precheckSession != "" {
+				return fmt.Errorf("--agent and --session require --part precheck")
+			}
 			cfg, err := loadProofLab()
 			if err != nil {
 				return err
@@ -2374,10 +2394,12 @@ func organizationsTestCmd() *cobra.Command {
 			return lab.OrganizationsTest(cfg, opts)
 		},
 	}
+	cmd.Flags().StringVar(&precheckAgent, "agent", "", "with --part precheck: the first member's existing private Agent as namespace/name")
+	cmd.Flags().StringVar(&precheckSession, "session", "", "with --part precheck: an existing Session of that Agent, owned by the first member")
 	cmd.Flags().StringVar(&opts.GatewayImage, "gateway-image", "", "the klaus-gateway image the Slack steps run on the host network (on macOS the kind network, HACKS.md U35; default: the release the lab's meta chart runs as its klaus-gateway component); the steps need one with giantswarm/klaus-gateway#486, 4.10.0 or later")
 	cmd.Flags().StringVar(&opts.GatewayBinary, "gateway-binary", "", "a local klaus-gateway build to run instead of the image")
 	cmd.Flags().BoolVar(&opts.SkipSlack, "skip-slack", false, "leave out the Slack surface (klaus-gateway on the host): its lines read SKIP")
-	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part: cleanup (erasure is an alias) or credentials (an organization admin's model without a key through muster, what each MCP client generation is answered, the save through agent-manager's credential API as a pull request opened as the person with the Secret SOPS-encrypted, Flux applying and decrypting it, the organization's erasure, and a tenant MCP server's sign-in attributed to its key; each missing prerequisite a SKIP naming its fix) or admins (an organization's admins are its spec.admins: create_organization writes them and no RoleBinding, agent-platform-operator binds them to agent-platform:admin and follows a change or an empty list through update_organization; nobody else binds agent-platform:admin, add_organization_member refuses the admin role, a person without create on Organizations is refused create_organization, nothing written, and nobody switches an organization's Agent Platform off) or public (each organization's public namespace: both namespaces labelled and the operator's everyone binding; a member of agentlab-a, who is no member of agentlab-b, lists agentlab-b's public agent with list_agents and public: true, starts a Session on it with organization and public: true, sees its public MCP server through muster, and an agent of agentlab-a whose toolset names that server calls it as the member; an editor of agentlab-b cannot publish; an empty public namespace is named nowhere; where the organizations run in mode commit into a proof repository, a public write is refused while agentlab-b's content path has no kustomization file, the part adds that kustomization.yaml through a pull request it merges, and the write lands under <content path>/public; with klaus-gateway the member's Slack start of the public agent; the move (move_agent, agent-manager "+lab.OrganizationPublicMoveFloor+" or later, else a SKIP): agentlab-b's admin moves a private agent to the public namespace, whose dry run names the admin's own Session and counts or states others', the member starts a Session on it, the admin moves it back and the member is refused, and an editor's move is refused by the API server with nothing deleted; needs agent-platform-operator "+lab.OrganizationPublicOperatorFloor+" and agent-manager "+lab.OrganizationPublicManagerFloor+" or later, and klaus-gateway "+lab.OrganizationPublicGatewayFloor+" or later for Slack); without --part the run is the organizations proof itself (the members' agents, every surface, the cross-organization tests and the management-cluster profile, the cleanup check included) and runs none of the parts")
+	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part: precheck (read an existing private Agent and Session as the two members) or cleanup (erasure is an alias) or credentials (an organization admin's model without a key through muster, what each MCP client generation is answered, the save through agent-manager's credential API as a pull request opened as the person with the Secret SOPS-encrypted, Flux applying and decrypting it, the organization's erasure, and a tenant MCP server's sign-in attributed to its key; each missing prerequisite a SKIP naming its fix) or admins (an organization's admins are its spec.admins: create_organization writes them and no RoleBinding, agent-platform-operator binds them to agent-platform:admin and follows a change or an empty list through update_organization; nobody else binds agent-platform:admin, add_organization_member refuses the admin role, a person without create on Organizations is refused create_organization, nothing written, and nobody switches an organization's Agent Platform off) or public (each organization's public namespace: both namespaces labelled and the operator's everyone binding; a member of agentlab-a, who is no member of agentlab-b, lists agentlab-b's public agent with list_agents and public: true, starts a Session on it with organization and public: true, sees its public MCP server through muster, and an agent of agentlab-a whose toolset names that server calls it as the member; an editor of agentlab-b cannot publish; an empty public namespace is named nowhere; where the organizations run in mode commit into a proof repository, a public write is refused while agentlab-b's content path has no kustomization file, the part adds that kustomization.yaml through a pull request it merges, and the write lands under <content path>/public; with klaus-gateway the member's Slack start of the public agent; the move (move_agent, agent-manager "+lab.OrganizationPublicMoveFloor+" or later, else a SKIP): agentlab-b's admin moves a private agent to the public namespace, whose dry run names the admin's own Session and counts or states others', the member starts a Session on it, the admin moves it back and the member is refused, and an editor's move is refused by the API server with nothing deleted; needs agent-platform-operator "+lab.OrganizationPublicOperatorFloor+" and agent-manager "+lab.OrganizationPublicManagerFloor+" or later, and klaus-gateway "+lab.OrganizationPublicGatewayFloor+" or later for Slack); without --part the run is the organizations proof itself (the members' agents, every surface, the cross-organization tests and the management-cluster profile, the cleanup check included) and runs none of the parts")
 	cmd.Flags().StringVar(&opts.MCPFixtureBinary, "mcp-fixture-binary", "", "the static Linux agentlab the public part's MCP server fixture container runs on the kind network (default: this binary; on macOS build one with `GOOS=linux CGO_ENABLED=0 go build`)")
 	return cmd
 }
