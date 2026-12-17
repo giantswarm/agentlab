@@ -491,8 +491,9 @@ metadata:
   labels:
     %s: %s
 %sspec:
-  templateRef:
-    name: %s
+  template:
+    ref:
+      name: %s
   harnessRef:
     name: %s
 `, kagentAPIVersion, name, kagentNamespace, managedByLabel, managedByAgentlabValue, annotated, template, harness)

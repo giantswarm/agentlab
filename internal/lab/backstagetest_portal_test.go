@@ -578,7 +578,7 @@ func rosterAgent(name, harness string, ready, unresolved bool) map[string]any {
 		fieldAPIVersion: kagentAPIVersion, fieldKind: kindAgent,
 		fieldMetadata: map[string]any{nameKey: name, fieldNamespace: kagentNamespace, "generation": 1,
 			"labels": map[string]any{fluxHelmReleaseNameLabel: name}},
-		fieldSpec:   map[string]any{"templateRef": map[string]any{nameKey: name}, "harnessRef": map[string]any{nameKey: harness}},
+		fieldSpec:   map[string]any{agentTemplateKey: map[string]any{templateRefKey: map[string]any{nameKey: name}}, "harnessRef": map[string]any{nameKey: harness}},
 		fieldStatus: map[string]any{"observedGeneration": 1, "desiredRevision": "r1", "latestSuccessfulRevision": "r1", fieldConditions: conditions},
 	}
 }
