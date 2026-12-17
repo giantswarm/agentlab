@@ -601,12 +601,23 @@ func waitHarnessReady(ctx context.Context, name string, timeout time.Duration) e
 			last = err.Error()
 			return false
 		}
-		s, message := harness.Status.condition("Ready")
-		last = s + " " + message
-		return s == conditionTrue
+		ok, state := harnessReady(harness.Status)
+		last = state
+		return ok
 	})
 	if !ready {
 		return fmt.Errorf("the Harness %s/%s is not Ready after %s: %s", kagentNamespace, name, timeout, last)
 	}
 	return nil
+}
+
+// harnessReady reads a Harness's readiness from its status. kagent 2.0's
+// Harness has no status: there it is ready once it exists, and the Agents on
+// it report what they make of it.
+func harnessReady(status agentStatus) (bool, string) {
+	if len(status.Conditions) == 0 {
+		return true, "no status (kagent 2.0)"
+	}
+	s, message := status.condition("Ready")
+	return s == conditionTrue, s + " " + message
 }
