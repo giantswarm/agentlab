@@ -69,7 +69,7 @@ func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessi
 	ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
 	defer cancel()
 
-	if template == "" {
+	if template == "" && sessionID == "" {
 		listings, err := api.rosterListings(ctx)
 		if code := status.Code(err); err != nil && code != codes.Unknown {
 			fmt.Printf("roster refused for %s: %s: %s\n", user.Email, code, status.Convert(err).Message())
@@ -120,7 +120,7 @@ func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessi
 		if rerr := endTurn(viaManager, share, sessionID, created && !keep); rerr != nil {
 			note("%v", rerr)
 		}
-		return fmt.Errorf("A2A turn on %s: %w", template, err)
+		return fmt.Errorf("A2A turn on session %s: %w", sessionID, err)
 	}
 	fmt.Printf("state: %s (%s)\nelapsed: %s\nanswer: %s\n", stateName(t.state()), t.statesString(), time.Since(started).Round(time.Millisecond), t.text())
 	if len(t.statusMeta) != 0 {
