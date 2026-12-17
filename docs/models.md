@@ -409,12 +409,13 @@ What `agentlab platform` (or `up`) does with it:
   installation (giantswarm/backstage#2264, giantswarm/backstage#2294).
 - **muster** registers the MCP endpoint (the chart's own `MCPServer` CR,
   `Connected` is waited for) and the tools surface as
-  `x_model-manager_<tool>`: `list_models`, `get_model`, `list_loaded_models`,
-  `pull_model`, `load_model`, `unload_model`, `delete_model`, `wire_model`,
-  `unwire_model`, `list_jobs`, `get_job`, `cancel_job`, `get_backend` — ask
-  Claude Code to pull a model.
+  `x_model-manager_<tool>`: `list_downloaded_models`, `get_downloaded_model`,
+  `list_served_models`, `download_model`, `serve_model`, `stop_serving_model`,
+  `delete_downloaded_model`, `wire_model`, `unwire_model`, `list_jobs`,
+  `get_job`, `cancel_job`, `get_serving_backend`.
 
-The proof is `agentlab models-test` — one backend per run: `--backend
+The hosting proofs require model-manager 2.1 or later. Run
+`agentlab models-test` with one backend per run: `--backend
 lemonade` (or `--backend lmstudio`) proves that server through the same
 model-manager (default: the first of the list). `--model` picks another small,
 **tool-calling capable** model; the defaults are `qwen2.5:0.5b` (~400 MB) on
@@ -430,7 +431,7 @@ platform path only.
 **On lmstudio the run ends differently, and deliberately so.** LM Studio has
 no delete over its API — removing a model is `lms rm` on the host, which no
 pod can run — so model-manager reports `delete: false` and the proof asserts
-the *refusal* instead of skipping a step: `delete_model` must answer with
+the *refusal* instead of skipping a step: `delete_downloaded_model` must answer with
 the `unsupported` code, the model must still be downloaded and still wired afterwards
 (a refused delete that removed something would be worse than one that
 refuses), and the ModelConfig must then come off through the tool that does
@@ -445,23 +446,23 @@ The ollama and lemonade runs leave nothing behind:
 agentlab models-test
 ==> Calling muster without a token                         -> 401
 ==> Logging in to Dex as admin@lab.local
-==> Backend through muster with the Dex token (get_backend) -> ollama, healthy, capabilities
+==> Backend through muster with the Dex token (get_serving_backend) -> ollama, healthy, capabilities
 ==> Listing models
 ==> Pulling qwen2.5:0.5b (progress via get_job)
 ==> Auto-created kagent ModelConfig                        -> Ollama provider, Accepted
 ==> dryRun on every write tool changes nothing             -> manifests / plans, the lab unchanged
 ==> A ModelConfig Flux applies from git is never written live -> gitops_owned on wire, unwire, delete
 ==> Agent turn on qwen2-5-0-5b (kagent Agent, runtime go -> host Ollama)
-==> MCP tools through muster (x_model-manager_*)           -> get_model
-==> Unloading qwen2.5:0.5b                                 -> gone from list_loaded_models
-==> Deleting qwen2.5:0.5b                                  -> gone from Ollama, ModelConfig gone, list_models agrees
+==> MCP tools through muster (x_model-manager_*)           -> get_downloaded_model
+==> Unloading qwen2.5:0.5b                                 -> gone from list_served_models
+==> Deleting qwen2.5:0.5b                                  -> gone from Ollama, ModelConfig gone, list_downloaded_models agrees
 ```
 
 ### Dry runs, GitOps-owned objects and commit mode
 
 Between the wiring and the agent turn the run proves model-manager's write
-contract. Every write tool (`pull_model`, `wire_model`, `unwire_model`,
-`load_model`, `unload_model`, `delete_model`, `cancel_job`) is called with
+contract. Every write tool (`download_model`, `wire_model`, `unwire_model`,
+`serve_model`, `stop_serving_model`, `delete_downloaded_model`, `cancel_job`) is called with
 `dryRun` and must answer its manifests or plan while the ModelConfig's
 resourceVersion, the backend's models and loaded models and the pull job stay
 as they were; `mode: commit` on a tool that never commits answers

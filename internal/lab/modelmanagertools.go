@@ -89,8 +89,8 @@ func (m *modelManagerTools) getJSON(tool string, args map[string]any, out any) e
 	return nil
 }
 
-// modelNames lists, sorted, the model names list_models ("models") or
-// list_loaded_models ("loaded") answers for the backend.
+// modelNames lists, sorted, the model names list_downloaded_models ("models") or
+// list_served_models ("loaded") answers for the backend.
 func (m *modelManagerTools) modelNames(tool, backend string) ([]string, error) {
 	type named struct {
 		Name string `json:"name"`
@@ -114,12 +114,12 @@ func (m *modelManagerTools) modelNames(tool, backend string) ([]string, error) {
 // waits until the backend's inventory no longer lists it; one already gone
 // counts as deleted.
 func (m *modelManagerTools) deleteModel(model, backend string) error {
-	_, err := m.call("delete_model", map[string]any{modelField: model, backendField: backend})
+	_, err := m.call("delete_downloaded_model", map[string]any{modelField: model, backendField: backend})
 	if err != nil && refusalCode(err) != "not_found" {
 		return err
 	}
 	gone := waitFor(15, 2*time.Second, func() bool {
-		names, err := m.modelNames("list_models", backend)
+		names, err := m.modelNames("list_downloaded_models", backend)
 		return err == nil && !slices.ContainsFunc(names, func(n string) bool { return sameModel(n, model) })
 	})
 	if !gone {
