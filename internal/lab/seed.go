@@ -616,6 +616,16 @@ metadata:
 	r.add(item)
 }
 
+// writeFixtureBinary writes the fixture container's copy of this binary
+// world-executable whatever the umask, and whatever mode an earlier copy at
+// the path had: the container runs as a sub-uid, which needs the other bits.
+func writeFixtureBinary(path string, raw []byte) error {
+	if err := os.WriteFile(path, raw, 0o755); err != nil { //nolint:gosec // see above
+		return err
+	}
+	return os.Chmod(path, 0o755) //nolint:gosec // see above
+}
+
 // startSeedMCP runs the approval fixture (agentlab approval-fixture, a copy
 // of this binary beside the manifest) in a container on the kind network
 // behind a Service of the platform namespace, and leaves both running.
@@ -629,7 +639,7 @@ func (r *seedRun) startSeedMCP() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(binary, raw, 0o755); err != nil { //nolint:gosec // the container user is a sub-uid, it needs the other bits
+	if err := writeFixtureBinary(binary, raw); err != nil {
 		return "", err
 	}
 	fixture, err := startFakeContainer(r.cfg, binary, fakeContainerSpec{what: "the seed's approval fixture", suffix: "seed-mcp", command: approvalFixtureCommand, healthPath: "/healthz"})

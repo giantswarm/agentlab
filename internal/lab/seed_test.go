@@ -3,6 +3,7 @@ package lab
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,4 +51,15 @@ func TestReadSeedManifestRefusesOtherJSON(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(`{"lab":"x"}`), 0o600))
 	_, err := ReadSeedManifest(path)
 	require.ErrorContains(t, err, "not a seed manifest")
+}
+
+func TestWriteFixtureBinaryIsWorldExecutable(t *testing.T) {
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	path := filepath.Join(t.TempDir(), "seed.json.fixture")
+	require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
+	require.NoError(t, writeFixtureBinary(path, []byte("new")))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o755), info.Mode().Perm())
 }
