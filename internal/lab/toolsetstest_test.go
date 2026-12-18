@@ -10,6 +10,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/giantswarm/agentlab/internal/config"
 )
 
@@ -336,4 +338,19 @@ func TestAnswersAuthRequired(t *testing.T) {
 			t.Errorf("%s: answersAuthRequired = %t, want %t", name, got, tc.want)
 		}
 	}
+}
+
+func TestPortalClientOf(t *testing.T) {
+	dedicated := labConfig(true, true, false, false, false)
+	dedicated.Platform.ChartVersion = "4.188.0-rc.2"
+	got := portalClientOf(dedicated)
+	require.Equal(t, config.BackstageClientID, got.id)
+	require.Equal(t, config.BackstageClientSecret, got.secret)
+	require.Contains(t, strings.Fields(got.scope), crossClientScopePrefix+config.AgentPlatformClientID)
+
+	shared := labConfig(true, true, false, false, false)
+	shared.Platform.ChartVersion = "4.188.0-rc.1"
+	got = portalClientOf(shared)
+	require.Equal(t, config.AgentPlatformClientID, got.id)
+	require.Equal(t, musterLoginScopes, got.scope)
 }
