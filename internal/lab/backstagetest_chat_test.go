@@ -1,6 +1,7 @@
 package lab
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,6 +24,25 @@ func TestLoggedAcceptedToken(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, loggedAcceptedToken(tt.logs, tt.email))
+		})
+	}
+}
+
+func TestPortalInstanceAgent(t *testing.T) {
+	tests := []struct {
+		name string
+		wire string
+		want portalAgentRef
+	}{
+		{"kagent 2 names the agent under ref", `{"id":"s","agent":{"ref":{"namespace":"agents","name":"a"},"uid":"u"}}`, portalAgentRef{Namespace: "agents", Name: "a"}},
+		{"kagent 1.x names the agent flat", `{"id":"s","agent":{"namespace":"agents","name":"a"}}`, portalAgentRef{Namespace: "agents", Name: "a"}},
+		{"no agent", `{"id":"s"}`, portalAgentRef{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var i portalInstance
+			require.NoError(t, json.Unmarshal([]byte(tt.wire), &i))
+			require.Equal(t, tt.want, i.agent())
 		})
 	}
 }
