@@ -564,8 +564,8 @@ spec:
 `, fluxHelmReleaseAPIVersion, spec.Name, kagentNamespace, managedByLabel, managedByAgentlabValue, helmReleaseInterval, kagentFluxServiceAccount, agentChartOCIRepository, kagentNamespace, values)
 }
 
-// agentValues is the chart 1.x values of a spec: only what is set, plus the
-// Harness the template is placed on.
+// agentValues is the agent chart values of a spec: only what is set, plus the
+// Harness the template is placed on and the kagent line.
 func agentValues(spec agentSpec) map[string]any {
 	agent := map[string]any{nameKey: spec.Name, "harness": spec.harnessValue()}
 	if len(spec.Egress) > 0 {
@@ -578,7 +578,9 @@ func agentValues(spec agentSpec) map[string]any {
 			agent[key] = value
 		}
 	}
-	values := map[string]any{"agent": agent, modelConfigKey: map[string]any{nameKey: spec.ModelConfig}}
+	// The lab runs kagent 2: the agent chart renders its Agent (agent chart
+	// 2.8.0 or later, kagent.version).
+	values := map[string]any{"agent": agent, modelConfigKey: map[string]any{nameKey: spec.ModelConfig}, "kagent": map[string]any{"version": "2"}}
 	if spec.Toolset != nil {
 		values[toolsetKey] = spec.Toolset
 	}

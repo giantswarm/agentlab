@@ -12,6 +12,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"google.golang.org/grpc/status"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/giantswarm/agentlab/internal/config"
@@ -1195,6 +1196,31 @@ func readAgentEgress(ctx context.Context, name string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	egress, _, err := unstructured.NestedStringSlice(obj.Object, "spec", "egress")
-	return egress, err
+	if _, inline, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "template", "inline"); !inline {
+		egress, _, err := unstructured.NestedStringSlice(obj.Object, "spec", "egress")
+		return egress, err
+	}
+	// kagent 2: the agent chart renders agent.egress as the EgressPolicy
+	// <agent>-egress, which the Agent references.
+	policyGVR, err := gvrFor(egressPolicyResource)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := getObject(ctx, policyGVR, kagentNamespace, name+"-egress")
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	destinations, _, _ := unstructured.NestedSlice(policy.Object, "spec", "destinations")
+	var egress []string
+	for _, d := range destinations {
+		if m, ok := d.(map[string]any); ok {
+			if origin, ok := m["origin"].(string); ok {
+				egress = append(egress, origin)
+			}
+		}
+	}
+	return egress, nil
 }
