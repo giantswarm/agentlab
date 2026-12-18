@@ -240,16 +240,15 @@ func (p *chatgptProof) proveValues() error {
 	if err != nil {
 		return err
 	}
-	note("ModelConfig %s: %s, chatgptOAuth, no apiKeySecret, Accepted; no Secret %s; muster's App %s reads %s for %s", config.ChatGPTSubscriptionModelConfig, name, secret, chatgptProviderApp, status.Status, p.admin.user.Email)
+	note("ModelConfig %s: %s, the Codex backend, no apiKeySecret, Accepted; no Secret %s; muster's App %s reads %s for %s", config.ChatGPTSubscriptionModelConfig, name, secret, chatgptProviderApp, status.Status, p.admin.user.Email)
 	return nil
 }
 
 // judgeChatGPTModel is the verdict on the ChatGPT login's ModelConfig: what is wrong
 // with it, "" for a person's own login that kagent accepted.
 func judgeChatGPTModel(model *unstructured.Unstructured) string {
-	credential, _, _ := unstructured.NestedString(model.Object, crSpec, "openAI", "credentialType")
-	if credential != config.CredentialTypeChatGPT {
-		return fmt.Sprintf("spec.openAI.credentialType %q, want %s", credential, config.CredentialTypeChatGPT)
+	if base, _, _ := unstructured.NestedString(model.Object, crSpec, "openAI", "baseUrl"); base != config.ChatGPTCodexBaseURL {
+		return fmt.Sprintf("spec.openAI.baseUrl %q, want %s", base, config.ChatGPTCodexBaseURL)
 	}
 	if secret, _, _ := unstructured.NestedString(model.Object, crSpec, "apiKeySecret"); secret != "" {
 		return fmt.Sprintf("spec.apiKeySecret %q: the installation's login, not the person's own", secret)

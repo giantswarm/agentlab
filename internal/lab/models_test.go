@@ -80,11 +80,11 @@ func TestExtraModelsTemplate(t *testing.T) {
 	if strings.Count(out, "apiFormat:") != 2 {
 		t.Errorf("apiFormat rendered for entries that set none:\n%s", out)
 	}
-	if !strings.Contains(out, "model: gpt-5.6-luna\n  apiKeySecret: kagent-chatgpt-login\n  openAI:\n    apiFormat: responses\n    credentialType: chatgptOAuth\n") {
-		t.Errorf("a ChatGPT login must name its Secret without apiKeySecretKey and render its credentialType under openAI:\n%s", out)
+	if !strings.Contains(out, "model: gpt-5.6-luna\n  apiKeySecret: kagent-chatgpt-login\n  openAI:\n    baseUrl: " + config.ChatGPTCodexBaseURL + "\n    apiFormat: responses\n") {
+		t.Errorf("a ChatGPT login must name its Secret without apiKeySecretKey and render the Codex backend under openAI:\n%s", out)
 	}
-	if strings.Count(out, "credentialType:") != 1 {
-		t.Errorf("credentialType rendered for entries that set none:\n%s", out)
+	if strings.Count(out, "credentialType:") != 0 {
+		t.Errorf("credentialType rendered, which kagent 2.0 does not declare:\n%s", out)
 	}
 	if !strings.Contains(out, "ollama:\n    host: http://172.21.0.1:11434\n    think: false") {
 		t.Errorf("an Ollama entry's think must render under ollama:\n%s", out)
