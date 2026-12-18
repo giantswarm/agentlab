@@ -34,8 +34,8 @@ func TestPortalInstanceAgent(t *testing.T) {
 		wire string
 		want portalAgentRef
 	}{
-		{"kagent 2 names the agent under ref", `{"id":"s","agent":{"ref":{"namespace":"agents","name":"a"},"uid":"u"}}`, portalAgentRef{Namespace: "agents", Name: "a"}},
-		{"kagent 1.x names the agent flat", `{"id":"s","agent":{"namespace":"agents","name":"a"}}`, portalAgentRef{Namespace: "agents", Name: "a"}},
+		{"kagent 2 names the agent under ref", `{"id":"s","agent":{"ref":{"namespace":"team-a","name":"a"},"uid":"u"}}`, portalAgentRef{Namespace: "team-a", Name: "a"}},
+		{"kagent 1.x names the agent flat", `{"id":"s","agent":{"namespace":"team-a","name":"a"}}`, portalAgentRef{Namespace: "team-a", Name: "a"}},
 		{"no agent", `{"id":"s"}`, portalAgentRef{}},
 	}
 	for _, tt := range tests {
