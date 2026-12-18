@@ -312,3 +312,28 @@ func TestModelConfigSummary(t *testing.T) {
 		t.Error("modelConfigExists disagrees with the store")
 	}
 }
+
+// A tool answering auth_required, by its status or its text, asks for the
+// person's sign-in; a result or another refusal does not.
+func TestAnswersAuthRequired(t *testing.T) {
+	answer := func(isError bool, text string, structured map[string]any) *toolEnvelope {
+		env := &toolEnvelope{IsError: isError, StructuredContent: structured}
+		env.Content = append(env.Content, struct {
+			Text string `json:"text"`
+		}{Text: text})
+		return env
+	}
+	for name, tc := range map[string]struct {
+		env  *toolEnvelope
+		want bool
+	}{
+		"by its status":   {answer(true, "Authentication Required", map[string]any{crStatus: statusAuthRequired}), true},
+		"by its text":     {answer(true, "auth_required: server 'k' requires authentication", nil), true},
+		"a list answer":   {answer(false, `{"items":[]}`, nil), false},
+		"another refusal": {answer(true, `tool "x" is outside the toolset [preset:none]`, nil), false},
+	} {
+		if got := answersAuthRequired(tc.env); got != tc.want {
+			t.Errorf("%s: answersAuthRequired = %t, want %t", name, got, tc.want)
+		}
+	}
+}
