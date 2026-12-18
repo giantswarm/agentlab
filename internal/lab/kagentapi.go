@@ -131,9 +131,19 @@ var (
 	sessionSettleBackoff = time.Second
 )
 
-// notYetSettledMessage is the controller's wording when a Session operation
-// cannot begin because the runtime work before it is still running.
-const notYetSettledMessage = "not yet settled"
+// notYetSettledMessage and suspensionUnsettledMessage are the controller's
+// wordings when a Session operation cannot begin because the runtime work
+// before it (cleanup, lifecycle work, a suspension) is still running.
+const (
+	notYetSettledMessage       = "not yet settled"
+	suspensionUnsettledMessage = "suspension has not settled"
+)
+
+// unsettledAnswer says whether a refusal's text is one of the controller's
+// not-yet-settled answers, which a client sends again once the work settles.
+func unsettledAnswer(text string) bool {
+	return strings.Contains(text, notYetSettledMessage) || strings.Contains(text, suspensionUnsettledMessage)
+}
 
 // sessionDeleteTimeout is the context a cleanup path gives deleteSession:
 // the settle wait plus one call's margin.
