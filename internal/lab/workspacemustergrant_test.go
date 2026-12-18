@@ -146,7 +146,7 @@ func TestWorkspaceGrantValues(t *testing.T) {
 	auth := musterServerAuth(wm)
 	as, _ := auth["authorizationServer"].(map[string]any)
 	if auth["provider"] != config.WorkspaceProviderGitHub || as["issuer"] != grant.Issuer || as["expectedIssuer"] != githubOAuthIssuer || as["scopes"] != "" ||
-		as["authorizationEndpoint"] != grant.AuthorizationEndpoint || as["tokenEndpoint"] != grant.TokenEndpoint || as["grantScope"] != "subject" {
+		as["authorizationEndpoint"] != grant.AuthorizationEndpoint || as["tokenEndpoint"] != grant.TokenEndpoint || as["grantScope"] != subjectGrantScope {
 		t.Errorf("workspace-manager.muster.mcpServer.auth = %v", auth)
 	}
 	if ref, _ := as["clientCredentialsSecretRef"].(map[string]any); ref["name"] != config.WorkspaceGitHubSecretName {
