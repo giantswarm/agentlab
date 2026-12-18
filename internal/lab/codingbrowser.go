@@ -168,7 +168,7 @@ func browserSessionTarget(session *apiv1alpha1.Session) (string, error) {
 		return "", err
 	}
 	for _, provider := range session.GetProviders() {
-		if provider.GetAudience() == componentMuster && strings.EqualFold(provider.GetScheme(), "Bearer") {
+		if provider.GetAudience() == componentMuster && strings.EqualFold(provider.GetScheme(), "Bearer") { //nolint:staticcheck // deprecated in the 1.34 proto; the kagent lines this agentlab drives still set it
 			endpoint.Host = net.JoinHostPort(provider.GetHostname(), endpoint.Port())
 			return endpoint.String(), nil
 		}

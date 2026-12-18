@@ -454,7 +454,7 @@ func startBoundSession(ctx context.Context, ms *musterSession, api *kagentAPI, s
 	if err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(session.GetProviders(), func(p *apiv1alpha1.SessionProvider) bool { return p.GetAudience() != "" }) {
+	if !slices.ContainsFunc(session.GetProviders(), func(p *apiv1alpha1.SessionProvider) bool { return p.GetAudience() != "" }) { //nolint:staticcheck // deprecated in the 1.34 proto; the kagent lines this agentlab drives still set it
 		return nil, fmt.Errorf("start_session started Session %s of %s with no provider that verifies the actor's JWT (providers %v): agent-manager did not bind it", session.GetId(), agent, session.GetProviders())
 	}
 	return session, nil
