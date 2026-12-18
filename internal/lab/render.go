@@ -86,6 +86,8 @@ type tmplData struct {
 	// ModelConfigAPIVersion is the ModelConfig apiVersion the lab serves
 	// (modelConfigGVR), e.g. api.kagent.dev/v1alpha3.
 	ModelConfigAPIVersion string
+	// ChatGPTCodexBaseURL is config.ChatGPTCodexBaseURL, for the templates.
+	ChatGPTCodexBaseURL string
 	// The per-server OAuth sign-in fixture (oauthfixture.go): the MCPServer
 	// name the proofs sign in to and the protected endpoint it points at.
 	OAuthFixtureServer string
@@ -440,6 +442,7 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		BackstageClientSecret:        config.BackstageClientSecret,
 		SkillManagerClientID:         config.SkillManagerClientID,
 		SkillManagerClientSecret:     config.SkillManagerClientSecret,
+		ChatGPTCodexBaseURL:          config.ChatGPTCodexBaseURL,
 	}, nil
 }
 

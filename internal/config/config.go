@@ -1613,6 +1613,11 @@ var CredentialTypes = []string{"apiKey", CredentialTypeChatGPT}
 // login.
 const CredentialTypeChatGPT = "chatgptOAuth" // #nosec G101 -- the CRD's enum value, no credential
 
+// ChatGPTCodexBaseURL is the openAI.baseUrl of a keyless model on a person's
+// own ChatGPT login: the ChatGPT Codex backend, which the chart's EgressPolicy
+// chatgpt serves the login to.
+const ChatGPTCodexBaseURL = "https://chatgpt.com/backend-api/codex"
+
 // ChatGPTLoginLabel opts a login Secret in to kagent's refresher, which
 // rotates its tokens in place; kagent refuses a login Secret without it.
 const ChatGPTLoginLabel = "kagent.dev/chatgpt-login"

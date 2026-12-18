@@ -51,15 +51,14 @@ spec:
   openAI:
 {{- if .BaseURL }}
     baseUrl: {{ .BaseURL }}
+{{- else if eq .CredentialType "chatgptOAuth" }}
+    baseUrl: {{ $.ChatGPTCodexBaseURL }}
 {{- end }}
 {{- if .ReasoningEffort }}
     reasoningEffort: {{ .ReasoningEffort }}
 {{- end }}
 {{- if .APIFormat }}
     apiFormat: {{ .APIFormat }}
-{{- end }}
-{{- if .CredentialType }}
-    credentialType: {{ .CredentialType }}
 {{- end }}
 {{- end }}
 {{- end }}

@@ -81,7 +81,7 @@ func wantChatGPTModelObject(cfg *config.Config) map[string]any {
 		crSpec: map[string]any{
 			modelConfigProviderField: "OpenAI",
 			modelField:               cfg.ChatGPTSubscriptionModel(),
-			"openAI":                 map[string]any{"apiFormat": apiFormatResponses, credentialTypeKey: config.CredentialTypeChatGPT},
+			"openAI":                 map[string]any{"apiFormat": apiFormatResponses, "baseUrl": config.ChatGPTCodexBaseURL},
 		},
 	}
 }
