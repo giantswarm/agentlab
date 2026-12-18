@@ -1185,7 +1185,7 @@ nothing applied by hand:
 
 | File | What |
 |---|---|
-| `model-config.yaml` | Its model, a ModelConfig object: `openai-chatgpt-codex` in `kagent` (`openAI.credentialType: chatgptOAuth`, `openAI.apiFormat: responses`, the login Secret `kagent-chatgpt-login`). An installation declares it next to its agents; on the lab the `platform.extraModels` entry `chatgpt-login` with `credentialType: chatgptOAuth` is the same model, whose ModelConfig agentlab renders itself ([Extra model configs](models.md#extra-model-configs-self-hosted-openrouter-gemini-openai)) |
+| `model-config.yaml` | Its model, a ModelConfig object: `openai-chatgpt-codex` in `kagent` (`openAI.baseUrl` the ChatGPT Codex backend, `openAI.apiFormat: responses`, no `apiKeySecret`). An installation declares it next to its agents; on the lab the `platform.extraModels` entry `chatgpt-login` with `baseUrl: https://chatgpt.com/backend-api/codex` is the same model, whose ModelConfig agentlab renders itself ([Extra model configs](models.md#extra-model-configs-self-hosted-openrouter-gemini-openai)) |
 | `agent.json` | agent-manager's `create_agent` input: `codex-coder` on the Harness `codex` and that ModelConfig, the toolset `preset:read-only`, a system message for branch-per-change work in `/workspace` |
 | `workspace.json` | workspace-manager's `create_workspace` input: the workspace `giantswarm`, one source on the provider instance `github`, owner `giantswarm`, the public repositories by name. `organization` and the provider instance are the lab's (`lab`, `github`); an installation sets its own, and adds the private repositories it is meant to see with `update_workspace` |
 

@@ -1255,7 +1255,7 @@ agent-platform 4.164.0 or newer, the codex coding Harness and the
 workspaces with a provider instance beside it) runs codex on a person's own
 ChatGPT subscription the way an installation does: the lab declares the
 ModelConfig `chatgpt-subscription`, "ChatGPT (your subscription)"
-(`openAI.credentialType: chatgptOAuth`, `openAI.apiFormat: responses`, no
+(`openAI.baseUrl` the ChatGPT Codex backend, `openAI.apiFormat: responses`, no
 `apiKeySecret`; the model `gpt-5.6-luna` unless `--chatgpt-subscription-model`
 names another), and renders muster's token encryption
 (`muster.muster.oauth.server.encryptionKey`, the key `oauth-encryption-key` of
@@ -1284,7 +1284,7 @@ agent-manager's `start_session`, which binds them to the person in muster.
 
 | Stage | What passes |
 |---|---|
-| values | the ModelConfig `chatgpt-subscription` Accepted, `chatgptOAuth` without `apiKeySecret`, no Secret `kagent-chatgpt-subscription`; `core_auth_status` lists the App `chatgpt` for the admin |
+| values | the ModelConfig `chatgpt-subscription` Accepted, on the ChatGPT Codex backend without `apiKeySecret`, no Secret `kagent-chatgpt-subscription`; `core_auth_status` lists the App `chatgpt` for the admin |
 | connection | the admin holds the App's grant |
 | connected turn | a codex agent created through agent-manager as the admin on the model; its Session's turn completes, and the gateway forwarded the actor's requests under `chatgpt.com/backend-api/codex/`, refusing none |
 | sandbox | that turn's shell probe: no token-shaped value in the environment, `/data` or `/workspace`, no file with a `refresh_token` value, no variable named for one, the model key kagent's placeholder (counts, never values) |
@@ -1353,7 +1353,7 @@ not.
 
 A real model is named with `--model-config`: a hosted OpenAI Responses API
 model (an `OpenAI` extraModels entry with `apiFormat: responses` and its key
-in `apiKeyEnv`, or one on a ChatGPT login, `credentialType: chatgptOAuth`:
+in `apiKeyEnv`, or one on a ChatGPT login, an OpenAI entry with `baseUrl: https://chatgpt.com/backend-api/codex` and no key:
 [Extra model configs](models.md#extra-model-configs-self-hosted-openrouter-gemini-openai)). On every model the stages judge the probe's lines from the
 turn's tool results first, what the commands printed; the reply fills only
 the readings no command prints (what the session loaded, the code word), so a

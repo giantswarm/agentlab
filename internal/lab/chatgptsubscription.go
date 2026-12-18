@@ -12,7 +12,7 @@ import (
 
 // A person's own ChatGPT subscription as a codex model
 // (platform.chatgptSubscription): the ModelConfig "ChatGPT (your
-// subscription)" with credentialType chatgptOAuth and no apiKeySecret, beside
+// subscription)", a keyless OpenAI model on the ChatGPT Codex backend, beside
 // which the chart wires muster's provider App chatgpt (OpenAI's device-code
 // sign-in) and kagent's installation provider chatgpt (chatgpt.com,
 // /backend-api/codex/, Bearer). On a config.ModelObjectsChart the lab applies
