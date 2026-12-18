@@ -25,6 +25,13 @@ const platformNamespace = "agent-platform"
 
 const backstageOIDCKey = "portal-dex-client-secret"
 
+// skillManagerDexClientSecretName and its key are where the agent-platform
+// chart reads skill-manager's Dex client secret.
+const (
+	skillManagerDexClientSecretName = "skill-manager-dex-client"
+	skillManagerDexClientSecretKey  = "dex-client-secret"
+)
+
 // platformRelease is the platform's Helm release name. Also the name of the
 // muster installation Backstage surfaces: the chart's app-config registers
 // `gs.installations.<release name>` (backstage.installationName defaults to
@@ -1266,6 +1273,12 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 // keys a newer lab introduced: a cluster created by an older lab lacks them,
 // and Backstage's env would fail to resolve.
 func ensurePlatformSecrets(ctx context.Context) error {
+	if err := ensureSecret(platformNamespace, skillManagerDexClientSecretName, corev1.SecretTypeOpaque, map[string][]byte{
+		"client-id":                    []byte(config.SkillManagerClientID),
+		skillManagerDexClientSecretKey: []byte(config.SkillManagerClientSecret),
+	}); err != nil {
+		return err
+	}
 	exists, err := objectExists(ctx, gvrSecrets, platformNamespace, platformSecretsName)
 	if err != nil {
 		return err
