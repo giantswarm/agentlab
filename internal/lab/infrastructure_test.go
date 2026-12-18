@@ -61,6 +61,9 @@ func TestLabFamilyMembers(t *testing.T) {
 	}
 }
 
+// subjectGrantScope is muster's grantScope that files a sign-in under the person.
+const subjectGrantScope = "subject"
+
 // TestPlatformValuesRegisterTheFamilies: the lab's values make the bundled
 // mcp-kubernetes the kubernetes member of its cluster, its sign-in pinned to
 // its public URL so agents use it, and register
@@ -86,7 +89,7 @@ func TestPlatformValuesRegisterTheFamilies(t *testing.T) {
 	}
 	want := map[string]any{
 		"managementCluster": cfg.ClusterName,
-		"auth":              map[string]any{"authorizationServer": map[string]any{"issuer": cfg.GatewayURL(componentMCPKubernetes), "grantScope": "subject"}},
+		"auth":              map[string]any{"authorizationServer": map[string]any{grantIssuerKey: cfg.GatewayURL(componentMCPKubernetes), "grantScope": subjectGrantScope}},
 	}
 	if got := values.MCPKubernetes.MCPServer; !reflect.DeepEqual(got, want) {
 		t.Errorf("mcp-kubernetes.mcpServer = %v, want %v", got, want)
