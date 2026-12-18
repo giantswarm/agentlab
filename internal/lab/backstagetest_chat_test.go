@@ -29,13 +29,14 @@ func TestLoggedAcceptedToken(t *testing.T) {
 }
 
 func TestPortalInstanceAgent(t *testing.T) {
+	const ns = "team-a"
 	tests := []struct {
 		name string
 		wire string
 		want portalAgentRef
 	}{
-		{"kagent 2 names the agent under ref", `{"id":"s","agent":{"ref":{"namespace":"team-a","name":"a"},"uid":"u"}}`, portalAgentRef{Namespace: "team-a", Name: "a"}},
-		{"kagent 1.x names the agent flat", `{"id":"s","agent":{"namespace":"team-a","name":"a"}}`, portalAgentRef{Namespace: "team-a", Name: "a"}},
+		{"kagent 2 names the agent under ref", `{"id":"s","agent":{"ref":{"namespace":"` + ns + `","name":"a"},"uid":"u"}}`, portalAgentRef{Namespace: ns, Name: "a"}},
+		{"kagent 1.x names the agent flat", `{"id":"s","agent":{"namespace":"` + ns + `","name":"a"}}`, portalAgentRef{Namespace: ns, Name: "a"}},
 		{"no agent", `{"id":"s"}`, portalAgentRef{}},
 	}
 	for _, tt := range tests {
