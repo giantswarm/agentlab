@@ -825,7 +825,7 @@ type sessionDeleted struct {
 func deleteThroughManager(ctx context.Context, ms *musterSession, id string) (*sessionDeleted, error) {
 	var env *toolEnvelope
 	if err := untilSettled(ctx, "delete_session", id, sessionSettleTimeout, func(err error) bool {
-		return strings.Contains(err.Error(), notYetSettledMessage)
+		return unsettledAnswer(err.Error())
 	}, func() (err error) {
 		if env, err = ms.callToolEnvelope(agentManagerToolPrefix+"delete_session", map[string]any{deleteSessionIDArg: id}); err != nil {
 			return err

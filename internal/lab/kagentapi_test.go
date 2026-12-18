@@ -1252,3 +1252,18 @@ func TestToolOutput(t *testing.T) {
 		})
 	}
 }
+
+// TestUnsettledAnswer: both of the controller's not-yet-settled wordings, as
+// agent-manager's delete_session passes them on, are retried; other refusals
+// are final.
+func TestUnsettledAnswer(t *testing.T) {
+	for text, want := range map[string]bool{
+		"refused: conflict: kagent: session s: begin Session operation: runtime suspension has not settled: precondition failed": true,
+		"refused: conflict: kagent: runtime cleanup or lifecycle work is not yet settled: precondition failed":                   true,
+		"refused: forbidden: not your session": false,
+	} {
+		if got := unsettledAnswer(text); got != want {
+			t.Errorf("unsettledAnswer(%q) = %t, want %t", text, got, want)
+		}
+	}
+}
