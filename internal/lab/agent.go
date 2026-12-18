@@ -153,6 +153,12 @@ type agentSpec struct {
 	// decision. The direct writer only — agent-manager's create_agent has no
 	// such argument.
 	RequireApproval bool
+	// MusterAudience is the audience the agent asks kagent for its Actor's
+	// JWT with (the chart's muster.actorJwt.audiences): the egress gateway
+	// adds that JWT to the agent's calls to muster. The direct writer fills
+	// it from agent-manager's --muster-resource-identifier, the value
+	// agent-manager composes into the agents it writes; "" renders none.
+	MusterAudience string
 	// Egress is the HTTP(S) origins the agent reaches beyond its compiled
 	// destinations (agent.egress, the Agent's spec.egress); nil declares
 	// none.
@@ -377,6 +383,11 @@ func (helmReleaseWriter) createAgent(spec agentSpec) (*agentWritten, error) {
 			return nil, fmt.Errorf("agent %s: skill %s names no commit; the chart takes pinned skills only (agent-manager resolves a ref)", spec.Name, skill.Name)
 		}
 	}
+	audience, err := agentManagerMusterResourceIdentifier()
+	if err != nil {
+		return nil, err
+	}
+	spec.MusterAudience = audience
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	written := &agentWritten{HelmRelease: true}
@@ -584,8 +595,15 @@ func agentValues(spec agentSpec) map[string]any {
 	if spec.Toolset != nil {
 		values[toolsetKey] = spec.Toolset
 	}
+	muster := map[string]any{}
 	if spec.RequireApproval {
-		values[componentMuster] = map[string]any{requireApprovalKey: true}
+		muster[requireApprovalKey] = true
+	}
+	if spec.MusterAudience != "" {
+		muster["actorJwt"] = map[string]any{"audiences": []string{spec.MusterAudience}}
+	}
+	if len(muster) > 0 {
+		values[componentMuster] = muster
 	}
 	if len(spec.Skills) > 0 {
 		skills := make([]agentSkill, len(spec.Skills))
