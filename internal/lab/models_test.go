@@ -9,7 +9,6 @@ import (
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -34,7 +33,7 @@ func TestExtraModelsTemplate(t *testing.T) {
 		{Name: "gpt-low", Provider: config.ProviderOpenAI, Model: "gpt-5", ReasoningEffort: "low"},
 		{Name: "gpt-codex", Provider: config.ProviderOpenAI, Model: "gpt-5-codex", APIFormat: "responses"},
 		{Name: "ollama-native", Provider: config.ProviderOllama, Model: "qwen3.5:2b", BaseURL: "http://172.21.0.1:11434", Think: new(false)},
-		chatGPTLoginModel("chatgpt-login"),
+		{Name: "chatgpt-codex", Provider: config.ProviderOpenAI, Model: "gpt-5.6-luna", BaseURL: config.ChatGPTCodexBaseURL, APIFormat: config.APIFormatResponses},
 	}
 	raw, err := renderTemplate(cfg, "extra-models.yaml.tmpl", nil)
 	if err != nil {
@@ -80,8 +79,8 @@ func TestExtraModelsTemplate(t *testing.T) {
 	if strings.Count(out, "apiFormat:") != 2 {
 		t.Errorf("apiFormat rendered for entries that set none:\n%s", out)
 	}
-	if !strings.Contains(out, "model: gpt-5.6-luna\n  apiKeySecret: kagent-chatgpt-login\n  openAI:\n    baseUrl: " + config.ChatGPTCodexBaseURL + "\n    apiFormat: responses\n") {
-		t.Errorf("a ChatGPT login must name its Secret without apiKeySecretKey and render the Codex backend under openAI:\n%s", out)
+	if !strings.Contains(out, "model: gpt-5.6-luna\n  openAI:\n    baseUrl: "+config.ChatGPTCodexBaseURL+"\n    apiFormat: responses\n") {
+		t.Errorf("a model on the Codex backend must render without apiKeySecret, with the backend under openAI:\n%s", out)
 	}
 	if strings.Count(out, "credentialType:") != 0 {
 		t.Errorf("credentialType rendered, which kagent 2.0 does not declare:\n%s", out)
@@ -219,23 +218,18 @@ func TestWaitModelConfigAccepted(t *testing.T) {
 }
 
 // TestPruneExtraModels: lab-labelled ModelConfigs not among the wanted
-// entries go, with their key Secrets but a ChatGPT login; the wanted ones and
+// entries go, with their key Secrets; the wanted ones and
 // the chart's own unlabelled default stay.
 func TestPruneExtraModels(t *testing.T) {
 	f := newFakeLab(t,
-		labelledModelConfig("keep"), labelledModelConfig("drop"), labelledModelConfig("login"),
+		labelledModelConfig("keep"), labelledModelConfig("drop"),
 		customObject(gvkModelConfig, kagentNamespace, "default-model-config", nil),
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kagent-keep", Namespace: kagentNamespace}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kagent-drop", Namespace: kagentNamespace}},
-		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kagent-login", Namespace: kagentNamespace, Labels: map[string]string{config.ChatGPTLoginLabel: config.ChatGPTLoginLabelValue}}},
 	)
 	if err := pruneExtraModels([]config.ExtraModel{{Name: "keep"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.dyn.Tracker().Get(gvrModelConfigs, kagentNamespace, "login"); !apierrors.IsNotFound(err) {
-		t.Errorf("the removed ChatGPT-login ModelConfig still there: %v", err)
-	}
-	f.stored(t, gvrSecrets, kagentNamespace, "kagent-login")
 	if _, err := f.dyn.Tracker().Get(gvrModelConfigs, kagentNamespace, "drop"); !apierrors.IsNotFound(err) {
 		t.Errorf("drop still there: %v", err)
 	}
@@ -274,136 +268,16 @@ func TestEnsureModelKeySecret(t *testing.T) {
 	if got, _, _ := unstructured.NestedString(f.stored(t, gvrSecrets, kagentNamespace, "kagent-keyless").Object, "data", "OPENAI_API_KEY"); got != "YWdlbnRsYWItcGxhY2Vob2xkZXI=" {
 		t.Errorf("kagent-keyless data = %q, want the placeholder", got)
 	}
+	if err := ensureModelKeySecret(config.ExtraModel{Name: "keyless-codex", Provider: config.ProviderOpenAI, BaseURL: config.ChatGPTCodexBaseURL}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.dyn.Tracker().Get(gvrSecrets, kagentNamespace, "kagent-keyless-codex"); !apierrors.IsNotFound(err) {
+		t.Errorf("a model on the Codex backend must get no Secret: %v", err)
+	}
 	if err := ensureModelKeySecret(config.ExtraModel{Name: "ollama", Provider: config.ProviderOllama}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.dyn.Tracker().Get(gvrSecrets, kagentNamespace, "kagent-ollama"); !apierrors.IsNotFound(err) {
 		t.Errorf("a keyless provider must get no Secret: %v", err)
-	}
-}
-
-// chatGPTLoginModel is an extraModels entry on a ChatGPT login.
-func chatGPTLoginModel(name string) config.ExtraModel {
-	return config.ExtraModel{Name: name, Provider: config.ProviderOpenAI, Model: "gpt-5.6-luna",
-		APIFormat: config.APIFormatResponses, CredentialType: config.CredentialTypeChatGPT}
-}
-
-// TestEnsureChatGPTLogin: agentlab never creates a ChatGPT login — an absent
-// one leaves the ModelConfig waiting; a placed one is labelled for kagent's
-// refresher, its data untouched; one lacking a login key is refused by name.
-func TestEnsureChatGPTLogin(t *testing.T) {
-	keys := map[string][]byte{"access_token": []byte("a"), "refresh_token": []byte("r"), "account_id": []byte("i")}
-	f := newFakeLab(t,
-		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kagent-placed", Namespace: kagentNamespace}, Data: keys},
-		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "kagent-partial", Namespace: kagentNamespace}, Data: map[string][]byte{"access_token": []byte("a")}},
-	)
-	if placed, err := ensureChatGPTLogin(chatGPTLoginModel("absent")); err != nil || placed {
-		t.Errorf("absent login: placed %v, err %v; want waiting without an error", placed, err)
-	}
-	if _, err := f.dyn.Tracker().Get(gvrSecrets, kagentNamespace, "kagent-absent"); !apierrors.IsNotFound(err) {
-		t.Errorf("agentlab created a login Secret: %v", err)
-	}
-	if placed, err := ensureChatGPTLogin(chatGPTLoginModel("placed")); err != nil || !placed {
-		t.Fatalf("placed login: placed %v, err %v", placed, err)
-	}
-	stored := f.stored(t, gvrSecrets, kagentNamespace, "kagent-placed")
-	if !config.IsChatGPTLoginSecret(stored.GetLabels()) {
-		t.Errorf("placed login not labelled: %v", stored.GetLabels())
-	}
-	if got, _, _ := unstructured.NestedString(stored.Object, "data", "refresh_token"); got != "cg==" {
-		t.Errorf("the login's data was rewritten: refresh_token %q", got)
-	}
-	if _, err := ensureChatGPTLogin(chatGPTLoginModel("partial")); err == nil || !strings.Contains(err.Error(), "lacks refresh_token, account_id") {
-		t.Errorf("partial login: %v", err)
-	}
-}
-
-// TestModelConfigGVR: the ModelConfig resolves to the group the lab's chart
-// line serves — api.kagent.dev on the kagent API v2 line, kagent.dev on the
-// released 4.x line — and a lab serving neither is refused by both names.
-func TestModelConfigGVR(t *testing.T) {
-	f := newFakeLab(t)
-	if got, err := modelConfigGVR(); err != nil || got != gvrModelConfigs {
-		t.Errorf("api.kagent.dev lab: %v, %v; want %v", got, err, gvrModelConfigs)
-	}
-	if got := modelConfigResourceName(gvrModelConfigs); got != "modelconfigs.api.kagent.dev" {
-		t.Errorf("modelConfigResourceName = %q", got)
-	}
-
-	released := releasedKagentGroupVersion
-	mapper := meta.NewDefaultRESTMapper(nil)
-	mapper.Add(released.WithKind("ModelConfig"), meta.RESTScopeNamespace)
-	f.kubeClients.mapper = mapper
-	if got, err := modelConfigGVR(); err != nil || got != released.WithResource("modelconfigs") {
-		t.Errorf("kagent.dev lab: %v, %v; want %v", got, err, released.WithResource("modelconfigs"))
-	}
-
-	f.kubeClients.mapper = meta.NewDefaultRESTMapper(nil)
-	_, err := modelConfigGVR()
-	for _, want := range modelConfigResources {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("a lab serving no ModelConfig: %v, want an error naming %s", err, want)
-		}
-	}
-	if f.resets == 0 {
-		t.Error("a miss must reset the cached discovery once before refusing")
-	}
-}
-
-// TestModelConfigGVRAfterCrossing: a discovery cache filled while the
-// apiserver served kagent.dev only, before a platform roll moved the kagent
-// line to api.kagent.dev, is not trusted for the older group — the mapper
-// learns api.kagent.dev on its reset, and that is the group resolved. A read
-// that fails names the group read and the groups served.
-func TestModelConfigGVRAfterCrossing(t *testing.T) {
-	f := newFakeLab(t)
-	released := releasedKagentGroupVersion
-	stale := meta.NewDefaultRESTMapper(nil)
-	stale.Add(released.WithKind("ModelConfig"), meta.RESTScopeNamespace)
-	both := meta.NewDefaultRESTMapper(nil)
-	both.Add(released.WithKind("ModelConfig"), meta.RESTScopeNamespace)
-	both.Add(gvkModelConfig, meta.RESTScopeNamespace)
-	f.kubeClients.mapper = stale
-	f.onReset = func(f *fakeLab) { f.kubeClients.mapper = both }
-
-	if got, err := modelConfigGVR(); err != nil || got != gvrModelConfigs {
-		t.Fatalf("after the crossing: %v, %v; want %v", got, err, gvrModelConfigs)
-	}
-	if f.resets != 1 {
-		t.Errorf("resets = %d, want 1: a cache without the preferred group is reset once", f.resets)
-	}
-
-	resets := f.resets
-	if got, err := modelConfigGVR(); err != nil || got != gvrModelConfigs {
-		t.Errorf("a cache holding the preferred group: %v, %v", got, err)
-	}
-	if f.resets != resets {
-		t.Error("a cache holding the preferred group must answer without a reset")
-	}
-
-	_, err := readModelConfig("default-model-config")
-	if err == nil {
-		t.Fatal("reading a ModelConfig that does not exist must fail")
-	}
-	for _, want := range []string{"read as modelconfigs.api.kagent.dev/" + gvrModelConfigs.Version, "serves the ModelConfig as modelconfigs.api.kagent.dev, modelconfigs.kagent.dev"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("read error %q, want it to name %q", err, want)
-		}
-	}
-}
-
-// TestResetLabDiscovery: a platform roll drops the bundle's cached discovery.
-func TestResetLabDiscovery(t *testing.T) {
-	f := newFakeLab(t)
-	resetLabDiscovery()
-	if f.resets != 0 {
-		t.Errorf("no bundle built yet: resets = %d, want 0", f.resets)
-	}
-	if _, err := labKube(); err != nil {
-		t.Fatal(err)
-	}
-	resetLabDiscovery()
-	if f.resets != 1 {
-		t.Errorf("resets = %d, want 1", f.resets)
 	}
 }

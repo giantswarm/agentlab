@@ -24,7 +24,7 @@ import (
 // Session's actor (egressrecord.go), never from a reply.
 //
 //  1. The values: the ModelConfig ChatGPTSubscriptionModelConfig Accepted,
-//     chatgptOAuth without apiKeySecret and no login Secret of its own;
+//     on the ChatGPT Codex backend without apiKeySecret and no login Secret of its own;
 //     muster lists the provider App chatgpt for the person.
 //  2. The connection: the admin holds the App's grant. --connect starts the
 //     device-code sign-in first and prints the code and OpenAI's page, which
@@ -162,7 +162,7 @@ func openChatGPTPerson(cfg *config.Config, user *config.User) (*chatgptPerson, e
 }
 
 func (p *chatgptProof) run() error {
-	p.stages.begin("values", "The ModelConfig %s: chatgptOAuth without apiKeySecret, Accepted, no login Secret; muster lists the provider App %s", config.ChatGPTSubscriptionModelConfig, chatgptProviderApp)
+	p.stages.begin("values", "The ModelConfig %s: on the ChatGPT Codex backend without apiKeySecret, Accepted, no login Secret; muster lists the provider App %s", config.ChatGPTSubscriptionModelConfig, chatgptProviderApp)
 	if err := p.proveValues(); err != nil {
 		return err
 	}

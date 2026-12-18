@@ -55,7 +55,7 @@ read from discovery — `api.kagent.dev/v1alpha3` on the kagent API v2 line,
 serves neither group stops with an error naming both. Entries
 removed from `agentlab.yaml` are **pruned** on the next run — the managed-by
 label scopes the pruning to lab-created extra ModelConfigs; the lab's own
-default model and ChatGPT login model are never pruned.
+default model and ChatGPT subscription model are never pruned.
 
 Key handling follows the Anthropic pattern: `apiKeyEnv` names a host env var
 read at deploy time, and the value lands only in the Secret
@@ -80,28 +80,22 @@ field for it), and `Ollama` requires one (its `host`) and is keyless. An
 `responses`), rendered as the ModelConfig's `openAI.apiFormat` — `responses`
 for a model a codex agent uses, since the codex runtime speaks the Responses
 API only and its compiler refuses any other OpenAI option, `tls` included;
-an `OpenAI` entry may set `credentialType: chatgptOAuth` (kagent 1.21.0 or
-newer), rendered as the ModelConfig's `openAI.credentialType`: the model runs
-on a ChatGPT subscription login instead of an API key, for codex alone, so
-the entry needs `apiFormat: responses` and takes no `apiKeyEnv` and no
-`baseUrl` (kagent calls the ChatGPT Codex backend). Its Secret
-`kagent/kagent-<name>` holds the keys `access_token`, `refresh_token` and
-`account_id` of one `codex login --device-auth` of the lab's own (the
-`tokens` of its `auth.json`), placed with the operator's secret tooling;
-agentlab never creates or reads it, renders the ModelConfig without
-`apiKeySecretKey`, labels the Secret `kagent.dev/chatgpt-login: "true"` for
-kagent's refresher, which rotates the tokens in place, and keeps it when the
-entry is pruned. While it is not placed the run goes on and says so, the
-ModelConfig waiting for it:
+an `OpenAI` entry whose `baseUrl` is the ChatGPT Codex backend
+(`https://chatgpt.com/backend-api/codex`) runs on a person's own ChatGPT
+login, for codex alone, so it needs `apiFormat: responses` and takes no
+`apiKeyEnv`: agentlab renders the ModelConfig without `apiKeySecret` and
+creates no Secret, and the chart's EgressPolicy `chatgpt` serves the login:
 
 ```yaml
     - name: chatgpt-login
       provider: OpenAI
       model: gpt-5.6-luna
+      baseUrl: https://chatgpt.com/backend-api/codex
       apiFormat: responses
-      credentialType: chatgptOAuth
 ```
 
+The 1.x field `credentialType` is gone on kagent 2.0, and agentlab.yaml with it
+is refused with that message;
 an `Ollama` entry may set `think` (`true` or
 `false`, kagent 1.0.3 or newer), rendered as the ModelConfig's
 `ollama.think`; `reasoningEffort: none` and `think: false` switch a local
