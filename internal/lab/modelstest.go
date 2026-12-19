@@ -137,7 +137,7 @@ func ModelsTest(cfg *config.Config, email string, opts ModelsTestOptions) error 
 			AutoWire  bool   `json:"autoWire"`
 		} `json:"wiring"`
 	}
-	if err := api.getJSON("get_backend", onBackend, &backend); err != nil {
+	if err := api.getJSON("get_serving_backend", onBackend, &backend); err != nil {
 		return err
 	}
 	if backend.Backend != backendName || !backend.Healthy {
@@ -173,7 +173,7 @@ func ModelsTest(cfg *config.Config, email string, opts ModelsTestOptions) error 
 	note("delete=%v, as %s offers", spec.deleteOverREST, config.BackendServerName(backendName))
 
 	step("Listing models on %s", backendName)
-	names, err := api.modelNames("list_models", backendName)
+	names, err := api.modelNames("list_downloaded_models", backendName)
 	if err != nil {
 		return err
 	}
@@ -199,11 +199,11 @@ func ModelsTest(cfg *config.Config, email string, opts ModelsTestOptions) error 
 			ID string `json:"id"`
 		} `json:"job"`
 	}
-	if err := api.getJSON("pull_model", map[string]any{modelField: model, backendField: backendName}, &pull); err != nil {
+	if err := api.getJSON("download_model", map[string]any{modelField: model, backendField: backendName}, &pull); err != nil {
 		return err
 	}
 	if pull.Job.ID == "" {
-		return fmt.Errorf("pull_model did not return a job id")
+		return fmt.Errorf("download_model did not return a job id")
 	}
 	note("job %s accepted", pull.Job.ID)
 	if err := api.waitJob(pull.Job.ID, 30*time.Minute); err != nil {
@@ -232,7 +232,7 @@ func ModelsTest(cfg *config.Config, email string, opts ModelsTestOptions) error 
 			} `json:"modelConfig"`
 			Capabilities []string `json:"capabilities"`
 		}
-		if err := api.getJSON("get_model", map[string]any{modelField: model, backendField: backendName}, &m); err != nil {
+		if err := api.getJSON("get_downloaded_model", map[string]any{modelField: model, backendField: backendName}, &m); err != nil {
 			return false
 		}
 		mcName = m.ModelConfig.Name
@@ -242,7 +242,7 @@ func ModelsTest(cfg *config.Config, email string, opts ModelsTestOptions) error 
 		return mcName != ""
 	})
 	if !found {
-		return fmt.Errorf("get_model %s never reported a wired ModelConfig (autoWire=%v)", model, backend.Wiring.AutoWire)
+		return fmt.Errorf("get_downloaded_model %s never reported a wired ModelConfig (autoWire=%v)", model, backend.Wiring.AutoWire)
 	}
 	if err := waitModelConfigAccepted(mcName); err != nil {
 		return err
@@ -336,7 +336,7 @@ func ModelsTest(cfg *config.Config, email string, opts ModelsTestOptions) error 
 	}
 	slices.Sort(mmTools)
 	note("%d tools: %s", len(mmTools), strings.Join(mmTools, ", "))
-	text, err := session.callServerTool(toolPrefix+"get_model", map[string]any{modelField: model, backendField: backendName})
+	text, err := session.callServerTool(toolPrefix+"get_downloaded_model", map[string]any{modelField: model, backendField: backendName})
 	if err != nil {
 		return err
 	}
@@ -350,11 +350,11 @@ func ModelsTest(cfg *config.Config, email string, opts ModelsTestOptions) error 
 		return err
 	}
 	unloaded := waitFor(15, 2*time.Second, func() bool {
-		loaded, err := api.modelNames("list_loaded_models", backendName)
+		loaded, err := api.modelNames("list_served_models", backendName)
 		return err == nil && !slices.ContainsFunc(loaded, func(n string) bool { return sameModel(n, model) })
 	})
 	if !unloaded {
-		return fmt.Errorf("%s still listed by list_loaded_models after unload", model)
+		return fmt.Errorf("%s still listed by list_served_models after unload", model)
 	}
 	note("not loaded any more")
 
@@ -392,7 +392,7 @@ func ModelsTest(cfg *config.Config, email string, opts ModelsTestOptions) error 
 			return fmt.Errorf("host %s at %s still has %s after the delete", server, base, model)
 		}
 		note("host %s at %s no longer has it (%d models left)", server, base, len(remaining))
-		text, err = session.callServerTool(toolPrefix+"list_models", map[string]any{backendField: backendName})
+		text, err = session.callServerTool(toolPrefix+"list_downloaded_models", map[string]any{backendField: backendName})
 		if err != nil {
 			return err
 		}
@@ -406,7 +406,7 @@ func ModelsTest(cfg *config.Config, email string, opts ModelsTestOptions) error 
 	fmt.Printf("PASS: no token -> 401 at muster; Dex token -> x_%s_* through muster as the person\n", modelManagerMCPServer)
 	fmt.Printf("PASS: %s backend: list -> pull %s (progress) -> ModelConfig %s (%s provider, backend label) Accepted -> agent turn -> unload -> %s\n",
 		backendName, model, mcName, spec.provider, teardown)
-	fmt.Printf("PASS: muster aggregates x_%s_* and calls them (get_model, list_models)\n", modelManagerMCPServer)
+	fmt.Printf("PASS: muster aggregates x_%s_* and calls them (get_downloaded_model, list_downloaded_models)\n", modelManagerMCPServer)
 	fmt.Printf("PASS: the caller's identity — job requestedBy=%s; a viewer's wire is Forbidden by the apiserver (user RBAC, not the ServiceAccount's)\n", user.Email)
 	fmt.Println("PASS: dryRun on pull, wire, unwire, load, unload, delete and cancel_job changes nothing; mode commit on pull, delete and load answers unsupported")
 	fmt.Println("PASS: a Flux-labelled ModelConfig is never written live — wire, unwire and delete answer gitops_owned, the object and the model untouched")
@@ -526,9 +526,9 @@ func proveDeleteRefused(api *modelManagerTools, session *musterSession,
 	backendName, model, mcName, endpoint, toolPrefix string) error {
 	server := config.BackendServerName(backendName)
 	step("Deleting %s — expecting the refusal (%s has no delete over its API)", model, server)
-	_, err := api.call("delete_model", map[string]any{modelField: model, backendField: backendName})
+	_, err := api.call("delete_downloaded_model", map[string]any{modelField: model, backendField: backendName})
 	if err == nil {
-		return fmt.Errorf("delete_model %s succeeded: %s cannot delete a model, so the platform must refuse instead of reporting success",
+		return fmt.Errorf("delete_downloaded_model %s succeeded: %s cannot delete a model, so the platform must refuse instead of reporting success",
 			model, server)
 	}
 	// The contract is the code, not a word anywhere in the message: unsupported
@@ -536,7 +536,7 @@ func proveDeleteRefused(api *modelManagerTools, session *musterSession,
 	// happens to mention it would pass a validation error or a transport
 	// failure while the PASS line went on claiming the refusal.
 	if code := refusalCode(err); code != "unsupported" {
-		return fmt.Errorf("delete_model %s failed with code %q, want unsupported (the platform's mapping of the driver's unsupported delete): %w",
+		return fmt.Errorf("delete_downloaded_model %s failed with code %q, want unsupported (the platform's mapping of the driver's unsupported delete): %w",
 			model, code, err)
 	}
 	note("%s", excerpt(err.Error(), 160))
@@ -586,7 +586,7 @@ func proveDeleteRefused(api *modelManagerTools, session *musterSession,
 	if !hasModel(remaining, model) {
 		return fmt.Errorf("host %s at %s lost %s to an unwire, which must only remove the ModelConfig", server, base, model)
 	}
-	text, err := session.callServerTool(toolPrefix+"list_models", map[string]any{backendField: backendName})
+	text, err := session.callServerTool(toolPrefix+"list_downloaded_models", map[string]any{backendField: backendName})
 	if err != nil {
 		return err
 	}
