@@ -20,7 +20,7 @@ require (
 	github.com/giantswarm/giantswarm-platform-manager v0.103.1
 	github.com/giantswarm/go-selfupdate v1.7.7
 	github.com/giantswarm/klaus-gateway v1.21.0
-	github.com/giantswarm/pagekit v0.3.8
+	github.com/giantswarm/pagekit v0.4.0
 	github.com/giantswarm/selfupdate-cosign v0.3.31
 	github.com/giantswarm/telemetrydeck-go v0.3.19
 	github.com/giantswarm/vm-manager v0.30.18
