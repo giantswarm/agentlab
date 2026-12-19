@@ -39,7 +39,7 @@ type llmEndpointDoc struct {
 	} `yaml:"spec"`
 }
 
-// reported is the endpoint list_loaded_models names for a model on it: the
+// reported is the endpoint list_served_models names for a model on it: the
 // external one where the document has it, else the in-cluster listener.
 func (d llmEndpointDoc) reported() string {
 	if d.Spec.ExternalEndpoint != "" {

@@ -13,7 +13,7 @@ import (
 // keeps the tool's wording.
 func TestPortalMusterCallModelManager(t *testing.T) {
 	fp := newFakePortal(t)
-	listBackends := modelManagerToolPrefix + "list_backends"
+	listBackends := modelManagerToolPrefix + "list_serving_backends"
 	wire := modelManagerToolPrefix + "wire_model"
 	fp.tools[listBackends] = func(map[string]any) (string, bool) {
 		return `{"backends":[{"backend":"ollama"},{"backend":"kserve"}]}`, false
@@ -118,14 +118,14 @@ func TestLoggedFor(t *testing.T) {
 
 // TestWriteTools: both tools named in full, the model left as found.
 func TestWriteTools(t *testing.T) {
-	load, unload := modelManagerToolPrefix+"load_model", modelManagerToolPrefix+"unload_model"
+	load, unload := modelManagerToolPrefix+"serve_model", modelManagerToolPrefix+"stop_serving_model"
 	if got := writeTools(false); !reflect.DeepEqual(got, []string{load, unload}) {
 		t.Errorf("unloaded: %v", got)
 	}
 	if got := writeTools(true); !reflect.DeepEqual(got, []string{unload, load}) {
 		t.Errorf("loaded: %v", got)
 	}
-	if got := strings.Join(writeTools(false), " + "); got != "x_model-manager_load_model + x_model-manager_unload_model" {
+	if got := strings.Join(writeTools(false), " + "); got != "x_model-manager_serve_model + x_model-manager_stop_serving_model" {
 		t.Errorf("verdict wording: %q", got)
 	}
 }
