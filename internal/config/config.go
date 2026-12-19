@@ -89,6 +89,10 @@ const (
 	BackstageClientID         = "backstage"
 	BackstageClientSecret     = "backstage-lab-secret"      // #nosec G101 -- static throwaway lab credential, by design
 	AgentPlatformClientSecret = "agent-platform-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
+	// skill-manager signs people in at Dex as its own client, the one the
+	// agent-platform chart names (skill-manager.oauth.authorizationServer.openIDProvider).
+	SkillManagerClientID     = "skill-manager"
+	SkillManagerClientSecret = "skill-manager-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
 	// An audience-only client: Giant Swarm apiservers trust its id, and it
 	// trusts agent-platform to request its audience. It never runs a flow.
 	DexK8sAuthenticatorClientID = "dex-k8s-authenticator"
@@ -317,7 +321,7 @@ var codingChartFloor = semver.MustParse("4.110.0")
 // chatgptSubscriptionChartFloor is the first agent-platform release that
 // wires a person's own ChatGPT login (muster's provider App chatgpt and
 // kagent's installation provider chatgpt) for a ModelConfig with
-// credentialType chatgptOAuth and no apiKeySecret.
+// a keyless OpenAI model on the ChatGPT Codex backend.
 var chatgptSubscriptionChartFloor = semver.MustParse("4.164.0-0")
 
 // refusalNoticesChartFloor is the first agent-platform release that runs
@@ -752,8 +756,8 @@ type Platform struct {
 	// coding-test` is the proof.
 	Coding Coding `yaml:"coding"`
 	// A person's own ChatGPT subscription as a codex model: the ModelConfig
-	// ChatGPTSubscriptionModelConfig with credentialType chatgptOAuth and no
-	// apiKeySecret, beside which the chart derives muster's provider App
+	// ChatGPTSubscriptionModelConfig, a keyless OpenAI model on the ChatGPT Codex
+	// backend, beside which the chart derives muster's provider App
 	// chatgpt (OpenAI's device-code sign-in) and kagent's installation
 	// provider chatgpt; muster's token encryption on. Off by default;
 	// --chatgpt-subscription turns it on; needs the codex coding Harness and
@@ -1552,13 +1556,6 @@ type ExtraModel struct {
 	// agent uses (the codex runtime speaks the Responses API only);
 	// `chatCompletions` is the CRD's default.
 	APIFormat string `yaml:"apiFormat,omitempty"`
-	// OpenAI provider only: the ModelConfig's openAI.credentialType.
-	// `chatgptOAuth` runs the model on a ChatGPT subscription login instead
-	// of an API key: the Secret kagent-<name> holds ChatGPTLoginKeys of a
-	// `codex login --device-auth`, placed by the operator's secret tooling,
-	// never by agentlab. It serves codex only, so it needs apiFormat
-	// responses.
-	CredentialType string `yaml:"credentialType,omitempty"`
 	// Ollama provider only: the ModelConfig's ollama.think, sent as the chat
 	// request's think field. false switches a thinking model's reasoning off
 	// on kagent's native Ollama provider (docs/models.md "Agent proofs without
@@ -1602,47 +1599,33 @@ var APIFormats = []string{"chatCompletions", APIFormatResponses}
 // APIFormatResponses is openAI.apiFormat for the Responses API.
 const APIFormatResponses = "responses"
 
-// CredentialTypes is the ModelConfig CRD's enum for openAI.credentialType.
-var CredentialTypes = []string{"apiKey", CredentialTypeChatGPT}
+// ChatGPTCodexBaseURL is the openAI.baseUrl of a keyless model on a person's
+// own ChatGPT login: the ChatGPT Codex backend, which the chart's EgressPolicy
+// chatgpt serves the login to.
+const ChatGPTCodexBaseURL = "https://chatgpt.com/backend-api/codex"
 
-// CredentialTypeChatGPT is openAI.credentialType for a ChatGPT subscription
-// login.
-const CredentialTypeChatGPT = "chatgptOAuth" // #nosec G101 -- the CRD's enum value, no credential
-
-// ChatGPTLoginLabel opts a login Secret in to kagent's refresher, which
-// rotates its tokens in place; kagent refuses a login Secret without it.
-const ChatGPTLoginLabel = "kagent.dev/chatgpt-login"
-
-// ChatGPTLoginLabelValue is ChatGPTLoginLabel's opt-in value.
-const ChatGPTLoginLabelValue = "true"
-
-// ChatGPTLoginKeys are the keys of a ChatGPT login's Secret.
-var ChatGPTLoginKeys = []string{"access_token", "refresh_token", "account_id"}
-
-// IsChatGPTLoginSecret reports whether a Secret's labels opt it in to
-// kagent's login refresher.
-func IsChatGPTLoginSecret(labels map[string]string) bool {
-	return labels[ChatGPTLoginLabel] == ChatGPTLoginLabelValue
+// OnChatGPTLogin reports whether the model is an OpenAI model on the ChatGPT
+// Codex backend, which serves a person's own ChatGPT login and takes no API
+// key.
+func (m ExtraModel) OnChatGPTLogin() bool {
+	return m.Provider == ProviderOpenAI && m.BaseURL == ChatGPTCodexBaseURL
 }
-
-// ChatGPTLogin reports whether the model runs on a ChatGPT login.
-func (m ExtraModel) ChatGPTLogin() bool { return m.CredentialType == CredentialTypeChatGPT }
 
 // SecretName is the Kubernetes Secret (in ns kagent) holding this model's key.
 func (m ExtraModel) SecretName() string { return "kagent-" + m.Name }
 
 // SecretKey is the key inside the Secret — the provider's canonical env var
 // name. Empty for keyless providers (no Secret attached at all) and for a
-// ChatGPT login, whose Secret holds ChatGPTLoginKeys.
+// model on the ChatGPT Codex backend.
 func (m ExtraModel) SecretKey() string {
-	if m.ChatGPTLogin() {
+	if m.OnChatGPTLogin() {
 		return ""
 	}
 	return ModelProviders[m.Provider]
 }
 
 // NeedsSecret reports whether this model's ModelConfig references a Secret.
-func (m ExtraModel) NeedsSecret() bool { return m.ChatGPTLogin() || m.SecretKey() != "" }
+func (m ExtraModel) NeedsSecret() bool { return m.SecretKey() != "" }
 
 // PlatformTLS is an externally provisioned certificate for the edge; see
 // Platform.TLS.
@@ -2083,6 +2066,8 @@ func decodeStrict(raw []byte, cfg *Config) error {
 			return fmt.Errorf("%s names no clusterName, the lab it belongs to: add `clusterName: <the lab's name>` (`agentlab list` shows the labs on this machine)", File)
 		}
 		return nil
+	case strings.Contains(err.Error(), "field credentialType not found in type config.ExtraModel"):
+		return fmt.Errorf("%s: platform.extraModels[].credentialType is gone on kagent 2.0; a model on a person's ChatGPT login is an OpenAI model with `baseUrl: %s` and no apiKeyEnv", File, ChatGPTCodexBaseURL)
 	case strings.Contains(err.Error(), "not found in type"):
 		return fmt.Errorf("%s names a field this agentlab release (%s) does not know (%w) — %s, and this run would drop the field on its next write; %s, or remove the field", File, project.Version(), err, writerOf(raw), updateHint(writtenBy(raw)))
 	default:
@@ -2295,23 +2280,8 @@ func (m ExtraModel) Validate() error {
 			return fmt.Errorf("%s: unknown apiFormat %q (one of %s)", m.Name, m.APIFormat, strings.Join(APIFormats, ", "))
 		}
 	}
-	if m.CredentialType != "" {
-		if m.Provider != ProviderOpenAI {
-			return fmt.Errorf("%s: credentialType applies to the OpenAI provider only (the ModelConfig's openAI.credentialType)", m.Name)
-		}
-		if !slices.Contains(CredentialTypes, m.CredentialType) {
-			return fmt.Errorf("%s: unknown credentialType %q (one of %s)", m.Name, m.CredentialType, strings.Join(CredentialTypes, ", "))
-		}
-	}
-	if m.ChatGPTLogin() {
-		switch {
-		case m.APIFormat != APIFormatResponses:
-			return fmt.Errorf("%s: a ChatGPT login serves codex only, which needs apiFormat %s", m.Name, APIFormatResponses)
-		case m.APIKeyEnv != "":
-			return fmt.Errorf("%s: a ChatGPT login takes no apiKeyEnv (its Secret %s is placed by the operator's secret tooling)", m.Name, m.SecretName())
-		case m.BaseURL != "":
-			return fmt.Errorf("%s: a ChatGPT login takes no baseUrl (kagent calls the ChatGPT Codex backend)", m.Name)
-		}
+	if m.OnChatGPTLogin() && m.APIKeyEnv != "" {
+		return fmt.Errorf("%s: a model on the ChatGPT Codex backend takes no apiKeyEnv (it runs on the person's own ChatGPT login)", m.Name)
 	}
 	return nil
 }

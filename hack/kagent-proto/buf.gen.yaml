@@ -1,4 +1,4 @@
-# Generates the kagent.api.v1alpha1 Go client stubs into internal/kagent/gen.
+# Generates the kagent.api.v1 and substrate.ateapi.v1 Go client stubs into internal/kagent/gen.
 # Run through `make generate-kagent` from the repository root.
 version: v2
 clean: true

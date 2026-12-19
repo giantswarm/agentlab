@@ -28,7 +28,7 @@ import (
 // AgentTemplate named after the release — annotated
 // ui.giantswarm.io/display-name and ui.giantswarm.io/icon-url — one Agent of
 // the same name pairing it with the Harness `agent.harness` names
-// (spec.templateRef, spec.harnessRef) and, unless the toolset is exactly
+// (spec.template.ref, spec.harnessRef) and, unless the toolset is exactly
 // [preset:none], one RemoteMCPServer named after the agent that points at
 // muster and carries the toolset as the X-Muster-Toolset header; the
 // template binds it as its tools. The HelmRelease's `values.toolset` is the
@@ -153,6 +153,12 @@ type agentSpec struct {
 	// decision. The direct writer only — agent-manager's create_agent has no
 	// such argument.
 	RequireApproval bool
+	// MusterAudience is the audience the agent asks kagent for its Actor's
+	// JWT with (the chart's muster.actorJwt.audiences): the egress gateway
+	// adds that JWT to the agent's calls to muster. The direct writer fills
+	// it from agent-manager's --muster-resource-identifier, the value
+	// agent-manager composes into the agents it writes; "" renders none.
+	MusterAudience string
 	// Egress is the HTTP(S) origins the agent reaches beyond its compiled
 	// destinations (agent.egress, the Agent's spec.egress); nil declares
 	// none.
@@ -377,6 +383,11 @@ func (helmReleaseWriter) createAgent(spec agentSpec) (*agentWritten, error) {
 			return nil, fmt.Errorf("agent %s: skill %s names no commit; the chart takes pinned skills only (agent-manager resolves a ref)", spec.Name, skill.Name)
 		}
 	}
+	audience, err := agentManagerMusterResourceIdentifier()
+	if err != nil {
+		return nil, err
+	}
+	spec.MusterAudience = audience
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	written := &agentWritten{HelmRelease: true}
@@ -564,8 +575,8 @@ spec:
 `, fluxHelmReleaseAPIVersion, spec.Name, kagentNamespace, managedByLabel, managedByAgentlabValue, helmReleaseInterval, kagentFluxServiceAccount, agentChartOCIRepository, kagentNamespace, values)
 }
 
-// agentValues is the chart 1.x values of a spec: only what is set, plus the
-// Harness the template is placed on.
+// agentValues is the agent chart values of a spec: only what is set, plus the
+// Harness the template is placed on and the kagent line.
 func agentValues(spec agentSpec) map[string]any {
 	agent := map[string]any{nameKey: spec.Name, "harness": spec.harnessValue()}
 	if len(spec.Egress) > 0 {
@@ -578,12 +589,21 @@ func agentValues(spec agentSpec) map[string]any {
 			agent[key] = value
 		}
 	}
-	values := map[string]any{"agent": agent, modelConfigKey: map[string]any{nameKey: spec.ModelConfig}}
+	// The lab runs kagent 2: the agent chart renders its Agent (agent chart
+	// 2.8.0 or later, kagent.version).
+	values := map[string]any{"agent": agent, modelConfigKey: map[string]any{nameKey: spec.ModelConfig}, "kagent": map[string]any{"version": "2"}}
 	if spec.Toolset != nil {
 		values[toolsetKey] = spec.Toolset
 	}
+	muster := map[string]any{}
 	if spec.RequireApproval {
-		values[componentMuster] = map[string]any{requireApprovalKey: true}
+		muster[requireApprovalKey] = true
+	}
+	if spec.MusterAudience != "" {
+		muster["actorJwt"] = map[string]any{"audiences": []string{spec.MusterAudience}}
+	}
+	if len(muster) > 0 {
+		values[componentMuster] = muster
 	}
 	if len(spec.Skills) > 0 {
 		skills := make([]agentSkill, len(spec.Skills))

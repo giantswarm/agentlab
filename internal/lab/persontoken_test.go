@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // fakeSignIn is a person's sign-in whose tokens live for lifetime on a
@@ -206,7 +206,7 @@ func TestKagentRenewingBearerAcrossExpiry(t *testing.T) {
 	person := f.token()
 	k := newFakeKagent()
 	for _, id := range []string{"s-run", "s-left"} {
-		k.sessions[id] = &apiv1alpha1.Session{Id: id}
+		k.sessions[id] = &apiv1.Session{Id: id}
 	}
 	api := k.serve(t, "", renewingBearer(person.idToken)...)
 	bearer := func() string {

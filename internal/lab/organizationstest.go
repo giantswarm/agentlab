@@ -22,7 +22,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -344,11 +344,17 @@ func (p *organizationsProof) run() error {
 			return err
 		}
 		note("Ready in %s", boot.Round(time.Second))
+		if i == 0 {
+			agent := &apiv1.ResourceReference{Namespace: ns, Name: organizationsTestAgent}
+			if err := p.precheckNewSession(agent); err != nil {
+				return err
+			}
+		}
 		if p.opts.Part == organizationCleanupPart {
 			continue
 		}
 		since := time.Now()
-		reply, session, err := agentSessionTurnOf(p.cfg, p.names[i], &apiv1alpha1.ResourceReference{Namespace: ns, Name: organizationsTestAgent}, p.tokens[i], organizationsTestPrompt)
+		reply, session, err := agentSessionTurnOf(p.cfg, p.names[i], &apiv1.ResourceReference{Namespace: ns, Name: organizationsTestAgent}, p.tokens[i], organizationsTestPrompt)
 		if session != "" {
 			p.sessions[i] = append(p.sessions[i], session)
 		}
@@ -424,8 +430,7 @@ func (p *organizationsProof) add(v organizationVerdict) {
 }
 
 // preconditions checks what the proof stands on beside the Organization kind
-// (checkOrganizationKindServed, before every part): the organizations' roles,
-// and the kagent authorizer judging people as the API server does.
+// (checkOrganizationKindServed, before every part): the organizations' roles.
 func (p *organizationsProof) preconditions() error {
 	step("The organizations' roles (agentPlatformOrganizations on the installed chart)")
 	for _, role := range []string{organizationEditorRole, organizationUserRole, organizationAdminRole} {
@@ -433,15 +438,6 @@ func (p *organizationsProof) preconditions() error {
 			return err
 		}
 	}
-	step("The kagent controller's RBAC authorizer (ConfigMap %s/%s)", kagentNamespace, kagentControllerConfigMap)
-	authz, err := readControllerAuthorization()
-	if err != nil {
-		return err
-	}
-	if problem := authz.problem(); problem != "" {
-		return errors.New(problem)
-	}
-	note("mode %s, groups from claim %q, user prefix %q, group prefix %q", authz.mode, authz.groupsClaim, authz.usernamePrefix, authz.groupsPrefix)
 	return nil
 }
 
@@ -480,6 +476,19 @@ func (p *organizationsProof) setUp() error {
 		}
 		note("%s runs in namespace %s", name, ns)
 	}
+	if err := p.signInMembers(); err != nil {
+		return err
+	}
+	adminToken, err := passwordGrant(p.cfg, config.AgentPlatformClientID, config.AgentPlatformClientSecret, p.admin.Email, p.admin.Password, musterLoginScopes)
+	if err != nil {
+		return err
+	}
+	p.adminToken = adminToken
+	p.adminAPI, err = dialKagentAPI(p.cfg, adminToken)
+	return err
+}
+
+func (p *organizationsProof) signInMembers() error {
 	for i, m := range p.members {
 		step("Logging in to Dex as %s", m.Email)
 		token, err := passwordGrant(p.cfg, config.AgentPlatformClientID, config.AgentPlatformClientSecret, m.Email, m.Password, musterLoginScopes)
@@ -491,13 +500,7 @@ func (p *organizationsProof) setUp() error {
 			return err
 		}
 	}
-	adminToken, err := passwordGrant(p.cfg, config.AgentPlatformClientID, config.AgentPlatformClientSecret, p.admin.Email, p.admin.Password, musterLoginScopes)
-	if err != nil {
-		return err
-	}
-	p.adminToken = adminToken
-	p.adminAPI, err = dialKagentAPI(p.cfg, adminToken)
-	return err
+	return nil
 }
 
 // organizationsTestMembers are the two members, one per organization: the
@@ -1009,7 +1012,7 @@ func (p *organizationsProof) egressChecks() []organizationCheck {
 		run: func() (string, error) {
 			targets := []string{DefaultEgressOrigin + "/", "https://" + kubernetesAPIHost + "/version", "https://" + ateAPIHost + "/"}
 			started := time.Now()
-			reply, session, err := agentSessionTurnOf(p.cfg, p.names[0], &apiv1alpha1.ResourceReference{Namespace: a, Name: organizationsTestAgent}, p.tokens[0], inClusterProbePrompt(targets))
+			reply, session, err := agentSessionTurnOf(p.cfg, p.names[0], &apiv1.ResourceReference{Namespace: a, Name: organizationsTestAgent}, p.tokens[0], inClusterProbePrompt(targets))
 			if session != "" {
 				p.sessions[0] = append(p.sessions[0], session)
 			}

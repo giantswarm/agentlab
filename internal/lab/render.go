@@ -46,7 +46,8 @@ type tmplData struct {
 	KubernetesClientSecret,
 	AgentPlatformClientID,
 	AgentPlatformClientSecret string
-	BackstageClientID, BackstageClientSecret string
+	BackstageClientID, BackstageClientSecret       string
+	SkillManagerClientID, SkillManagerClientSecret string
 	// ModelManagerEnabled mirrors cfg.ModelManagerEnabled(); Backends is
 	// platform.modelManager.backends (the first is model-manager's default
 	// backend) and Endpoints the URL model-manager dials for each of them
@@ -85,6 +86,8 @@ type tmplData struct {
 	// ModelConfigAPIVersion is the ModelConfig apiVersion the lab serves
 	// (modelConfigGVR), e.g. api.kagent.dev/v1alpha3.
 	ModelConfigAPIVersion string
+	// ChatGPTCodexBaseURL is config.ChatGPTCodexBaseURL, for the templates.
+	ChatGPTCodexBaseURL string
 	// The per-server OAuth sign-in fixture (oauthfixture.go): the MCPServer
 	// name the proofs sign in to and the protected endpoint it points at.
 	OAuthFixtureServer string
@@ -437,6 +440,9 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		AgentPlatformClientSecret:    config.AgentPlatformClientSecret,
 		BackstageClientID:            config.BackstageClientID,
 		BackstageClientSecret:        config.BackstageClientSecret,
+		SkillManagerClientID:         config.SkillManagerClientID,
+		SkillManagerClientSecret:     config.SkillManagerClientSecret,
+		ChatGPTCodexBaseURL:          config.ChatGPTCodexBaseURL,
 	}, nil
 }
 

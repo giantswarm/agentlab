@@ -344,7 +344,20 @@ type portalInstance struct {
 	Agent     struct {
 		Namespace string `json:"namespace"`
 		Name      string `json:"name"`
+		Ref       *struct {
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+		} `json:"ref"`
 	} `json:"agent"`
+}
+
+// agent is the agent the session is bound to: kagent 2 names it under
+// agent.ref, kagent 1.x flat on agent.
+func (i portalInstance) agent() portalAgentRef {
+	if r := i.Agent.Ref; r != nil {
+		return portalAgentRef{Namespace: r.Namespace, Name: r.Name}
+	}
+	return portalAgentRef{Namespace: i.Agent.Namespace, Name: i.Agent.Name}
 }
 
 // portalAgentRef names the agent a session or a message is for, the way the
@@ -720,8 +733,8 @@ func proveChat(primary *portalSession, others []*portalSession, agent portalAgen
 	if instance.Creator != email {
 		return nil, fmt.Errorf("the instance's creator is %q, not the person %s", instance.Creator, email)
 	}
-	if instance.Agent.Name != agent.Name || instance.Agent.Namespace != agent.Namespace {
-		return nil, fmt.Errorf("the instance binds %s/%s, not %s/%s", instance.Agent.Namespace, instance.Agent.Name, agent.Namespace, agent.Name)
+	if bound := instance.agent(); bound != agent {
+		return nil, fmt.Errorf("the instance binds %s/%s, not %s/%s", bound.Namespace, bound.Name, agent.Namespace, agent.Name)
 	}
 	logLine, err := agentManagerStarted(sessionID, time.Since(started))
 	if err != nil {

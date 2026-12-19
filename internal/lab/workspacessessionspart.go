@@ -18,7 +18,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // `agentlab workspaces-test --part sessions [--provider github|gitlab]
@@ -413,7 +414,7 @@ func startAgentSession(ms *musterSession, agent, grant string, toolchains ...str
 // started for it. An organization's agent is named by its organization's
 // name, never its namespace, and the answer must name that organization;
 // with organization "" the Agent is in ref's namespace of the installation.
-func startAgentSessionOf(ms *musterSession, organization string, ref *apiv1alpha1.ResourceReference, requestID, grant string, toolchains ...string) (string, error) {
+func startAgentSessionOf(ms *musterSession, organization string, ref *apiv1.ResourceReference, requestID, grant string, toolchains ...string) (string, error) {
 	agent := ref.GetName()
 	args := map[string]any{nameKey: agent, namespaceKey: ref.GetNamespace(), startSessionRequestIDArg: requestID}
 	if organization != "" {
@@ -446,18 +447,65 @@ func startAgentSessionOf(ms *musterSession, organization string, ref *apiv1alpha
 // startBoundSession starts a Session of the Agent without a workspace the
 // way Slack and the portal do: through agent-manager's start_session as the
 // person ms signs in as, which binds the Session's actor to them in muster.
-// It returns the Session once it is ready, and refuses one that lists no
-// provider verifying the actor's JWT: its runtime would then reach muster as
-// nobody.
-func startBoundSession(ctx context.Context, ms *musterSession, api *kagentAPI, sessions *sessionSet, agent string) (*apiv1alpha1.Session, error) {
+// It returns the Session once it is ready, and refuses one whose actor's
+// egress policy carries its actor JWT to no destination: its runtime would
+// then reach muster as nobody.
+func startBoundSession(ctx context.Context, ms *musterSession, api *kagentAPI, sessions *sessionSet, agent string) (*apiv1.Session, error) {
 	session, err := startSessionOf(ctx, ms, api, sessions, "", agentRef(agent), uuid.NewString())
 	if err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(session.GetProviders(), func(p *apiv1alpha1.SessionProvider) bool { return p.GetAudience() != "" }) {
-		return nil, fmt.Errorf("start_session started Session %s of %s with no provider that verifies the actor's JWT (providers %v): agent-manager did not bind it", session.GetId(), agent, session.GetProviders())
+	hosts, err := sessionActorJWTHostsFn(ctx, session)
+	if err != nil {
+		return nil, fmt.Errorf("start_session started Session %s of %s: %w", session.GetId(), agent, err)
+	}
+	if len(hosts) == 0 {
+		return nil, fmt.Errorf("start_session started Session %s of %s whose actor's egress policy carries the actor's JWT to no host: the Agent binds no RemoteMCPServer with actorJwt", session.GetId(), agent)
 	}
 	return session, nil
+}
+
+// sessionActorJWTHostsFn is sessionActorJWTHosts; the tests read a policy of
+// their own.
+var sessionActorJWTHostsFn = sessionActorJWTHosts
+
+// sessionActorJWTHosts reads the egress policy of the Session's actor through
+// ate-api and returns the hosts it carries the actor's JWT to (actorJWTHosts).
+func sessionActorJWTHosts(ctx context.Context, session *apiv1.Session) ([]string, error) {
+	ref, err := sessionActor(session)
+	if err != nil {
+		return nil, err
+	}
+	ate, err := dialAteAPI(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer ate.Close()
+	policy, err := ate.GetActorEgressPolicy(ctx, &ateapi.GetActorEgressPolicyRequest{Actor: ref, Name: actorEgressPolicyName})
+	if err != nil {
+		return nil, fmt.Errorf("reading the egress policy of actor %s/%s: %w", ref.GetAtespace(), ref.GetName(), err)
+	}
+	return actorJWTHosts(policy), nil
+}
+
+// actorJWTHosts are the hosts of the policy's HTTP rules that replace a
+// header with the actor's JWT, sorted: where kagent compiled a
+// RemoteMCPServer with actorJwt.
+func actorJWTHosts(policy *ateapi.EgressPolicy) []string {
+	var hosts []string
+	for _, rule := range policy.GetRules() {
+		http := rule.GetHttp()
+		if !slices.ContainsFunc(http.GetEffects().GetReplaceHeaders(), func(h *ateapi.CredentialHeader) bool { return h.GetActorJwt() != nil }) {
+			continue
+		}
+		for _, host := range http.GetHostnames() {
+			if !slices.Contains(hosts, host) {
+				hosts = append(hosts, host)
+			}
+		}
+	}
+	slices.Sort(hosts)
+	return hosts
 }
 
 // startSessionOf starts a Session of the Agent through agent-manager's
@@ -468,7 +516,7 @@ func startBoundSession(ctx context.Context, ms *musterSession, api *kagentAPI, s
 // trusts the actor JWT, agent-manager binds the Session's actor to the
 // person; a Session created straight at the kagent controller is never
 // bound, and its runtime reaches muster with no credential.
-func startSessionOf(ctx context.Context, ms *musterSession, api *kagentAPI, sessions *sessionSet, organization string, agent *apiv1alpha1.ResourceReference, requestID string) (*apiv1alpha1.Session, error) {
+func startSessionOf(ctx context.Context, ms *musterSession, api *kagentAPI, sessions *sessionSet, organization string, agent *apiv1.ResourceReference, requestID string) (*apiv1.Session, error) {
 	id, err := startAgentSessionOf(ms, organization, agent, requestID, "")
 	if err != nil {
 		return nil, err
@@ -706,7 +754,7 @@ const sessionsEmptyCommand = `echo "` + probeMarker + ` pwd=$(pwd)"; ` +
 // probeTurn runs the command as a turn on the Session, once more with a
 // follow-up when the model relays no pwd line, and returns what it relayed
 // and the first turn.
-func (sp *sessionsProof) probeTurn(ctx context.Context, session *apiv1alpha1.Session, command string) (sessionsTurnValues, *turn, error) {
+func (sp *sessionsProof) probeTurn(ctx context.Context, session *apiv1.Session, command string) (sessionsTurnValues, *turn, error) {
 	var v sessionsTurnValues
 	first, _, err := probeTurnWith(ctx, sp.api, session, command, "", sessionsProbePurpose, func(reply string) (err error) {
 		v, err = parseSessionsTurn(reply)
@@ -719,7 +767,7 @@ func (sp *sessionsProof) probeTurn(ctx context.Context, session *apiv1alpha1.Ses
 // follow-up that says what it does (purpose) when parse refuses the turn
 // (parseProbeTurn), and returns the first turn and when it was sent; parse
 // keeps what it read.
-func probeTurnWith(ctx context.Context, api *kagentAPI, session *apiv1alpha1.Session, command, explain, purpose string, parse func(reply string) error) (*turn, time.Time, error) {
+func probeTurnWith(ctx context.Context, api *kagentAPI, session *apiv1.Session, command, explain, purpose string, parse func(reply string) error) (*turn, time.Time, error) {
 	prompt := "Run this exact command once with your Bash tool, then reply with every output line that starts with " + probeMarker + ", verbatim and nothing else:\n\n" + command
 	if explain != "" {
 		prompt += "\n\n" + explain
@@ -1115,21 +1163,22 @@ func (sp *sessionsProof) noWorkspace() error {
 	return nil
 }
 
-// cleanupCycle suspends the Sessions, waits out the window, requests a
-// cycle, checks every directory went and the condition, then resumes one
-// Session per Harness in a fresh directory.
+// cleanupCycle waits for kagent's idle settlement to suspend the Sessions'
+// actors, waits out the window, requests a cycle, checks every directory
+// went and the condition, then has a turn resume one Session per Harness in a
+// fresh directory.
 func (sp *sessionsProof) cleanupCycle() error {
 	s := sp.sp
 	runs := slices.DeleteFunc(slices.Clone(sp.report.Sessions), func(r *sessionRun) bool { return r.Deleted })
 	ctx, cancel := context.WithTimeout(context.Background(), sp.timeout+sp.window+sessionsWindowMargin)
 	defer cancel()
 	for _, r := range runs {
-		if _, err := sp.api.suspendSession(ctx, r.ID); err != nil {
+		if _, err := sp.api.awaitIdleSuspended(ctx, r.ID); err != nil {
 			return err
 		}
 	}
 	lastTurn := time.Now()
-	note("%d Sessions suspended; waiting %s for the cleanup window to pass since their last turn", len(runs), (sp.window + sessionsWindowMargin).Round(time.Second))
+	note("%d Sessions' actors idle-suspended; waiting %s for the cleanup window to pass since their last turn", len(runs), (sp.window + sessionsWindowMargin).Round(time.Second))
 	time.Sleep(time.Until(lastTurn.Add(sp.window + sessionsWindowMargin)))
 	prev, err := s.get(sessionsWorkspace)
 	if err != nil {
@@ -1172,9 +1221,6 @@ func (sp *sessionsProof) cleanupCycle() error {
 			continue
 		}
 		r := runs[i]
-		if _, err := sp.api.resumeSession(ctx, r.ID); err != nil {
-			return err
-		}
 		ks, err := sp.api.getSession(ctx, r.ID)
 		if err != nil {
 			return err

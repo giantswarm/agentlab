@@ -88,7 +88,7 @@ func TestKlausGatewayFixtures(t *testing.T) {
 	if admittedAgent.GetKind() != kindAgent || admittedAgent.GetName() != klausGatewayTestAgent || admittedAgent.GetAPIVersion() != kagentAPIVersion {
 		t.Errorf("admitted Agent = %s %s %s", admittedAgent.GetAPIVersion(), admittedAgent.GetKind(), admittedAgent.GetName())
 	}
-	if nestedString(admittedAgent.Object, "spec", "templateRef", "name") != klausGatewayTestAgent || nestedString(admittedAgent.Object, "spec", "harnessRef", "name") != testOtherHarness {
+	if nestedString(admittedAgent.Object, crSpec, agentTemplateKey, templateRefKey, nameKey) != klausGatewayTestAgent || nestedString(admittedAgent.Object, "spec", "harnessRef", "name") != testOtherHarness {
 		t.Errorf("admitted Agent spec = %v", admittedAgent.Object["spec"])
 	}
 	if got := admittedAgent.GetAnnotations(); got["ui.giantswarm.io/display-name"] != klausGatewayTestDisplay || got["ui.giantswarm.io/icon-url"] != klausGatewayTestIcon || admittedAgent.GetLabels()[managedByLabel] != managedByAgentlabValue {

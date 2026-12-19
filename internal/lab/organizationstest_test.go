@@ -564,35 +564,6 @@ func TestOrganizationsTestMembers(t *testing.T) {
 	}
 }
 
-// The authorizer check passes only on the lab's shape and otherwise names
-// the missing piece: the red verdict of a lab without the authorizer.
-func TestControllerAuthorizationProblem(t *testing.T) {
-	lab := map[string]string{
-		authorizationModeKey:           authorizationModeKubernetes,
-		authorizationGroupsClaimKey:    tenantsTestGroupsClaim,
-		authorizationUsernamePrefixKey: apiserverUserPrefix,
-		authorizationGroupsPrefixKey:   apiserverUserPrefix,
-	}
-	if p := controllerAuthorizationFrom(lab).problem(); p != "" {
-		t.Errorf("the lab's shape: %s", p)
-	}
-	for name, tc := range map[string]struct {
-		key, value, want string
-	}{
-		"no authorizer (kagent before 1.19)": {authorizationModeKey, "", `authorization mode "noop"`},
-		"noop":                               {authorizationModeKey, "noop", "kagent.controller.authorization.mode kubernetes"},
-		"no groups claim":                    {authorizationGroupsClaimKey, "", "reads the groups from claim"},
-		"the fleet's empty group prefix":     {authorizationGroupsPrefixKey, "", "groupsPrefix"},
-		"the fleet's empty user prefix":      {authorizationUsernamePrefixKey, "", "usernamePrefix"},
-	} {
-		data := maps.Clone(lab)
-		data[tc.key] = tc.value
-		if p := controllerAuthorizationFrom(data).problem(); !strings.Contains(p, tc.want) {
-			t.Errorf("%s: %q, want it to name %q", name, p, tc.want)
-		}
-	}
-}
-
 // A Slack roster passes when it lists the member's organization's agent,
 // its row naming the organization by its name (klaus-gateway reads it from
 // the namespace's label through the API server), and nothing of another

@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // The ChatGPT subscription proof: codex on a person's own ChatGPT login
@@ -24,7 +24,7 @@ import (
 // Session's actor (egressrecord.go), never from a reply.
 //
 //  1. The values: the ModelConfig ChatGPTSubscriptionModelConfig Accepted,
-//     chatgptOAuth without apiKeySecret and no login Secret of its own;
+//     on the ChatGPT Codex backend without apiKeySecret and no login Secret of its own;
 //     muster lists the provider App chatgpt for the person.
 //  2. The connection: the admin holds the App's grant. --connect starts the
 //     device-code sign-in first and prints the code and OpenAI's page, which
@@ -162,7 +162,7 @@ func openChatGPTPerson(cfg *config.Config, user *config.User) (*chatgptPerson, e
 }
 
 func (p *chatgptProof) run() error {
-	p.stages.begin("values", "The ModelConfig %s: chatgptOAuth without apiKeySecret, Accepted, no login Secret; muster lists the provider App %s", config.ChatGPTSubscriptionModelConfig, chatgptProviderApp)
+	p.stages.begin("values", "The ModelConfig %s: on the ChatGPT Codex backend without apiKeySecret, Accepted, no login Secret; muster lists the provider App %s", config.ChatGPTSubscriptionModelConfig, chatgptProviderApp)
 	if err := p.proveValues(); err != nil {
 		return err
 	}
@@ -240,16 +240,15 @@ func (p *chatgptProof) proveValues() error {
 	if err != nil {
 		return err
 	}
-	note("ModelConfig %s: %s, chatgptOAuth, no apiKeySecret, Accepted; no Secret %s; muster's App %s reads %s for %s", config.ChatGPTSubscriptionModelConfig, name, secret, chatgptProviderApp, status.Status, p.admin.user.Email)
+	note("ModelConfig %s: %s, the Codex backend, no apiKeySecret, Accepted; no Secret %s; muster's App %s reads %s for %s", config.ChatGPTSubscriptionModelConfig, name, secret, chatgptProviderApp, status.Status, p.admin.user.Email)
 	return nil
 }
 
 // judgeChatGPTModel is the verdict on the ChatGPT login's ModelConfig: what is wrong
 // with it, "" for a person's own login that kagent accepted.
 func judgeChatGPTModel(model *unstructured.Unstructured) string {
-	credential, _, _ := unstructured.NestedString(model.Object, crSpec, "openAI", "credentialType")
-	if credential != config.CredentialTypeChatGPT {
-		return fmt.Sprintf("spec.openAI.credentialType %q, want %s", credential, config.CredentialTypeChatGPT)
+	if base, _, _ := unstructured.NestedString(model.Object, crSpec, "openAI", "baseUrl"); base != config.ChatGPTCodexBaseURL {
+		return fmt.Sprintf("spec.openAI.baseUrl %q, want %s", base, config.ChatGPTCodexBaseURL)
 	}
 	if secret, _, _ := unstructured.NestedString(model.Object, crSpec, "apiKeySecret"); secret != "" {
 		return fmt.Sprintf("spec.apiKeySecret %q: the installation's login, not the person's own", secret)
@@ -424,7 +423,7 @@ func (p *chatgptProof) startTurn(cp *chatgptPerson, agent, message string) (*cha
 
 // waitFirstTask is the Session's first task once it ended, in full: ListTasks
 // leaves out the artifacts and the history that carry the answer.
-func waitFirstTask(ctx context.Context, api *kagentAPI, session *apiv1alpha1.Session) (*a2a.Task, error) {
+func waitFirstTask(ctx context.Context, api *kagentAPI, session *apiv1.Session) (*a2a.Task, error) {
 	for {
 		tasks, err := api.listTasks(ctx, session)
 		if err != nil {

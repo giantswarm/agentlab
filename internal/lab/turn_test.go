@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // TestRosterLine: a roster entry names the Agent, its template and Harness,
@@ -126,12 +126,12 @@ func TestSelectAgentAcrossNamespaces(t *testing.T) {
 // kagent too.
 func TestStartTurnSessionInTheAgentsNamespace(t *testing.T) {
 	controller := newFakeKagent()
-	controller.agents = []*apiv1alpha1.Agent{
+	controller.agents = []*apiv1.Agent{
 		fakeAgentIn(t, kagentNamespace, testRosterTemplate, testRosterTemplate, kagentHarness, nil, fakeReady(true, "")),
 		fakeAgentIn(t, testPublicNamespace, testRosterTemplate, testRosterTemplate, kagentHarness, nil, fakeReady(true, "")),
 	}
 	session := fakeSession(fakeSessionID, fakeToken, testRosterTemplate)
-	session.Agent.Namespace = testPublicNamespace
+	session.Agent.Ref.Namespace = testPublicNamespace
 	controller.sessions[fakeSessionID] = session
 	api := controller.serve(t, fakeToken)
 	server, captured := fakeMuster(t, agentManagerToolPrefix+"start_session", `{"session":{"id":"`+fakeSessionID+`"}}`, false)
@@ -158,11 +158,11 @@ func TestStartTurnSessionInTheAgentsNamespace(t *testing.T) {
 // none.
 func TestRosterListingsOfEveryNamespace(t *testing.T) {
 	f := newFakeKagent()
-	f.templates = []*apiv1alpha1.AgentTemplate{
+	f.templates = []*apiv1.AgentTemplate{
 		fakeTemplateIn(t, kagentNamespace, testRosterTemplate, map[string]any{displayNameAnnotation: "SRE"}),
 		fakeTemplateIn(t, testPublicNamespace, testRosterTemplate, map[string]any{displayNameAnnotation: "Public SRE"}),
 	}
-	f.agents = []*apiv1alpha1.Agent{
+	f.agents = []*apiv1.Agent{
 		fakeAgentIn(t, kagentNamespace, testRosterTemplate, testRosterTemplate, kagentHarness, nil, fakeReady(true, "")),
 		fakeAgentIn(t, testPublicNamespace, testRosterTemplate, testRosterTemplate, kagentHarness, nil, fakeReady(true, "")),
 		fakeAgentIn(t, testPublicNamespace, testInlineAgent, "", kagentHarness, nil, fakeReady(true, "")),

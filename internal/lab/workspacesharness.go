@@ -20,7 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // The harness stage of the workspaces proof: a Session admitted on the
@@ -329,7 +329,7 @@ func proveWorkspacesHarnessSession(cfg *config.Config, harness workspacesSession
 	}
 
 	step("A Session without a volume, as %s: its turn works in %s and sees no mirrors", user.Email, kagentDefaultWorkingDirectory)
-	plain, probe, err := workspacesHarnessTurn(ctx, api, sessions, harness, &apiv1alpha1.CreateSessionRequest{}, timeout)
+	plain, probe, err := workspacesHarnessTurn(ctx, api, sessions, harness, &apiv1.CreateSessionRequest{}, timeout)
 	if err != nil {
 		return "", err
 	}
@@ -389,7 +389,7 @@ func proveWorkspacesHarnessSession(cfg *config.Config, harness workspacesSession
 	if err != nil {
 		return "", err
 	}
-	onVolume, probe, err := workspacesHarnessTurn(ctx, api, sessions, harness, &apiv1alpha1.CreateSessionRequest{VolumeSource: source, AdmissionToken: grant}, timeout)
+	onVolume, probe, err := workspacesHarnessTurn(ctx, api, sessions, harness, &apiv1.CreateSessionRequest{VolumeSource: source, AdmissionToken: grant}, timeout)
 	if err != nil {
 		return "", err
 	}
@@ -440,10 +440,10 @@ echo "` + workspacesTestSessions + `/` + session + `/` + workspacesHarnessOwnFil
 // workspacesHarnessVolumeSource is the volume source the manager's grant
 // allows: the Session's own directory read-write at /workspace, the mirrors
 // read-only at /mirrors.
-func workspacesHarnessVolumeSource(volume workspaceVolume) *apiv1alpha1.SessionVolumeSource {
-	return &apiv1alpha1.SessionVolumeSource{
-		Volume: &apiv1alpha1.SessionVolume{CsiDriver: volume.Driver, VolumeHandle: volume.Handle},
-		Mounts: []*apiv1alpha1.SessionVolumeMount{
+func workspacesHarnessVolumeSource(volume workspaceVolume) *apiv1.SessionVolumeSource {
+	return &apiv1.SessionVolumeSource{
+		Volume: &apiv1.SessionVolume{CsiDriver: volume.Driver, VolumeHandle: volume.Handle},
+		Mounts: []*apiv1.SessionVolumeMount{
 			{SubPath: workspaceGrantSessionDirectory, MountPath: workspacesTestMountPath},
 			{SubPath: workspaceGrantMirrors, MountPath: "/mirrors", ReadOnly: true},
 		},
@@ -473,7 +473,7 @@ spec:
 
 // workspacesHarnessTurn creates a Session of the stage's Agent from req and
 // runs the probe turn on it.
-func workspacesHarnessTurn(ctx context.Context, api *kagentAPI, sessions *sessionSet, harness workspacesSessionHarness, req *apiv1alpha1.CreateSessionRequest, timeout time.Duration) (*apiv1alpha1.Session, workspacesHarnessProbe, error) {
+func workspacesHarnessTurn(ctx context.Context, api *kagentAPI, sessions *sessionSet, harness workspacesSessionHarness, req *apiv1.CreateSessionRequest, timeout time.Duration) (*apiv1.Session, workspacesHarnessProbe, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req.Agent, req.RequestId = agentRef(harness.agent), uuid.NewString()
@@ -498,10 +498,10 @@ func workspacesHarnessTurn(ctx context.Context, api *kagentAPI, sessions *sessio
 
 // workspacesHarnessRefused creates a Session of agent on the volume with
 // grant and expects PermissionDenied: the controller's reason.
-func workspacesHarnessRefused(ctx context.Context, api *kagentAPI, agent string, source *apiv1alpha1.SessionVolumeSource, grant string) (string, error) {
+func workspacesHarnessRefused(ctx context.Context, api *kagentAPI, agent string, source *apiv1.SessionVolumeSource, grant string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, kubeReadTimeout)
 	defer cancel()
-	resp, err := api.sessions.CreateSession(api.callCtx(ctx), &apiv1alpha1.CreateSessionRequest{
+	resp, err := api.sessions.CreateSession(api.callCtx(ctx), &apiv1.CreateSessionRequest{
 		Agent: agentRef(agent), RequestId: uuid.NewString(), VolumeSource: source, AdmissionToken: grant,
 	})
 	if err == nil {
@@ -601,12 +601,23 @@ func waitHarnessReady(ctx context.Context, name string, timeout time.Duration) e
 			last = err.Error()
 			return false
 		}
-		s, message := harness.Status.condition("Ready")
-		last = s + " " + message
-		return s == conditionTrue
+		ok, state := harnessReady(harness.Status)
+		last = state
+		return ok
 	})
 	if !ready {
 		return fmt.Errorf("the Harness %s/%s is not Ready after %s: %s", kagentNamespace, name, timeout, last)
 	}
 	return nil
+}
+
+// harnessReady reads a Harness's readiness from its status. kagent 2.0's
+// Harness has no status: there it is ready once it exists, and the Agents on
+// it report what they make of it.
+func harnessReady(status agentStatus) (bool, string) {
+	if len(status.Conditions) == 0 {
+		return true, "no status (kagent 2.0)"
+	}
+	s, message := status.condition("Ready")
+	return s == conditionTrue, s + " " + message
 }

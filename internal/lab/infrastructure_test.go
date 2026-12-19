@@ -61,8 +61,12 @@ func TestLabFamilyMembers(t *testing.T) {
 	}
 }
 
+// subjectGrantScope is muster's grantScope that files a sign-in under the person.
+const subjectGrantScope = "subject"
+
 // TestPlatformValuesRegisterTheFamilies: the lab's values make the bundled
-// mcp-kubernetes the kubernetes member of its cluster and register
+// mcp-kubernetes the kubernetes member of its cluster, its sign-in pinned to
+// its public URL so agents use it, and register
 // mcp-prometheus as the prometheus member (no name: the chart's
 // <cluster>-mcp-prometheus); the 3.x line keeps its singleton.
 func TestPlatformValuesRegisterTheFamilies(t *testing.T) {
@@ -83,8 +87,12 @@ func TestPlatformValuesRegisterTheFamilies(t *testing.T) {
 	if err := yaml.Unmarshal(out, &values); err != nil {
 		t.Fatal(err)
 	}
-	if got := values.MCPKubernetes.MCPServer; !reflect.DeepEqual(got, map[string]any{"managementCluster": cfg.ClusterName}) {
-		t.Errorf("mcp-kubernetes.mcpServer = %v, want managementCluster %s", got, cfg.ClusterName)
+	want := map[string]any{
+		"managementCluster": cfg.ClusterName,
+		"auth":              map[string]any{"authorizationServer": map[string]any{grantIssuerKey: cfg.GatewayURL(componentMCPKubernetes), "grantScope": subjectGrantScope}},
+	}
+	if got := values.MCPKubernetes.MCPServer; !reflect.DeepEqual(got, want) {
+		t.Errorf("mcp-kubernetes.mcpServer = %v, want %v", got, want)
 	}
 	if len(values.MCPS.MCPServers) != 1 {
 		t.Fatalf("agent-platform-mcps.mcpServers = %v, want the prometheus member", values.MCPS.MCPServers)

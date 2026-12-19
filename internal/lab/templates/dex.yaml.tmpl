@@ -199,6 +199,17 @@ stringData:
         allowedConnectors: [{{ join .Dex.Muster.AllowedConnectors ", " }}]
 {{- end }}
 {{- end }}
+      # skill-manager's own client: it signs people in at
+      # <its issuer>/oauth/callback, its issuer https://skill-manager.<domain>
+      # as the chart derives it, reached through the edge on the gateway port.
+      - id: {{ .SkillManagerClientID }}
+        name: skill-manager (lab)
+        secret: {{ .SkillManagerClientSecret }}
+        redirectURIs:
+          - https://skill-manager.{{ .Platform.Domain }}/oauth/callback
+{{- if ne .Platform.GatewayPort 443 }}
+          - {{ .GatewayURL "skill-manager" }}/oauth/callback
+{{- end }}
       # Cross-client audience target. Backstage's GS auth provider requests
       # the scope audience:server:client_id:dex-k8s-authenticator by default
       # (components.backstage.extraScopes); Dex only honors that when the

@@ -12,10 +12,11 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"google.golang.org/grpc/status"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // The coding agents proof: the security floor of a coding agent and its
@@ -67,9 +68,11 @@ import (
 //     permissions.allow, a skill, a subagent, a command, .mcp.json), the next
 //     records what Claude Code loaded. Elsewhere one turn writes the file the
 //     resume reads back.
-//  8. Suspend and resume: the Session suspended to the snapshot store and
-//     resumed; a turn reads the first turn's file and recalls its code word.
-//  9. Usage: the resumed turn's task status carries its usage.
+//  8. Suspend and resume: kagent's idle settlement suspends the Session's
+//     actor to the snapshot store; the next turn resumes it, reads the first
+//     turn's file and recalls its code word.
+//  9. Usage: the resumed turn's terminal status update carries the task's
+//     usage (kagent's usage extension).
 // 10. A share of the Session refused: a colleague's turn in a coding agent's
 //     Session would run under code the first sender's turns left.
 // 11. The empty selection: update_agent_access with the example package's selection
@@ -370,7 +373,7 @@ type codingProof struct {
 	step string
 	plan map[string]bool
 	// session is the proof's Session of its agent, once a stage started it.
-	session  *apiv1alpha1.Session
+	session  *apiv1.Session
 	muster   *musterSession
 	api      *kagentAPI
 	sessions *sessionSet
@@ -675,7 +678,7 @@ func (p *codingProof) run() error {
 	}
 
 	if p.runs(codingStageResume) {
-		p.stages.begin(codingStageResume, "The Session suspended to the snapshot store and resumed: the first turn's file and code word are still there")
+		p.stages.begin(codingStageResume, "The Session's actor suspended to the snapshot store by kagent's idle settlement and resumed by the next turn: the first turn's file and code word are still there")
 		session, err := p.proofSession(ctx)
 		if err != nil {
 			return err
@@ -685,18 +688,18 @@ func (p *codingProof) run() error {
 				return err
 			}
 		}
-		meta, err := p.suspendResume(ctx, session)
+		resumed, err := p.suspendResume(ctx, session)
 		if err != nil {
 			return err
 		}
 
 		if p.runs(codingStageUsage) {
-			p.stages.begin(codingStageUsage, "The resumed turn's task status carries its usage")
-			usage, _ := meta[usageMetadataKey].(map[string]any)
-			if len(usage) == 0 {
-				return fmt.Errorf("the turn on Harness %s completed without %s (status metadata %v; %s)", harness, usageMetadataKey, meta, p.line)
+			p.stages.begin(codingStageUsage, "The resumed turn's terminal status update carries the task's usage (%s)", usageExtensionURI)
+			usage, err := resumedTurnUsage(resumed)
+			if err != nil {
+				return fmt.Errorf("the turn on Harness %s: %w (%s)", harness, err, p.line)
 			}
-			note("usage %v", usage)
+			note("usage: %d input (%d cached), %d output, %d reasoning, %d total tokens over %d model(s)", usage.InputTokens, usage.CachedInputTokens, usage.OutputTokens, usage.ReasoningTokens, usage.TotalTokens, len(usage.Models))
 		}
 	} else {
 		p.runs(codingStageUsage)
@@ -734,7 +737,7 @@ func (p *codingProof) closeOnModel() error {
 
 // proofSession is the proof's one Session of its agent, started by the first
 // stage that turns in it.
-func (p *codingProof) proofSession(ctx context.Context) (*apiv1alpha1.Session, error) {
+func (p *codingProof) proofSession(ctx context.Context) (*apiv1.Session, error) {
 	if p.session != nil {
 		return p.session, nil
 	}
@@ -978,7 +981,7 @@ func (p *codingProof) proveBinding(toolset []string) error {
 
 // createSession starts a Session through agent-manager and tracks it for
 // removal. Every runtime needs an actor binding to reach muster.
-func (p *codingProof) createSession(ctx context.Context, agent string) (*apiv1alpha1.Session, error) {
+func (p *codingProof) createSession(ctx context.Context, agent string) (*apiv1.Session, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 	return startBoundSession(ctx, p.muster, p.api, p.sessions, agent)
@@ -991,7 +994,8 @@ type codingTurn struct {
 	reply string
 	probe codingProbe
 	tools []harnessToolResult
-	meta  map[string]any
+	// finalMeta is the metadata of the update that ended the turn's task.
+	finalMeta map[string]any
 }
 
 // toolNames are the names of the tools the turn called, in order.
@@ -1015,7 +1019,7 @@ func (t codingTurn) toolOutput(tool string) string {
 }
 
 // turn sends one message and waits for the task to settle completed.
-func (p *codingProof) turn(ctx context.Context, session *apiv1alpha1.Session, prompt string) (codingTurn, error) {
+func (p *codingProof) turn(ctx context.Context, session *apiv1.Session, prompt string) (codingTurn, error) {
 	note("turn on Session %s, deadline %s (%s)", session.GetId(), p.turnTimeout, p.turnBudget)
 	ctx, cancel := context.WithTimeout(ctx, p.turnTimeout)
 	defer cancel()
@@ -1028,55 +1032,51 @@ func (p *codingProof) turn(ctx context.Context, session *apiv1alpha1.Session, pr
 	if err != nil {
 		return codingTurn{}, fmt.Errorf("the turn on Session %s: %w", session.GetId(), err)
 	}
-	return codingTurn{reply: reply, probe: parseTurnProbe(reply, t.toolOutputs()), tools: t.tools, meta: t.statusMeta}, nil
+	return codingTurn{reply: reply, probe: parseTurnProbe(reply, t.toolOutputs()), tools: t.tools, finalMeta: t.finalMeta}, nil
 }
 
-// suspendResume suspends the Session, resumes it and has a turn read the
-// first turn's file and recall its code word; it returns that turn's status
-// metadata.
-func (p *codingProof) suspendResume(ctx context.Context, session *apiv1alpha1.Session) (map[string]any, error) {
+// suspendResume waits for kagent's idle settlement to suspend the Session's
+// actor and has the next turn, which resumes it, read the first turn's file
+// and recall its code word; it returns that turn.
+func (p *codingProof) suspendResume(ctx context.Context, session *apiv1.Session) (codingTurn, error) {
 	opCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
-	suspended, err := p.api.suspendSession(opCtx, session.GetId())
+	quiesced, err := p.api.awaitIdleSuspended(opCtx, session.GetId())
 	if err != nil {
-		return nil, err
+		return codingTurn{}, err
 	}
-	resumed, err := p.api.resumeSession(opCtx, session.GetId())
+	note("Session %s: %s, its actor suspended by kagent's idle settlement; the next turn resumes it", session.GetId(), sessionState(quiesced))
+	read, err := p.turn(ctx, quiesced, codingResumePrompt(p.rt))
 	if err != nil {
-		return nil, err
-	}
-	note("Session %s: %s, then %s", session.GetId(), sessionState(suspended), sessionState(resumed))
-	read, err := p.turn(ctx, resumed, codingResumePrompt(p.rt))
-	if err != nil {
-		return nil, err
+		return codingTurn{}, err
 	}
 	probe := read.probe
 	if probe["file"] != codingTestCodeWord || !strings.Contains(probe["code-word"], codingTestCodeWord) {
-		return nil, fmt.Errorf("after the resume the first turn's file reads %q and the code word recalled is %q, wanted %s for both (%s)", probe["file"], probe["code-word"], codingTestCodeWord, p.line)
+		return codingTurn{}, fmt.Errorf("after the resume the first turn's file reads %q and the code word recalled is %q, wanted %s for both (%s)", probe["file"], probe["code-word"], codingTestCodeWord, p.line)
 	}
 	recalled := "the code word recalled from the conversation"
 	if p.mock != nil {
 		recalled = "the code word the mockllm's script recalls"
 	}
 	note("the file %s reads %s, %s", codingTestOwnFile, probe["file"], recalled)
-	return read.meta, nil
+	return read, nil
 }
 
 // shareRefused asks kagent for a read-write share of the coding Session;
 // one created is revoked and is the failure.
-func (p *codingProof) shareRefused(ctx context.Context, session *apiv1alpha1.Session) error {
+func (p *codingProof) shareRefused(ctx context.Context, session *apiv1.Session) error {
 	ctx, cancel := context.WithTimeout(ctx, kubeReadTimeout)
 	defer cancel()
-	resp, err := p.api.sessions.CreateSessionShare(p.api.callCtx(ctx), &apiv1alpha1.CreateSessionShareRequest{
+	resp, err := p.api.sessions.CreateSessionShare(p.api.callCtx(ctx), &apiv1.CreateSessionShareRequest{
 		SessionId:  session.GetId(),
-		Permission: apiv1alpha1.SessionSharePermission_SESSION_SHARE_PERMISSION_READ_WRITE,
+		Permission: apiv1.SessionSharePermission_SESSION_SHARE_PERMISSION_READ_WRITE,
 	})
 	if err != nil {
 		note("refused: %s: %s", status.Code(err), status.Convert(err).Message())
 		return nil
 	}
 	shareID := resp.GetShare().GetId()
-	if _, rerr := p.api.sessions.RevokeSessionShare(p.api.callCtx(ctx), &apiv1alpha1.RevokeSessionShareRequest{ShareId: shareID}); rerr != nil {
+	if _, rerr := p.api.sessions.RevokeSessionShare(p.api.callCtx(ctx), &apiv1.RevokeSessionShareRequest{ShareId: shareID}); rerr != nil {
 		note("revoking share %s: %v", shareID, rerr)
 	}
 	return fmt.Errorf("%s created share %s of Session %s on Harness %s (revoked): the refusal of shares on a Harness that runs code is not on this line", p.line, shareID, session.GetId(), p.rt.name)
@@ -1108,8 +1108,18 @@ func (p *codingProof) cleanup() {
 	}
 }
 
-// usageMetadataKey is the status metadata a turn's usage is under.
-const usageMetadataKey = "kagent.dev/a2a/usage"
+// resumedTurnUsage is the usage the turn's task reported: present, and
+// counting tokens.
+func resumedTurnUsage(t codingTurn) (turnUsage, error) {
+	usage, ok := usageOf(t.finalMeta)
+	if !ok {
+		return usage, fmt.Errorf("the task ended without %s (terminal update metadata %v)", usageExtensionURI, t.finalMeta)
+	}
+	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.TotalTokens == 0 {
+		return usage, fmt.Errorf("the task's %s counts no tokens: %+v", usageExtensionURI, usage)
+	}
+	return usage, nil
+}
 
 // readHarnessLimits reads a claude Harness's spec.claude.limits, nil where
 // it carries none.
@@ -1186,6 +1196,31 @@ func readAgentEgress(ctx context.Context, name string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	egress, _, err := unstructured.NestedStringSlice(obj.Object, "spec", "egress")
-	return egress, err
+	if _, inline, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "template", "inline"); !inline {
+		egress, _, err := unstructured.NestedStringSlice(obj.Object, "spec", "egress")
+		return egress, err
+	}
+	// kagent 2: the agent chart renders agent.egress as the EgressPolicy
+	// <agent>-egress, which the Agent references.
+	policyGVR, err := gvrFor(egressPolicyResource)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := getObject(ctx, policyGVR, kagentNamespace, name+"-egress")
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	destinations, _, _ := unstructured.NestedSlice(policy.Object, "spec", "destinations")
+	var egress []string
+	for _, d := range destinations {
+		if m, ok := d.(map[string]any); ok {
+			if origin, ok := m["origin"].(string); ok {
+				egress = append(egress, origin)
+			}
+		}
+	}
+	return egress, nil
 }

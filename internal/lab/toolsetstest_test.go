@@ -10,6 +10,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/giantswarm/agentlab/internal/config"
 )
 
@@ -311,4 +313,44 @@ func TestModelConfigSummary(t *testing.T) {
 	if !modelConfigExists("qwen") || modelConfigExists("absent") {
 		t.Error("modelConfigExists disagrees with the store")
 	}
+}
+
+// A tool answering auth_required, by its status or its text, asks for the
+// person's sign-in; a result or another refusal does not.
+func TestAnswersAuthRequired(t *testing.T) {
+	answer := func(isError bool, text string, structured map[string]any) *toolEnvelope {
+		env := &toolEnvelope{IsError: isError, StructuredContent: structured}
+		env.Content = append(env.Content, struct {
+			Text string `json:"text"`
+		}{Text: text})
+		return env
+	}
+	for name, tc := range map[string]struct {
+		env  *toolEnvelope
+		want bool
+	}{
+		"by its status":   {answer(true, "Authentication Required", map[string]any{crStatus: statusAuthRequired}), true},
+		"by its text":     {answer(true, "auth_required: server 'k' requires authentication", nil), true},
+		"a list answer":   {answer(false, `{"items":[]}`, nil), false},
+		"another refusal": {answer(true, `tool "x" is outside the toolset [preset:none]`, nil), false},
+	} {
+		if got := answersAuthRequired(tc.env); got != tc.want {
+			t.Errorf("%s: answersAuthRequired = %t, want %t", name, got, tc.want)
+		}
+	}
+}
+
+func TestPortalClientOf(t *testing.T) {
+	dedicated := labConfig(true, true, false, false, false)
+	dedicated.Platform.ChartVersion = "4.188.0-rc.2"
+	got := portalClientOf(dedicated)
+	require.Equal(t, config.BackstageClientID, got.id)
+	require.Equal(t, config.BackstageClientSecret, got.secret)
+	require.Contains(t, strings.Fields(got.scope), crossClientScopePrefix+config.AgentPlatformClientID)
+
+	shared := labConfig(true, true, false, false, false)
+	shared.Platform.ChartVersion = "4.188.0-rc.1"
+	got = portalClientOf(shared)
+	require.Equal(t, config.AgentPlatformClientID, got.id)
+	require.Equal(t, musterLoginScopes, got.scope)
 }

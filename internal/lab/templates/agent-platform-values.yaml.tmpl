@@ -454,6 +454,13 @@ mcp-kubernetes:
   # singleton mcp-kubernetes, and their mcp-kubernetes chart refuses the key.
   mcpServer:
     managementCluster: {{ .ClusterName }}
+    # The person's sign-in is filed under the issuer the server names, its
+    # public URL, so their agents' Sessions use it too; muster reaches the
+    # server on its in-cluster URL. A chart without mcpServer.auth ignores it.
+    auth:
+      authorizationServer:
+        issuer: {{ .GatewayURL "mcp-kubernetes" }}
+        grantScope: subject
 {{- end }}
   # The chart's own Cilium policy defaults on and the meta chart does not
   # derive it from the cluster shape; no Cilium in kind.
