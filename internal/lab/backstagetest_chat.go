@@ -65,9 +65,6 @@ const (
 	hitlDecisionApprove    = "approve"
 	hitlDecisionReject     = "reject"
 	musterTokenAcceptedLog = "forwarded_id_token_accepted"
-	// kagentUnsettledAnswer is in kagent's 409 to a session operation while
-	// the runtime's cleanup or lifecycle work is pending.
-	kagentUnsettledAnswer = "not yet settled"
 )
 
 // The prompts of the chat proof and their bounds.
@@ -483,10 +480,12 @@ func (ps *portalSession) deleteSession(id string) error {
 	var raw []byte
 	var err error
 	unsettled := 0
+	var unsettledText string
 	accepted := waitFor(int(portalQuiescentTimeout/pollInterval), pollInterval, func() bool {
 		status, raw, err = ps.kagentRequest(http.MethodDelete, kagentSessionsPath+"/"+id, nil)
-		if err == nil && status == http.StatusConflict && strings.Contains(string(raw), kagentUnsettledAnswer) {
+		if err == nil && status == http.StatusConflict && unsettledAnswer(string(raw)) {
 			unsettled++
+			unsettledText = string(raw)
 			return false
 		}
 		return true
@@ -501,7 +500,7 @@ func (ps *portalSession) deleteSession(id string) error {
 		return fmt.Errorf("DELETE %s/%s answered %d: %.300s", kagentSessionsPath, id, status, raw)
 	}
 	if unsettled > 0 {
-		note("DELETE %s/%s answered 409 %q %d time(s) before the session's lifecycle work settled", kagentSessionsPath, id, kagentUnsettledAnswer, unsettled)
+		note("DELETE %s/%s answered 409 %d time(s) before the session's lifecycle work settled, last: %.200s", kagentSessionsPath, id, unsettled, unsettledText)
 	}
 	var last int
 	gone := waitFor(int(portalSessionGoneTimeout/pollInterval), pollInterval, func() bool {
