@@ -558,6 +558,14 @@ func workspaceManagerPinnedProvider(cfg *config.Config) (string, error) {
 		return "", err
 	}
 	issuer, _, _ := unstructured.NestedString(obj.Object, "spec", "auth", "authorizationServer", "issuer")
+	// From workspace-manager 0.19 the registration names muster's provider
+	// Apps (spec.auth.providerApps) instead of an authorization server.
+	if apps, _, _ := unstructured.NestedStringSlice(obj.Object, "spec", "auth", "providerApps"); issuer == "" && len(apps) > 0 {
+		if grant := cfg.WorkspaceGrantProvider(); slices.Contains(apps, grant) {
+			return grant, nil
+		}
+		return apps[0], nil
+	}
 	if issuer == "" {
 		return "", fmt.Errorf("the MCPServer %s/%s is not pinned to a provider App: the person's sign-in moved to muster in workspace-manager 0.10.0, which the lab pins (components.workspace-manager.versionRange in platform.valuesFiles, then `agentlab platform`)", platformNamespace, workspaceManagerMCPServer)
 	}
