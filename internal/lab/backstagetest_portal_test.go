@@ -781,3 +781,25 @@ func TestEnsureMCPKubernetesSignInKeepsAnExistingGrant(t *testing.T) {
 		t.Fatalf("ensureMCPKubernetesSignIn: %v", err)
 	}
 }
+
+// TestHITLAgentManifestKeepsTheMusterAudience: requireApproval joins the
+// direct writer's muster block; the actor JWT's audience muster accepts stays,
+// or the actor's MCP session is refused and the agent runs without muster's
+// tools.
+func TestHITLAgentManifestKeepsTheMusterAudience(t *testing.T) {
+	spec := testSpec()
+	spec.MusterAudience = "https://muster.example.com"
+	manifest, err := hitlAgentManifest(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := yaml.Unmarshal([]byte(manifest), &got); err != nil {
+		t.Fatalf("%v\n%s", err, manifest)
+	}
+	muster, _ := got[fieldSpec].(map[string]any)["values"].(map[string]any)["muster"].(map[string]any)
+	audiences, _ := muster["actorJwt"].(map[string]any)["audiences"].([]any)
+	if muster[musterRequireApprovalKey] != true || len(audiences) != 1 || audiences[0] != spec.MusterAudience {
+		t.Errorf("values.muster = %v", muster)
+	}
+}
