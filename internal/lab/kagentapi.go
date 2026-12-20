@@ -1088,11 +1088,18 @@ func (t *turn) observe(ev a2a.Event) {
 	}
 }
 
+// waitsForPerson reports whether a task state waits for the person: a HITL
+// request at input-required, or a single URL elicitation at auth-required
+// (kagent 2).
+func waitsForPerson(state a2a.TaskState) bool {
+	return state == a2a.TaskStateInputRequired || state == a2a.TaskStateAuthRequired
+}
+
 func (t *turn) setStatus(s a2a.TaskStatus) {
 	t.states = append(t.states, s.State)
 	t.approval, t.signIn = nil, nil
 	switch {
-	case s.State == a2a.TaskStateInputRequired:
+	case waitsForPerson(s.State):
 		t.approval = parseToolApprovalRequest(s.Message)
 		t.signIn = parseURLElicitationRequest(s.Message)
 		t.statusText = messageText(s.Message)
@@ -1519,7 +1526,7 @@ func (t *turn) completedText() (string, error) {
 		return t.text(), nil
 	case t.state() == a2a.TaskStateCompleted:
 		return t.text(), nil
-	case t.state() == a2a.TaskStateInputRequired:
+	case waitsForPerson(t.state()):
 		tools := "no tools named"
 		if t.approval != nil {
 			tools = strings.Join(t.approval.toolNames(), ", ")

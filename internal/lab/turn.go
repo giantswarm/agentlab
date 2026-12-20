@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -384,7 +383,7 @@ func (a *kagentAPI) decidedTurn(session *apiv1.Session, prompt, decide, reason s
 	if err != nil {
 		return nil, err
 	}
-	if paused.state() != a2a.TaskStateInputRequired {
+	if !waitsForPerson(paused.state()) {
 		if _, err := paused.completedText(); err != nil {
 			return nil, err
 		}

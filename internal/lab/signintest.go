@@ -268,13 +268,13 @@ func (p *signInProof) pausedOnSignIn(agent string) (*apiv1.Session, *turn, error
 	if err != nil {
 		return nil, nil, err
 	}
-	if t.state() != a2a.TaskStateInputRequired || t.signIn == nil {
-		return nil, nil, fmt.Errorf("the turn ended %s (%s), not paused at input-required on a url_elicitation_request: %s", stateName(t.state()), t.statesString(), excerpt(t.text(), 300))
+	if !waitsForPerson(t.state()) || t.signIn == nil {
+		return nil, nil, fmt.Errorf("the turn ended %s (%s), not paused on a url_elicitation_request: %s", stateName(t.state()), t.statesString(), excerpt(t.text(), 300))
 	}
 	if path := linkPath(t.signIn.URL); !strings.HasSuffix(path, oauthProxyStartPath) {
 		return nil, nil, fmt.Errorf("the sign-in link is %s, not muster's %s", path, oauthProxyStartPath)
 	}
-	note("Session %s paused at input-required on %s: %q, link %s", session.GetId(), t.signIn.Server, t.signIn.Message, linkPath(t.signIn.URL))
+	note("Session %s paused at %s on %s: %q, link %s", session.GetId(), stateName(t.state()), t.signIn.Server, t.signIn.Message, linkPath(t.signIn.URL))
 	return session, t.turn, nil
 }
 

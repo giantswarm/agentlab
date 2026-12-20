@@ -305,7 +305,7 @@ func (s *signInSurfaces) paused(t *slackThread, turn *slackTurn, before int) (*s
 		return nil, err
 	}
 	elicitation := parseURLElicitationRequest(task.Status.Message)
-	if task.Status.State != a2a.TaskStateInputRequired || elicitation == nil {
+	if !waitsForPerson(task.Status.State) || elicitation == nil {
 		return nil, fmt.Errorf("the thread shows a sign-in prompt for task %s but the controller has it %s without a url_elicitation_request", task.ID, task.Status.State)
 	}
 	if link != elicitation.URL {
@@ -428,8 +428,8 @@ func (s *signInSurfaces) stopped(t *slackThread) error {
 	if err != nil {
 		return err
 	}
-	if task.Status.State == a2a.TaskStateInputRequired {
-		return fmt.Errorf("after stop task %s still waits at input-required", task.ID)
+	if waitsForPerson(task.Status.State) {
+		return fmt.Errorf("after stop task %s still waits at %s", task.ID, task.Status.State)
 	}
 	if ran, err := s.fixtureCallsSince(decided); err != nil {
 		return err
@@ -513,7 +513,7 @@ func (s *signInSurfaces) slackFirst(t *slackThread) error {
 	if err != nil {
 		return err
 	}
-	if task.Status.State != a2a.TaskStateInputRequired || task.Status.Message == nil || task.Status.Message.ID != second.asked() {
+	if !waitsForPerson(task.Status.State) || task.Status.Message == nil || task.Status.Message.ID != second.asked() {
 		return fmt.Errorf("after the refused answer task %s is %s, not still waiting on status message %s", task.ID, task.Status.State, second.asked())
 	}
 	if err := s.slack.driver.click(t.user, second.prompt, slackActionSignInDecline); err != nil {
@@ -615,7 +615,7 @@ func (s *signInSurfaces) awaitLeft(paused *signInPause) error {
 			return false
 		}
 		last = task
-		return task.Status.State != a2a.TaskStateInputRequired || task.Status.Message == nil || task.Status.Message.ID != paused.asked()
+		return !waitsForPerson(task.Status.State) || task.Status.Message == nil || task.Status.Message.ID != paused.asked()
 	}) {
 		return nil
 	}
