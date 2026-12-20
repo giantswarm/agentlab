@@ -89,7 +89,7 @@ func TestPlatformValuesRegisterTheFamilies(t *testing.T) {
 	}
 	want := map[string]any{
 		"managementCluster": cfg.ClusterName,
-		"auth":              map[string]any{"authorizationServer": map[string]any{grantIssuerKey: cfg.GatewayURL(componentMCPKubernetes), "grantScope": subjectGrantScope}},
+		urlKey:              cfg.GatewayURL(componentMCPKubernetes) + "/mcp",
 	}
 	if got := values.MCPKubernetes.MCPServer; !reflect.DeepEqual(got, want) {
 		t.Errorf("mcp-kubernetes.mcpServer = %v, want %v", got, want)
