@@ -45,6 +45,17 @@ func portalUpdateAgent(ps *portalSession, args map[string]any) (*agentManagerUpd
 	return &updated, nil
 }
 
+// portalUpdateAgentAccess is update_agent_access through the portal: what an
+// agent can reach and its skills' pins, refreshSkills among them.
+func portalUpdateAgentAccess(ps *portalSession, args map[string]any) (*agentManagerUpdateResult, error) {
+	args[namespaceKey] = kagentNamespace
+	var updated agentManagerUpdateResult
+	if err := portalToolCall(ps, "update_agent_access", args, &updated); err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}
+
 // portalDeleteAgent is delete_agent through the portal (never force).
 func portalDeleteAgent(ps *portalSession, name string) (*deleteReport, error) {
 	var deleted deleteReport
@@ -260,7 +271,7 @@ func proveRefreshSkills(primary *portalSession, spec agentSpec) (string, error) 
 	if !authenticated {
 		step("E4/E5 Update skills: skipped, agent-manager calls GitHub without a token")
 		note("deployment %s/%s carries no GitHub credential (%s): refreshSkills would resolve %s's head on the anonymous window this machine shares", platformNamespace, agentManagerMCPServer, strings.Join(agentManagerGitHubEnv, ", "), skillsTestRepo)
-		return "SKIP: E4/E5 validate_agent{update, refreshSkills} and update_agent{refreshSkills} — agent-manager calls GitHub unauthenticated, on GitHub's anonymous rate limit (60 requests an hour, shared by this machine); record the skills GitHub App (`agentlab configure --github-app-installation-id <id>` for the workspaces GitHub App's installation, or with --github-app-id and --github-app-private-key-source another App) or githubToken.source, then `agentlab platform`, to prove them", nil
+		return "SKIP: E4/E5 validate_agent{update, refreshSkills} and update_agent_access{refreshSkills} — agent-manager calls GitHub unauthenticated, on GitHub's anonymous rate limit (60 requests an hour, shared by this machine); record the skills GitHub App (`agentlab configure --github-app-installation-id <id>` for the workspaces GitHub App's installation, or with --github-app-id and --github-app-private-key-source another App) or githubToken.source, then `agentlab platform`, to prove them", nil
 	}
 	skill := spec.Skills[0]
 
@@ -279,18 +290,18 @@ func proveRefreshSkills(primary *portalSession, spec agentSpec) (string, error) 
 	if got := agentValue(refreshDry.Manifests.Values, descriptionKey); got != editedDescription {
 		return "", fmt.Errorf("the refreshSkills dry run changes agent.description to %q — it must change nothing but the pins", got)
 	}
-	refreshed, err := portalUpdateAgent(primary, map[string]any{nameKey: spec.Name, refreshSkillsKey: true})
+	refreshed, err := portalUpdateAgentAccess(primary, map[string]any{nameKey: spec.Name, refreshSkillsKey: true})
 	if err != nil {
 		return "", err
 	}
 	for _, path := range refreshed.Changed {
 		if !strings.HasPrefix(path, skillsKey) {
-			return "", fmt.Errorf("update_agent{refreshSkills} changed %v — every changed path must be under %s", refreshed.Changed, skillsKey)
+			return "", fmt.Errorf("update_agent_access{refreshSkills} changed %v — every changed path must be under %s", refreshed.Changed, skillsKey)
 		}
 	}
 	moved := head != skill.Git.Commit
 	if skillsChanged := len(refreshed.Changed) > 0; moved != skillsChanged {
-		return "", fmt.Errorf("update_agent{refreshSkills} reported changed=%v although the head %.12s %s the pin %.12s", refreshed.Changed, head, map[bool]string{true: "differs from", false: "equals"}[moved], skill.Git.Commit)
+		return "", fmt.Errorf("update_agent_access{refreshSkills} reported changed=%v although the head %.12s %s the pin %.12s", refreshed.Changed, head, map[bool]string{true: "differs from", false: "equals"}[moved], skill.Git.Commit)
 	}
 	release, err := readAgentRelease(spec.Name)
 	if err != nil {
@@ -315,5 +326,5 @@ func proveRefreshSkills(primary *portalSession, spec agentSpec) (string, error) 
 	} else {
 		note("the head %.12s is the pin discovery showed: nothing changed (changed %v), the pin stays", head, refreshed.Changed)
 	}
-	return fmt.Sprintf("PASS: E4/E5 validate_agent{update, refreshSkills} and update_agent{refreshSkills} through the portal pin %s at %s's head %.12s (list_skills) and change nothing else (changed %v)", skill.Name, skill.Git.URL, head, refreshed.Changed), nil
+	return fmt.Sprintf("PASS: E4/E5 validate_agent{update, refreshSkills} and update_agent_access{refreshSkills} through the portal pin %s at %s's head %.12s (list_skills) and change nothing else (changed %v)", skill.Name, skill.Git.URL, head, refreshed.Changed), nil
 }
