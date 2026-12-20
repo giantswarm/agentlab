@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,6 +17,10 @@ import (
 )
 
 // The sign-in half of the toolset proof, and the portal half.
+
+// errAlreadySignedIn is signInChallengeViaPortal's answer when muster holds
+// the person's grant for the server already: there is no challenge to walk.
+var errAlreadySignedIn = errors.New("already signed in")
 
 // signInChallengeViaPortal asks the portal's muster backend for the per-server
 // sign-in challenge (POST /api/muster/auth/login — what the Sign in button of
@@ -36,6 +41,9 @@ func signInChallengeViaPortal(ps *portalSession, server string) (string, error) 
 	}
 	if err := json.Unmarshal(raw, &login); err != nil {
 		return "", fmt.Errorf("parsing /auth/login answer: %w\n%.200s", err, raw)
+	}
+	if login.Status == statusConnected {
+		return "", fmt.Errorf("/auth/login for %s: %w: %.300s", server, errAlreadySignedIn, login.Message)
 	}
 	if login.Status != statusAuthRequired || login.AuthURL == "" {
 		return "", fmt.Errorf("/auth/login for %s answered status %q, not auth_required: %.300s", server, login.Status, login.Message)

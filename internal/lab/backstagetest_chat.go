@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -692,6 +693,12 @@ func (ps *portalSession) ensureMCPKubernetesSignIn() error {
 	}
 	step("The portal's Sign in for %s as %s, completed headlessly: the agent's tool calls go out on the person's sign-in", server, ps.user.Email)
 	challenge, err := signInChallengeViaPortal(ps, server)
+	if errors.Is(err, errAlreadySignedIn) {
+		// The server list judges the portal's own session; the person's
+		// subject-scoped grant from an earlier sign-in serves the agent.
+		note("%s already holds a grant for %s (the server list showed %s for this session)", ps.user.Email, server, state)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package lab
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -759,5 +760,24 @@ func TestMusterServerState(t *testing.T) {
 		if got := musterServerState(payload, server); got != want {
 			t.Errorf("musterServerState(%s) = %q, want %q", server, got, want)
 		}
+	}
+}
+
+// TestEnsureMCPKubernetesSignInKeepsAnExistingGrant: a server list that shows
+// the server Auth Required for the portal's session, while muster already
+// holds the person's subject-scoped grant (/auth/login answers connected), is
+// no failure: the agent's calls use that grant.
+func TestEnsureMCPKubernetesSignInKeepsAnExistingGrant(t *testing.T) {
+	fp := newFakePortal(t)
+	ps := fp.session("admin@lab.local")
+	server := ps.cfg.MCPServerName()
+	fp.handle(portalMusterAPI+"/servers", http.StatusOK, map[string]any{"mcpServers": []any{map[string]any{nameKey: server, "state": mcpServerStateAuthRequired}}})
+	fp.handle(portalMusterAPI+"/auth/login", http.StatusOK, map[string]any{"status": statusConnected, "message": "Server '" + server + "' is already authenticated."})
+
+	if _, err := signInChallengeViaPortal(ps, server); !errors.Is(err, errAlreadySignedIn) {
+		t.Fatalf("signInChallengeViaPortal: %v, want errAlreadySignedIn", err)
+	}
+	if err := ps.ensureMCPKubernetesSignIn(); err != nil {
+		t.Fatalf("ensureMCPKubernetesSignIn: %v", err)
 	}
 }
