@@ -105,26 +105,6 @@ func judgeSignedOutFixture(r *filterToolsResponse, env *toolEnvelope) error {
 	return nil
 }
 
-// sessionIDInChallenge decodes the muster session the challenge's state is
-// bound to (the state is base64url JSON carrying session_id, the `ext-…`
-// identifier muster derives from a forwarded bearer's principal).
-func sessionIDInChallenge(challengeURL string) string {
-	u, err := url.Parse(challengeURL)
-	if err != nil {
-		return ""
-	}
-	state := u.Query().Get("state")
-	raw, err := base64URLDecode(state)
-	if err != nil {
-		return ""
-	}
-	var payload struct {
-		SessionID string `json:"session_id"`
-	}
-	_ = json.Unmarshal(raw, &payload)
-	return payload.SessionID
-}
-
 // proveSignInScopedToolset settles ground-truth v3's G6: a sign-in the human
 // completes in the portal is what makes that server's tools available to an
 // agent request carrying the person's forwarded token — because muster keys
@@ -190,8 +170,6 @@ func proveSignInScopedToolset(cfg *config.Config, user, other *config.User, tool
 	if err != nil {
 		return nil, err
 	}
-	portalSessionID := sessionIDInChallenge(challenge)
-	note("challenge bound to muster session %s (the portal's forwarded token)", portalSessionID)
 	if err := completeSignIn(challenge, user); err != nil {
 		return nil, err
 	}
@@ -237,21 +215,17 @@ func proveSignInScopedToolset(cfg *config.Config, user, other *config.User, tool
 	if err != nil {
 		return nil, err
 	}
-	if agentChallenge.IsError || agentChallenge.StructuredContent["authUrl"] != nil {
-		// core_auth_login of a server the session is signed in to answers
-		// no challenge: the two MCP sessions are one muster session.
-		if authURL, _ := agentChallenge.StructuredContent["authUrl"].(string); authURL != "" {
-			if agentSID := sessionIDInChallenge(authURL); agentSID != portalSessionID {
-				return nil, fmt.Errorf("the agent-shaped session is muster session %s, the portal's was %s — the same token gave two sessions", agentSID, portalSessionID)
-			}
-		}
+	// core_auth_login of a server the session is signed in to answers no
+	// challenge: the two MCP sessions are one muster session.
+	if authURL, _ := agentChallenge.StructuredContent["authUrl"].(string); authURL != "" {
+		return nil, fmt.Errorf("core_auth_login on the agent-shaped session asked for a sign-in to %s again (%s): the same token gave a muster session other than the portal's", oauthFixtureServer, authURL)
 	}
 	fixtureText, err := agentSession.callServerTool("x_"+oauthFixtureServer+"_list_core_tools", nil)
 	if err != nil {
 		return nil, fmt.Errorf("calling the fixture through the agent-shaped session after the portal's sign-in: %w", err)
 	}
 	note("%d tools (%s…); x_%s_list_core_tools answered (%s)", len(names), names[0], oauthFixtureServer, excerpt(fixtureText, 60))
-	verdicts = append(verdicts, fmt.Sprintf("PASS: G6 — the sign-in completed through the portal (POST /api/muster/auth/login, muster session %s) makes %s resolve to the fixture's %d tools for an agent-shaped request on the same forwarded id_token, callable through it", portalSessionID, toolsetFixtureSelector, len(names)))
+	verdicts = append(verdicts, fmt.Sprintf("PASS: G6 — the sign-in completed through the portal (POST /api/muster/auth/login) makes %s resolve to the fixture's %d tools for an agent-shaped request on the same forwarded id_token, callable through it", toolsetFixtureSelector, len(names)))
 
 	step("The session is the principal's: %s under a fresh id_token of the same client has the fixture's tools; %s and %s through another client have none", user.Email, other.Email, user.Email)
 	portal := portalClientOf(cfg)

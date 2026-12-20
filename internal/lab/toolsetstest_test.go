@@ -1,7 +1,6 @@
 package lab
 
 import (
-	"encoding/base64"
 	"reflect"
 	"strings"
 	"testing"
@@ -146,17 +145,6 @@ func TestNamesOutside(t *testing.T) {
 	}
 	if outside, unknown := namesOutside(toolset, toolset, catalogue); len(outside)+len(unknown) != 0 {
 		t.Errorf("the toolset itself: outside %v, unknown %v", outside, unknown)
-	}
-}
-
-func TestSessionIDInChallenge(t *testing.T) {
-	state := base64.RawURLEncoding.EncodeToString([]byte(`{"session_id":"ext-0123abcd","user_id":"u","server_name":"lab-oauth-fixture"}`))
-	got := sessionIDInChallenge("https://muster.127.0.0.1.nip.io/oauth/proxy/start?state=" + state)
-	if got != "ext-0123abcd" {
-		t.Errorf("sessionIDInChallenge = %q", got)
-	}
-	if got := sessionIDInChallenge("https://muster.127.0.0.1.nip.io/oauth/proxy/start"); got != "" {
-		t.Errorf("no state must give no session id, got %q", got)
 	}
 }
 
