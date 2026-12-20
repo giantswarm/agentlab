@@ -366,10 +366,13 @@ worker (`spec.capabilities.agentPlatform.workers.replicas`) and the group
 `agent-platform:editor` for the group `developers`, and the organization's
 model: the ModelConfig `anthropic` on
 the lab's model, marked default, its key in the tenant credential
-`tenant-credential-anthropic`, placed the way the lab places the Anthropic
+`tenant-credential-model-anthropic`, placed the way the lab places the Anthropic
 key everywhere (`anthropic.go`: the recorded source, the host environment,
 else the placeholder; the value never reaches an argument, a file or the
-output). The chart's admission
+output). The key's name says the kind that uses it, as the chart requires of
+a key a ModelConfig starts to name (giantswarm/giantswarm#40002); the key a
+lab named `tenant-credential-anthropic` before is deleted once the ModelConfig
+names the new one. The chart's admission
 policy fills in the LLM listener as its `baseUrl`. Last, the first developer
 creates an agent's HelmRelease there as a server-side dry run with their own
 Dex token, which RBAC and every admission policy of the namespace (the
