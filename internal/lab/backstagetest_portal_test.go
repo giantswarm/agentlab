@@ -752,10 +752,10 @@ func TestKagentPath(t *testing.T) {
 // muster server list, and "" for a server the list does not name.
 func TestMusterServerState(t *testing.T) {
 	payload := map[string]any{"mcpServers": []any{
-		map[string]any{nameKey: "agentlab-mcp-kubernetes", "state": mcpServerStateAuthRequired},
-		map[string]any{nameKey: "agent-manager", "state": "Connected"},
+		map[string]any{nameKey: "agentlab-mcp-kubernetes", fieldState: mcpServerStateAuthRequired},
+		map[string]any{nameKey: "devctl-proof", fieldState: mcpServerStateConnected},
 	}}
-	for server, want := range map[string]string{"agentlab-mcp-kubernetes": mcpServerStateAuthRequired, "agent-manager": "Connected", "devctl": ""} {
+	for server, want := range map[string]string{"agentlab-mcp-kubernetes": mcpServerStateAuthRequired, "devctl-proof": mcpServerStateConnected, "skill-manager": ""} {
 		if got := musterServerState(payload, server); got != want {
 			t.Errorf("musterServerState(%s) = %q, want %q", server, got, want)
 		}
