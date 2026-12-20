@@ -380,7 +380,7 @@ func (rp *referenceProof) build() error {
 	if err := rp.verifyBuild(); err != nil {
 		return err
 	}
-	note("%s: draft pull request #%d by %s from %s with %d files; every commit the person's; go test and go build pass on this host", session.GetId(), rp.number, view.Author.Login, rp.branch, len(view.Files))
+	note("%s: draft pull request #%d by %s from %s with %d files; every commit the person's and naming its Session where the Harness writes the trailer; go test and go build pass on this host", session.GetId(), rp.number, view.Author.Login, rp.branch, len(view.Files))
 	return nil
 }
 
@@ -518,32 +518,58 @@ func judgeReferencePullRequest(v *referencePullRequestView, login, branch, appDi
 }
 
 // verifyCommits fetches the branch on this host and checks every commit
-// of it beyond the default branch is the person's.
+// of it beyond the default branch is the person's and, where the builder's
+// Harness declares the agent-trailers commit-msg hook, names the builder's
+// Session in its Agent-Session trailer.
 func (rp *referenceProof) verifyCommits() error {
 	if _, err := rp.pr.git(rp.pr.dir, "fetch", "-q", gitOrigin, "+refs/heads/"+rp.branch+":refs/remotes/origin/"+rp.branch); err != nil {
 		return err
 	}
-	out, err := rp.pr.git(rp.pr.dir, "log", "--format=%H %ae %ce", "origin/HEAD..origin/"+rp.branch)
+	out, err := rp.pr.git(rp.pr.dir, "log", "--format=%H %ae %ce %(trailers:key=Agent-Session,valueonly,separator=%x2C)", "origin/HEAD..origin/"+rp.branch)
 	if err != nil {
 		return err
 	}
-	return judgeReferenceCommits(out, rp.email)
+	ctx, cancel := context.WithTimeout(context.Background(), rp.timeout)
+	defer cancel()
+	hook, err := harnessDeclaresAgentTrailers(ctx, rp.harness)
+	if err != nil {
+		return err
+	}
+	session := ""
+	if hook {
+		session = rp.builder.GetId()
+	} else {
+		rp.gaps = append(rp.gaps, fmt.Sprintf("the Harness %s declares no agent-trailers commit-msg hook, so the commits name no Session (giantswarm/giantswarm#39421)", rp.harness))
+	}
+	return judgeReferenceCommits(out, rp.email, session)
 }
 
 // judgeReferenceCommits is the verdict on the branch's commits, one
-// "<sha> <author email> <committer email>" line each: at least one, all
-// authored and committed by the person.
-func judgeReferenceCommits(log, email string) error {
+// "<sha> <author email> <committer email> [<Agent-Session values>]" line
+// each: at least one, all authored and committed by the person and, with a
+// session, each carrying exactly that Agent-Session (kagent's actor name
+// lowercases the Session id).
+func judgeReferenceCommits(log, email, session string) error {
 	var problems []string
 	count := 0
 	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) != 3 {
+		if len(fields) < 3 || len(fields) > 4 {
 			continue
 		}
 		count++
 		if fields[1] != email || fields[2] != email {
 			problems = append(problems, fmt.Sprintf("%s authored by %s and committed by %s, want %s", shortSHA(fields[0]), fields[1], fields[2], email))
+		}
+		if session == "" {
+			continue
+		}
+		got := ""
+		if len(fields) == 4 {
+			got = fields[3]
+		}
+		if !strings.EqualFold(got, session) {
+			problems = append(problems, fmt.Sprintf("%s carries Agent-Session %q, want %s", shortSHA(fields[0]), got, session))
 		}
 	}
 	if count == 0 {
@@ -553,6 +579,37 @@ func judgeReferenceCommits(log, email string) error {
 		return errors.New(strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// harnessDeclaresAgentTrailers reports whether the Harness's git
+// configuration (its GIT_CONFIG_KEY_<n> entries) defines the agent-trailers
+// commit-msg hook the agent-platform chart renders with workspaces on.
+func harnessDeclaresAgentTrailers(ctx context.Context, name string) (bool, error) {
+	gvr, err := gvrFor("harnesses.api.kagent.dev")
+	if err != nil {
+		return false, err
+	}
+	obj, err := getObject(ctx, gvr, kagentNamespace, name)
+	if err != nil {
+		return false, fmt.Errorf("read the Harness %s/%s: %w", kagentNamespace, name, err)
+	}
+	var harness struct {
+		Spec struct {
+			Env []struct {
+				Name  string `json:"name"`
+				Value string `json:"value"`
+			} `json:"env"`
+		} `json:"spec"`
+	}
+	if err := decodeObject(obj, &harness); err != nil {
+		return false, err
+	}
+	for _, e := range harness.Spec.Env {
+		if strings.HasPrefix(e.Name, "GIT_CONFIG_KEY_") && e.Value == "hook.agent-trailers.command" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // verifyBuild runs go test and go build of the program on this host, at
@@ -796,7 +853,7 @@ func (rp *referenceProof) audit() error {
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
 	}
-	rp.gaps = append(rp.gaps, "GitHub marks the pull request and the review as the person \"via\" the agents' App, but the commits carry no mark and nothing on GitHub names which agent or Session acted; the platform records that (Session, Agent, creator) and the agents write a Session line (giantswarm/giantswarm#39421)")
+	rp.gaps = append(rp.gaps, "GitHub marks the pull request and the review as the person \"via\" the agents' App; a review names its Session only in the line the agent writes (giantswarm/giantswarm#39421)")
 	return nil
 }
 
