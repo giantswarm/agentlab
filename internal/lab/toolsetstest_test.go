@@ -154,7 +154,7 @@ func TestNamesOutside(t *testing.T) {
 func TestJudgeSignedOutFixture(t *testing.T) {
 	pending := &filterToolsResponse{ToolsetRequiringAuth: []pendingServer{{Name: oauthFixtureServer, ToolPrefix: "x_" + oauthFixtureServer + "_"}}}
 	challenge := func(status, server, authURL string) *toolEnvelope {
-		env := &toolEnvelope{IsError: true, StructuredContent: map[string]any{"status": status, serverKey: server, "authUrl": authURL}}
+		env := &toolEnvelope{IsError: true, StructuredContent: map[string]any{fieldStatus: status, serverKey: server, "authUrl": authURL}}
 		env.Content = append(env.Content, struct {
 			Text string `json:"text"`
 		}{Text: "auth_required: server '" + server + "' requires authentication"})
@@ -215,7 +215,7 @@ func agentTemplateBinding(name, server string) *unstructured.Unstructured {
 	template := customObject(gvkAgentTemplate, kagentNamespace, name, nil)
 	if server != "" {
 		_ = unstructured.SetNestedSlice(template.Object, []any{map[string]any{
-			"mcp": map[string]any{"server": map[string]any{fieldKind: remoteMCPServerKind, nameKey: server}},
+			"mcp": map[string]any{serverKey: map[string]any{fieldKind: remoteMCPServerKind, nameKey: server}},
 		}}, "spec", "tools")
 	}
 	return template

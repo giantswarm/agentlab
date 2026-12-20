@@ -9,9 +9,9 @@ func TestHarnessReady(t *testing.T) {
 		want   bool
 	}{
 		{"kagent 2.0 Harness, no status", agentStatus{}, true},
-		{"1.x Harness, Ready", agentStatus{Conditions: []templateCondition{{Type: "Ready", Status: conditionTrue}}}, true},
-		{"1.x Harness, not Ready", agentStatus{Conditions: []templateCondition{{Type: "Ready", Status: "False", Message: "image pull"}}}, false},
-		{"1.x Harness, no Ready condition yet", agentStatus{Conditions: []templateCondition{{Type: "Accepted", Status: conditionTrue}}}, false},
+		{"1.x Harness, Ready", agentStatus{Conditions: []templateCondition{{Type: conditionReady, Status: conditionTrue}}}, true},
+		{"1.x Harness, not Ready", agentStatus{Conditions: []templateCondition{{Type: "Ready", Status: condFalse, Message: "image pull"}}}, false},
+		{"1.x Harness, no Ready condition yet", agentStatus{Conditions: []templateCondition{{Type: conditionAccepted, Status: conditionTrue}}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, state := harnessReady(tc.status); got != tc.want {

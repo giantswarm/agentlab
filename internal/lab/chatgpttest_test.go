@@ -17,7 +17,7 @@ const testDevelopers = "developers"
 // counts only once kagent accepted it.
 func TestJudgeChatGPTModel(t *testing.T) {
 	model := func(secret, accepted string) *unstructured.Unstructured {
-		spec := map[string]any{modelField: config.DefaultChatGPTSubscriptionModel, "openAI": map[string]any{"baseUrl": config.ChatGPTCodexBaseURL}}
+		spec := map[string]any{modelField: config.DefaultChatGPTSubscriptionModel, "openAI": map[string]any{fieldBaseURL: config.ChatGPTCodexBaseURL}}
 		if secret != "" {
 			spec["apiKeySecret"] = secret
 		}

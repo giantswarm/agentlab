@@ -142,7 +142,7 @@ func TestImageTag(t *testing.T) {
 // worker at all is one entry.
 // stepPod is a pod of one container on the image, Ready or not.
 func stepPod(name, img string, ready bool) unstructured.Unstructured {
-	status := "False"
+	status := condFalse
 	if ready {
 		status = "True"
 	}
@@ -413,7 +413,7 @@ func TestSplitLeftovers(t *testing.T) {
 // leftovers, a failed read one without a name.
 func TestFootprintLeftovers(t *testing.T) {
 	left := footprintLeftovers(substrateFootprint{
-		templates: []substrateTemplate{{namespace: kagentNamespace, name: testStepTemplate, phase: "Ready"}},
+		templates: []substrateTemplate{{namespace: kagentNamespace, name: testStepTemplate, phase: conditionReady}},
 		actors:    []substrateActor{{id: testEarlierActor, templateName: testStepTemplate, state: "DELETING"}},
 	})
 	if len(left) != 2 || left[0].name != testStepTemplate || left[1].name != testEarlierActor {

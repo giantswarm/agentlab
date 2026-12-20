@@ -31,7 +31,7 @@ func readyTemplate(name string) *unstructured.Unstructured {
 	template.SetAnnotations(map[string]string{displayNameAnnotation: "Smoke", iconURLAnnotation: testIconURL})
 	_ = unstructured.SetNestedField(template.Object, "default-model-config", "spec", "modelConfig", nameKey)
 	_ = unstructured.SetNestedSlice(template.Object, []any{map[string]any{
-		nameKey: testSkillName, "source": map[string]any{"git": map[string]any{"url": testSkillURL, "commit": testCommit}, "path": testSkillName},
+		nameKey: testSkillName, "source": map[string]any{"git": map[string]any{urlKey: testSkillURL, "commit": testCommit}, "path": testSkillName},
 	}}, "spec", "skills")
 	return template
 }
@@ -55,8 +55,8 @@ func readyAgentObject(name, harness, readyStatus, readyMessage string) *unstruct
 	_ = unstructured.SetNestedField(agent.Object, testRevision, fieldStatus, "latestSuccessfulRevision")
 	_ = unstructured.SetNestedStringSlice(agent.Object, []string{"tool narrowing downgraded"}, fieldStatus, "warnings")
 	_ = unstructured.SetNestedSlice(agent.Object, []any{
-		map[string]any{fieldType: "Accepted", fieldStatus: conditionTrue, fieldReason: "Accepted", fieldMessage: "Agent accepted"},
-		map[string]any{fieldType: condReady, fieldStatus: readyStatus, fieldReason: "Ready", fieldMessage: readyMessage},
+		map[string]any{fieldType: conditionAccepted, fieldStatus: conditionTrue, fieldReason: "Accepted", fieldMessage: "Agent accepted"},
+		map[string]any{fieldType: condReady, fieldStatus: readyStatus, fieldReason: conditionReady, fieldMessage: readyMessage},
 	}, fieldStatus, fieldConditions)
 	return agent
 }

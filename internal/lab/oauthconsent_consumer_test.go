@@ -145,7 +145,7 @@ func TestConsumerMCPReadSupportsStatelessProtectedResources(t *testing.T) {
 		switch message.Method {
 		case "initialize":
 			result = mcp.InitializeResult{
-				ProtocolVersion: "2025-11-25", ServerInfo: mcp.Implementation{Name: "fixture", Version: "1"},
+				ProtocolVersion: "2025-11-25", ServerInfo: mcp.Implementation{Name: fixtureName, Version: "1"},
 				Capabilities: mcp.ServerCapabilities{Tools: &struct {
 					ListChanged bool `json:"listChanged,omitempty"`
 				}{}},

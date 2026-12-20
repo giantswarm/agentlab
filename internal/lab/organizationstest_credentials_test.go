@@ -303,7 +303,7 @@ func serverListing(t *testing.T, keys ...string) *mcp.CallToolResult {
 		ns, name, _ := strings.Cut(key, "/")
 		servers = append(servers, map[string]string{nameKey: name, namespaceKey: ns})
 	}
-	listing, err := json.Marshal(map[string]any{"mcpServers": servers, "total": len(servers)})
+	listing, err := json.Marshal(map[string]any{fieldMCPServers: servers, "total": len(servers)})
 	if err != nil {
 		t.Error(err)
 	}

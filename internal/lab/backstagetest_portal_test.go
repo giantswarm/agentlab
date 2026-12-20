@@ -322,7 +322,7 @@ func streamFixture(state string) string {
 		{frameArtifact: map[string]any{fieldTaskID: testTaskID, fieldArtifact: map[string]any{fieldArtifactID: testArtifactID, fieldParts: []map[string]any{{fieldText: "ong"}}}, "append": true}},
 		{frameArtifact: map[string]any{fieldTaskID: testTaskID, fieldArtifact: map[string]any{fieldArtifactID: testArtifactID, fieldParts: []map[string]any{{fieldText: testPong}}}, "lastChunk": true}},
 		{"statusUpdate": map[string]any{fieldTaskID: testTaskID, fieldContextID: testContextID,
-			fieldStatus: map[string]any{fieldState: state, "message": map[string]any{fieldMessageID: "m-2", fieldRole: "ROLE_AGENT", fieldParts: []map[string]any{{fieldText: testPong}}}}}},
+			fieldStatus: map[string]any{fieldState: state, fieldMessage: map[string]any{fieldMessageID: "m-2", fieldRole: "ROLE_AGENT", fieldParts: []map[string]any{{fieldText: testPong}}}}}},
 	}
 	var b strings.Builder
 	for _, f := range frames {
@@ -558,7 +558,7 @@ func TestSessionsRoutes(t *testing.T) {
 func rosterTemplate(name, binds string) map[string]any {
 	spec := map[string]any{"modelConfig": map[string]any{nameKey: testModelConfig}}
 	if binds != "" {
-		spec["tools"] = []any{map[string]any{"mcp": map[string]any{"server": map[string]any{fieldKind: remoteMCPServerKind, nameKey: binds}}}}
+		spec["tools"] = []any{map[string]any{"mcp": map[string]any{serverKey: map[string]any{fieldKind: remoteMCPServerKind, nameKey: binds}}}}
 	}
 	return map[string]any{
 		fieldAPIVersion: agentTemplateAPIVersion, fieldKind: kindAgentTemplate,
@@ -609,7 +609,7 @@ func TestRoster(t *testing.T) {
 	carriers := map[string]any{listItemsKey: []any{map[string]any{
 		fieldAPIVersion: agentTemplateAPIVersion, fieldKind: remoteMCPServerKind,
 		fieldMetadata: map[string]any{nameKey: testRosterRelease, fieldNamespace: kagentNamespace},
-		fieldSpec:     map[string]any{"url": testMusterURL, "headersFrom": []any{map[string]any{nameKey: toolsetHeader, "value": presetReadOnly + "," + workflowIncidentTriage}}},
+		fieldSpec:     map[string]any{urlKey: testMusterURL, "headersFrom": []any{map[string]any{nameKey: toolsetHeader, "value": presetReadOnly + "," + workflowIncidentTriage}}},
 	}}}
 	fp.mux.HandleFunc(portalKubeProxyAPI+"/apis/"+kagentAPIVersion+"/agents", func(w http.ResponseWriter, r *http.Request) {
 		fp.headers[r.URL.Path] = r.Header.Clone()
@@ -752,7 +752,7 @@ func TestKagentPath(t *testing.T) {
 // TestMusterServerState: the state of the named server in the portal's
 // muster server list, and "" for a server the list does not name.
 func TestMusterServerState(t *testing.T) {
-	payload := map[string]any{"mcpServers": []any{
+	payload := map[string]any{fieldMCPServers: []any{
 		map[string]any{nameKey: "agentlab-mcp-kubernetes", fieldState: mcpServerStateAuthRequired},
 		map[string]any{nameKey: "devctl-proof", fieldState: mcpServerStateConnected},
 	}}
@@ -771,8 +771,8 @@ func TestEnsureMCPKubernetesSignInKeepsAnExistingGrant(t *testing.T) {
 	fp := newFakePortal(t)
 	ps := fp.session("admin@lab.local")
 	server := ps.cfg.MCPServerName()
-	fp.handle(portalMusterAPI+"/servers", http.StatusOK, map[string]any{"mcpServers": []any{map[string]any{nameKey: server, "state": mcpServerStateAuthRequired}}})
-	fp.handle(portalMusterAPI+"/auth/login", http.StatusOK, map[string]any{"status": statusConnected, "message": "Server '" + server + "' is already authenticated."})
+	fp.handle(portalMusterAPI+"/servers", http.StatusOK, map[string]any{"mcpServers": []any{map[string]any{nameKey: server, fieldState: mcpServerStateAuthRequired}}})
+	fp.handle(portalMusterAPI+"/auth/login", http.StatusOK, map[string]any{fieldStatus: statusConnected, "message": "Server '" + server + "' is already authenticated."})
 
 	if _, err := signInChallengeViaPortal(ps, server); !errors.Is(err, errAlreadySignedIn) {
 		t.Fatalf("signInChallengeViaPortal: %v, want errAlreadySignedIn", err)
