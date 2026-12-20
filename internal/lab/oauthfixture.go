@@ -80,6 +80,9 @@ const (
 	// maxSignInForms bounds the Dex login forms one sign-in answers: the
 	// identity check's and the upstream's.
 	maxSignInForms = 2
+	// maxSignInConsents bounds the consent pages one sign-in answers after
+	// the first Dex form: the server's own authorization server's.
+	maxSignInConsents = 1
 	// mcpServerStateAuthRequired is the CRD status.state of a reachable remote
 	// server that answered 401 — muster's api.StateAuthRequired, spelled the
 	// CRD way.
@@ -351,21 +354,38 @@ func completeSignInVia(transport http.RoundTripper, challengeURL string, user *c
 	}
 	// muster's identity check signs the person in to Dex before the
 	// upstream's own authorization does, so the chain can show a second
-	// login form, one per authorization request. The same form again is a
-	// refused login.
+	// login form, one per authorization request, and a server's own
+	// authorization server asks the person to allow muster's client between
+	// them (mcp-oauth's consent page). The walk answers each page as it comes.
+	// The same form again is a refused login.
 	answered := map[string]bool{}
-	for strings.Contains(resp.Request.URL.Path, "/auth/local") && len(answered) < maxSignInForms {
-		form := resp.Request.URL.String()
-		if answered[form] {
-			return fmt.Errorf("the sign-in's Dex login form refused %s's credentials (the form again at %s):\n%.300s", user.Email, form, excerpt(string(body), 300))
+	for consents := 0; ; {
+		if strings.Contains(resp.Request.URL.Path, "/auth/local") && len(answered) < maxSignInForms {
+			form := resp.Request.URL.String()
+			if answered[form] {
+				return fmt.Errorf("the sign-in's Dex login form refused %s's credentials (the form again at %s):\n%.300s", user.Email, form, excerpt(string(body), 300))
+			}
+			answered[form] = true
+			resp, err = browser.PostForm(form, url.Values{"login": {user.Email}, passwordParam: {user.Password}})
+			if err != nil {
+				return err
+			}
+			body, _ = io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			continue
 		}
-		answered[form] = true
-		resp, err = browser.PostForm(form, url.Values{"login": {user.Email}, passwordParam: {user.Password}})
+		if consents == maxSignInConsents {
+			break
+		}
+		next, nextBody, err := approveConsentPage(browser, resp, body)
 		if err != nil {
 			return err
 		}
-		body, _ = io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
+		if next == resp {
+			break
+		}
+		resp, body = next, nextBody
+		consents++
 	}
 	final := resp.Request.URL.String()
 	if resp.StatusCode != http.StatusOK || !done(resp.Request.URL, body) {
