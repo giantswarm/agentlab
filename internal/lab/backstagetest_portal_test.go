@@ -747,3 +747,17 @@ func TestKagentPath(t *testing.T) {
 		t.Errorf("kagentPath with a query = %q", got)
 	}
 }
+
+// TestMusterServerState: the state of the named server in the portal's
+// muster server list, and "" for a server the list does not name.
+func TestMusterServerState(t *testing.T) {
+	payload := map[string]any{"mcpServers": []any{
+		map[string]any{nameKey: "agentlab-mcp-kubernetes", "state": mcpServerStateAuthRequired},
+		map[string]any{nameKey: "agent-manager", "state": "Connected"},
+	}}
+	for server, want := range map[string]string{"agentlab-mcp-kubernetes": mcpServerStateAuthRequired, "agent-manager": "Connected", "devctl": ""} {
+		if got := musterServerState(payload, server); got != want {
+			t.Errorf("musterServerState(%s) = %q, want %q", server, got, want)
+		}
+	}
+}

@@ -672,6 +672,49 @@ func loggedAcceptedToken(logs, email string) bool {
 	return false
 }
 
+// ensureMCPKubernetesSignIn is the portal's Sign in for the lab's
+// mcp-kubernetes while the person's server list shows it Auth Required: an
+// agent calls it with the person's own sign-in (grantScope subject), so
+// without one the first turn ends asking for it. The sign-in is walked
+// headlessly, as the person's browser would.
+func (ps *portalSession) ensureMCPKubernetesSignIn() error {
+	server := ps.cfg.MCPServerName()
+	status, payload, err := ps.musterGet("/servers" + installationQuery)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("muster /servers answered %d: %.200v", status, payload)
+	}
+	state := musterServerState(payload, server)
+	if state != mcpServerStateAuthRequired {
+		return nil
+	}
+	step("The portal's Sign in for %s as %s, completed headlessly: the agent's tool calls go out on the person's sign-in", server, ps.user.Email)
+	challenge, err := signInChallengeViaPortal(ps, server)
+	if err != nil {
+		return err
+	}
+	if err := completeSignIn(challenge, ps.user); err != nil {
+		return fmt.Errorf("signing %s in to %s: %w", ps.user.Email, server, err)
+	}
+	note("%s signed in to %s through the portal", ps.user.Email, server)
+	return nil
+}
+
+// musterServerState is the state the portal's muster server list gives
+// server; "" when the list does not name it.
+func musterServerState(payload any, server string) string {
+	servers, _ := unwrapKey(payload, "mcpServers").([]any)
+	for _, s := range servers {
+		if m, ok := s.(map[string]any); ok && m[nameKey] == server {
+			state, _ := m["state"].(string)
+			return state
+		}
+	}
+	return ""
+}
+
 // codeword is the fact turn one tells and turn two must recall: a word the
 // model cannot guess, readable in the notes.
 func codeword() string {
@@ -712,6 +755,10 @@ func proveChat(primary *portalSession, others []*portalSession, agent portalAgen
 		return nil, fmt.Errorf("GET %s resolved %v, not the person %s — the controller attributes the call to someone else", kagentMePath, me, email)
 	}
 	note("installation %s reachable=%v; %s resolves to %s", platformRelease, installations.Installations[idx].Reachable, kagentMePath, email)
+
+	if err := primary.ensureMCPKubernetesSignIn(); err != nil {
+		return nil, err
+	}
 
 	word := codeword()
 	firstMessage := fmt.Sprintf("The codeword of this conversation is %s. %s", word, portalToolPrompt)
