@@ -66,12 +66,17 @@ const (
 	// start conversations with them.
 	organizationUserRole = "agent-platform:user"
 	// organizationModel is the ModelConfig the lab gives an organization,
-	// and organizationModelSecret its key: a tenant credential (the chart
-	// admits a ModelConfig's key only from a Secret with that prefix), under
-	// the key every lab Secret of the Anthropic key holds it (anthropic.go).
-	organizationModel          = "anthropic"
-	organizationModelSecret    = "tenant-credential-anthropic" // #nosec G101 -- a Secret's NAME, not a credential
-	organizationModelSecretKey = anthropicSecretKey
+	// and organizationModelSecret its key: a tenant credential named for the
+	// kind that uses it, tenant-credential-model- (the chart admits a
+	// ModelConfig's key only from a Secret with the tenant-credential- prefix,
+	// and refuses a ModelConfig that starts to name one without its kind,
+	// giantswarm/giantswarm#40002), under the key every lab Secret of the
+	// Anthropic key holds it (anthropic.go). organizationLegacyModelSecret is
+	// the name labs used before, removed once the ModelConfig names the new one.
+	organizationModel             = "anthropic"
+	organizationModelSecret       = "tenant-credential-model-anthropic" // #nosec G101 -- a Secret's NAME, not a credential
+	organizationLegacyModelSecret = "tenant-credential-anthropic"       // #nosec G101 -- a Secret's NAME, not a credential
+	organizationModelSecretKey    = anthropicSecretKey
 	// The default-ModelConfig marks: the operator release the chart pins
 	// reads the first, later releases the second (agent-platform-operator#16,
 	// agent-platform#1276). The lab's one model carries both.
@@ -466,6 +471,9 @@ func ensureOrganizationModel(cfg *config.Config, ns string) error {
 	defer cancel()
 	if _, err := applyManifests(ctx, []byte(organizationModelManifest(ns, cfg.AIModel))); err != nil {
 		return fmt.Errorf("the ModelConfig %s/%s: %w", ns, organizationModel, err)
+	}
+	if err := deleteObject(ctx, gvrSecrets, ns, organizationLegacyModelSecret, 0); err != nil {
+		return fmt.Errorf("the organization's former model key: %w", err)
 	}
 	return nil
 }

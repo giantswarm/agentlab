@@ -1850,7 +1850,9 @@ repository, as the admin, on the real GitHub:
    The verdict is read from GitHub and this host, never from the agent's
    words: a draft pull request by the person from the run's branch with the
    program and its test and nothing else, every commit authored and
-   committed by the person, the turn's tool outputs showing `go test` passing
+   committed by the person and, where the builder's Harness declares the
+   `agent-trailers` commit-msg hook (agent-platform with workspaces on), each
+   naming the builder's Session in one `Agent-Session` trailer, the turn's tool outputs showing `go test` passing
    and the binary's greeting, and this host's `go test` and `go build`
    passing on the pushed head.
 3. The reviewer's Session, with the admin's grant and the `github`
@@ -1870,8 +1872,9 @@ repository permissions (push, and on a repository the person administers,
 merge and bypass), because forge writes made with `gh` are not limited by the
 agent's toolset (giantswarm/giantswarm#39105); and GitHub records every
 commit, pull request and review as the person (pull requests and reviews
-"via" the agents' App, commits with no mark), so which agent acted is
-recorded by the platform, not by GitHub (giantswarm/giantswarm#39421).
+"via" the agents' App); a commit names its Session in its `Agent-Session`
+trailer only where the Harness declares the hook, which the part otherwise
+prints as not enforced (giantswarm/giantswarm#39421).
 
 The Sessions, the agents, the workspace, the pull request (closed) and its
 branch are removed on every path. A grant the run created is dropped; a grant
