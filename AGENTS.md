@@ -140,7 +140,7 @@ with Dex doing the logins.
   ModelConfig and Backstage's ai-chat both use `aiModel` from `agentlab.yaml`
   (Anthropic only); the API key lives only in the Secrets
   `kagent/kagent-anthropic`, the portal's `agent-platform/agentlab-anthropic`
-  and each lab organization's `tenant-credential-anthropic` (organizations.go)
+  and each lab organization's `tenant-credential-model-anthropic` (organizations.go)
   — never in `agentlab.yaml` or `state/` — which
   every `up`/`platform` fills (anthropic.go): from the reference
   `aiKey.source` records, read in agentlab's process through `op`, `sops` or
