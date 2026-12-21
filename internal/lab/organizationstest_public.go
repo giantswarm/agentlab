@@ -842,6 +842,9 @@ func (pub *organizationsPublic) publish() error {
 // connectorManagerToolPrefix is how muster names connector-manager's tools.
 const connectorManagerToolPrefix = "x_connector-manager_"
 
+// deleteConnectorTool is connector-manager's tool that deletes a connector.
+const deleteConnectorTool = "delete_connector"
+
 // publicProofConnectorTargets are where the part writes its connector:
 // agentlab-b's public namespace (public: true) and its own namespace.
 func (pub *organizationsPublic) publicProofConnectorTargets() []connectorTarget {
@@ -871,7 +874,9 @@ func createPublicProofConnector(session *musterSession, organization string, tar
 
 // writePublicProofConnector calls connector-manager's tool on the fixture
 // connector in organization's target, as a dry run and then for real, and
-// refuses an answer that names another connector, namespace or dry run.
+// refuses an answer of another dry run, one that names another connector or
+// namespace, and a delete's that does not say it deleted: delete_connector
+// answers deleted, not the connector.
 func writePublicProofConnector(session *musterSession, tool, organization string, target connectorTarget, arguments map[string]any) error {
 	arguments[organizationArg] = organization
 	arguments[publicArg] = target.public
@@ -880,6 +885,7 @@ func writePublicProofConnector(session *musterSession, tool, organization string
 		arguments["dryRun"] = dryRun
 		var result struct {
 			DryRun    bool `json:"dryRun"`
+			Deleted   bool `json:"deleted"`
 			Connector struct {
 				Name      string `json:"name"`
 				Namespace string `json:"namespace"`
@@ -887,6 +893,13 @@ func writePublicProofConnector(session *musterSession, tool, organization string
 		}
 		if err := session.callServerJSON(connectorManagerToolPrefix+tool, arguments, &result); err != nil {
 			return fmt.Errorf("%s %s/%s (dry run %t): %w", tool, target.namespace, organizationsPublicMCPServer, dryRun, err)
+		}
+		if tool == deleteConnectorTool {
+			if result.DryRun != dryRun || result.Deleted == dryRun {
+				return fmt.Errorf("%s of %s/%s returned dryRun=%t deleted=%t, want dryRun=%t deleted=%t", tool,
+					target.namespace, organizationsPublicMCPServer, result.DryRun, result.Deleted, dryRun, !dryRun)
+			}
+			continue
 		}
 		if result.Connector.Name != organizationsPublicMCPServer || result.Connector.Namespace != target.namespace || result.DryRun != dryRun {
 			return fmt.Errorf("%s returned %s/%s with dryRun=%t, want %s/%s with dryRun=%t", tool,
@@ -912,7 +925,7 @@ func (pub *organizationsPublic) connectorManagerDeletes() (string, error) {
 	}
 	targets := pub.publicProofConnectorTargets()
 	for _, target := range targets {
-		if err := writePublicProofConnector(s, "delete_connector", b, target, map[string]any{modeArg: modeApply}); err != nil {
+		if err := writePublicProofConnector(s, deleteConnectorTool, b, target, map[string]any{modeArg: modeApply}); err != nil {
 			return "", err
 		}
 		gone := waitFor(int(organizationsMusterSettle/pollInterval), pollInterval, func() bool {
