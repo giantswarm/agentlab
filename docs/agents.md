@@ -877,6 +877,10 @@ diagnosis, and the next run deletes them first.
 
 ### The public part
 
+The public proof requires connector-manager with organization and public
+namespace support. It creates both fixture connectors through muster and
+connector-manager, then checks that they connect and exercise their tools.
+
 `organizations-test --part public` proves that an organization shares
 agents and MCP servers with every person on the installation through its
 public namespace (giantswarm/giantswarm#39646, the organization-sharing

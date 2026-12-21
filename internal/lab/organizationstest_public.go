@@ -51,6 +51,7 @@ import (
 // plan) is not here.
 const (
 	organizationPublicPart = "public"
+	connectorPresetArg     = "preset"
 	// OrganizationPublicOperatorFloor and OrganizationPublicManagerFloor are
 	// the first agent-platform-operator, which keeps every organization's
 	// public namespace with the everyone binding
@@ -539,26 +540,6 @@ func listIssuesCalls(calls []proFakeCall) int {
 	return n
 }
 
-// publicMCPServerManifest is the fixture's MCPServer in a namespace of
-// agentlab-b: the fake, no auth, started.
-func publicMCPServerManifest(ns string) string {
-	return fmt.Sprintf(`apiVersion: muster.giantswarm.io/v1alpha1
-kind: MCPServer
-metadata:
-  name: %s
-  namespace: %s
-  labels:
-    %s: %s
-spec:
-  description: >-
-    Lab fixture of agentlab organizations-test --part public: a fixed board
-    over MCP, which muster calls with no identity. Not a real integration.
-  type: streamable-http
-  url: %s
-  autoStart: true
-`, organizationsPublicMCPServer, ns, organizationsTestLabel, organizationsTestMark, publicMCPURL)
-}
-
 // removePublicFixtures deletes what the public part writes in an
 // organization's namespace and public namespace, best effort: the MCP
 // server and the moved agent in both, and in the public namespace the public
@@ -841,8 +822,12 @@ func (pub *organizationsPublic) publish() error {
 	if err := pub.startFixture(); err != nil {
 		return err
 	}
-	for _, ns := range []string{publicB, nsB} {
-		if err := applyOrganizationManifest(publicMCPServerManifest(ns)); err != nil {
+	for _, target := range []struct {
+		namespace string
+		public    bool
+	}{{publicB, true}, {nsB, false}} {
+		ns := target.namespace
+		if err := createPublicProofConnector(s, b, target.public, ns); err != nil {
 			return err
 		}
 		state, err := waitTenantMCPServerState(ns, organizationsPublicMCPServer, mcpServerStateConnected)
@@ -850,6 +835,41 @@ func (pub *organizationsPublic) publish() error {
 			return err
 		}
 		note("MCPServer %s %s", tenantServerKey(ns, organizationsPublicMCPServer), state)
+	}
+	return nil
+}
+
+func createPublicProofConnector(session *musterSession, organization string, public bool, namespace string) error {
+	const tool = "x_connector-manager_create_connector"
+	arguments := map[string]any{
+		organizationArg:    organization,
+		publicArg:          public,
+		nameKey:            organizationsPublicMCPServer,
+		modeArg:            modeApply,
+		connectorPresetArg: "allow-all",
+		crSpec: map[string]any{
+			"description": "Agentlab public connector fixture",
+			"type":        "streamable-http",
+			urlKey:        publicMCPURL,
+			"autoStart":   true,
+		},
+	}
+	for _, dryRun := range []bool{true, false} {
+		arguments["dryRun"] = dryRun
+		var result struct {
+			DryRun    bool `json:"dryRun"`
+			Connector struct {
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"connector"`
+		}
+		if err := session.callServerJSON(tool, arguments, &result); err != nil {
+			return fmt.Errorf("create %s/%s (dry run %t): %w", namespace, organizationsPublicMCPServer, dryRun, err)
+		}
+		if result.Connector.Name != organizationsPublicMCPServer || result.Connector.Namespace != namespace || result.DryRun != dryRun {
+			return fmt.Errorf("%s returned %s/%s with dryRun=%t, want %s/%s with dryRun=%t", tool,
+				result.Connector.Namespace, result.Connector.Name, result.DryRun, namespace, organizationsPublicMCPServer, dryRun)
+		}
 	}
 	return nil
 }
