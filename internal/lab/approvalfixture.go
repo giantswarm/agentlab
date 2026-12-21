@@ -10,6 +10,11 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 )
 
+// ApprovalFixtureCommand is the hidden command that serves the fixture.
+const ApprovalFixtureCommand = "approval-fixture"
+
+const approvalFixtureCommand = ApprovalFixtureCommand
+
 func ServeApprovalFixture(listen string) error {
 	return (&http.Server{Addr: listen, Handler: approvalFixtureHandler(), ReadHeaderTimeout: kubeReadTimeout}).ListenAndServe()
 }

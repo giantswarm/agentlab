@@ -64,7 +64,7 @@ func ApprovalTest(configuration *config.Config, followUp bool) error {
 	}
 	name := "approval-test-" + fmt.Sprint(time.Now().Unix())
 	step("Starting an isolated read-only MCP fixture with per-marker call counts")
-	p.fixture, err = startFakeContainer(configuration, self, fakeContainerSpec{what: "the approval fixture", suffix: "approval-fixture", command: "approval-fixture", healthPath: "/healthz"})
+	p.fixture, err = startFakeContainer(configuration, self, fakeContainerSpec{what: "the approval fixture", suffix: approvalFixtureCommand, command: approvalFixtureCommand, healthPath: "/healthz"})
 	if err != nil {
 		return err
 	}

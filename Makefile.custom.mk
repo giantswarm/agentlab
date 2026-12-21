@@ -42,8 +42,8 @@ test: export GODEBUG := $(if $(GODEBUG),$(GODEBUG)$(comma))netdns=go
 # `make generate-kagent`, and commit hack/kagent-proto/ and internal/kagent/gen/
 # together.
 KAGENT_PROTO_REPO ?= https://github.com/giantswarm/kagent-upstream.git
-KAGENT_PROTO_COMMIT ?= 2d985278ba11a7f1de66be10f04af26cf5c53a4a
-KAGENT_PROTO_FILES := common agent_templates agents sessions runtime system
+KAGENT_PROTO_COMMIT ?= 61b02bd6a9f42e86e94d5741046512908f173c02
+KAGENT_PROTO_FILES := common agent_templates agents sessions runtime system scheduled_runs
 
 # Tag of giantswarm/substrate whose ate-api-server protocol (ateapi.proto) the
 # proofs that drive actors directly speak: the Substrate line's own copy, which
