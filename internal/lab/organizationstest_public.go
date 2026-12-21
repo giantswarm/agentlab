@@ -657,7 +657,8 @@ func (pub *organizationsPublic) musterServesFixture() error {
 	if err != nil {
 		return err
 	}
-	if problem := firstNonEmpty(tenancy.problem(nsLabels, organizationMCPServerLabels), tenancy.privateHostProblem(publicMCPHost)); problem != "" {
+	connectorLabels := labels.Set{managedByLabel: "connector-manager"}
+	if problem := firstNonEmpty(tenancy.problem(nsLabels, connectorLabels), tenancy.privateHostProblem(publicMCPHost)); problem != "" {
 		return errors.New(problem)
 	}
 	return nil

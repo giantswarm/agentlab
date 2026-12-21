@@ -877,9 +877,23 @@ diagnosis, and the next run deletes them first.
 
 ### The public part
 
-The public proof requires connector-manager with organization and public
-namespace support. It creates both fixture connectors through muster and
-connector-manager, then checks that they connect and exercise their tools.
+The public proof creates both fixture connectors through muster and
+connector-manager, waits for them to connect, and calls the fixture's tools.
+For a headless run, add the following to the isolated lab's
+`platform.valuesFiles` overlay and apply it with `agentlab platform`:
+
+```yaml
+components:
+  connector-manager:
+    enabled: true
+    versionRange: 0.6.0-rc.2
+connector-manager:
+  muster:
+    mcpServer:
+      approval:
+        tools:
+          create_connector: Allow
+```
 
 `organizations-test --part public` proves that an organization shares
 agents and MCP servers with every person on the installation through its
