@@ -65,10 +65,34 @@ func TestReferenceReplyNumber(t *testing.T) {
 }
 
 func TestJudgeReferenceCommits(t *testing.T) {
-	require.NoError(t, judgeReferenceCommits("abc1234567 admin@lab.local admin@lab.local\ndef1234567 admin@lab.local admin@lab.local\n", "admin@lab.local"))
-	require.ErrorContains(t, judgeReferenceCommits("", "admin@lab.local"), "no commit")
-	require.ErrorContains(t, judgeReferenceCommits("abc1234567 agent@example.com admin@lab.local", "admin@lab.local"), "agent@example.com")
-	require.ErrorContains(t, judgeReferenceCommits("abc1234567 admin@lab.local bot@example.com", "admin@lab.local"), "bot@example.com")
+	require.NoError(t, judgeReferenceCommits("abc1234567 admin@lab.local admin@lab.local\ndef1234567 admin@lab.local admin@lab.local\n", "admin@lab.local", ""))
+	require.ErrorContains(t, judgeReferenceCommits("", "admin@lab.local", ""), "no commit")
+	require.ErrorContains(t, judgeReferenceCommits("abc1234567 agent@example.com admin@lab.local", "admin@lab.local", ""), "agent@example.com")
+	require.ErrorContains(t, judgeReferenceCommits("abc1234567 admin@lab.local bot@example.com", "admin@lab.local", ""), "bot@example.com")
+}
+
+func TestJudgeReferenceCommitsAgentSession(t *testing.T) {
+	tests := []struct {
+		name    string
+		log     string
+		wantErr string
+	}{
+		{name: "every commit names the Session", log: "abc1234567 admin@lab.local admin@lab.local 7f3c9a\ndef1234567 admin@lab.local admin@lab.local 7f3c9a\n"},
+		{name: "the actor name lowercases the id", log: "abc1234567 admin@lab.local admin@lab.local 7f3c9a"},
+		{name: "a commit without the trailer", log: "abc1234567 admin@lab.local admin@lab.local 7f3c9a\ndef1234567 admin@lab.local admin@lab.local", wantErr: `def1234567 carries Agent-Session ""`},
+		{name: "another Session", log: "abc1234567 admin@lab.local admin@lab.local other", wantErr: `Agent-Session "other"`},
+		{name: "two trailers", log: "abc1234567 admin@lab.local admin@lab.local 7f3c9a,other", wantErr: `Agent-Session "7f3c9a,other"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := judgeReferenceCommits(tt.log, "admin@lab.local", "7F3C9A")
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestJudgeReferenceReview(t *testing.T) {
