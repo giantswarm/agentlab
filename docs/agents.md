@@ -810,8 +810,8 @@ Each missing piece is a `SKIP` naming its fix: agent-manager's
 2026-07-28, commit mode (`github.tokenExchange`, `tenants.commit.repository`)
 and the person's grant of the workspaces' `github` App, a Ready
 kustomize-controller (`flux-engine.instance.components`), and
-agent-platform-operator's commit-mode flags. muster's
-`mcpServerNamespaceSelector` must select the organization namespace for the
+agent-platform-operator's commit-mode flags. muster's namespace selectors
+must select the organization namespace for the
 sign-in verdict, and its OAuth server must accept a redirect URI on a private
 address (`oauth.server.allowPrivateIPRedirectURIs`, which the lab sets with
 `platform.klausGateway`, HACKS.md U43): in the lab muster's own host resolves to

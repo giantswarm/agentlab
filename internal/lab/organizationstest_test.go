@@ -670,17 +670,23 @@ func TestMusterTenancyProblem(t *testing.T) {
 		config string
 		want   string
 	}{
-		"the organization label exists":   {"mcpServerNamespaceSelector:\n  matchExpressions:\n    - key: " + organizationLabel + "\n      operator: Exists\n", ""},
-		"both organizations by name":      {"mcpServerNamespaceSelector:\n  matchExpressions:\n    - key: " + organizationLabel + "\n      operator: In\n      values: [agentlab-a, agentlab-b]\n", ""},
-		"every namespace":                 {"mcpServerNamespaceSelector: {}\n", ""},
-		"the proof's server selected":     {"mcpServerNamespaceSelector: {}\nmcpServerSelector:\n  matchLabels:\n    " + organizationsTestLabel + ": " + organizationsTestMark + "\n", ""},
-		"unset":                           {"namespace: agent-platform\n", "without mcpServerNamespaceSelector"},
-		"null":                            {"mcpServerNamespaceSelector: null\n", "without mcpServerNamespaceSelector"},
-		"another label":                   {"mcpServerNamespaceSelector:\n  matchLabels:\n    team: a\n", "does not select namespace agents-agentlab-a"},
-		"one organization only":           {"mcpServerNamespaceSelector:\n  matchLabels:\n    " + organizationLabel + ": agentlab-a\n", "does not select namespace agents-agentlab-b"},
-		"an invalid operator":             {"mcpServerNamespaceSelector:\n  matchExpressions:\n    - key: a\n      operator: Near\n", "mcpServerNamespaceSelector is invalid"},
-		"the proof's server not selected": {"mcpServerNamespaceSelector: {}\nmcpServerSelector:\n  matchLabels:\n    tier: gold\n", "does not select the proof's MCPServer"},
-		"an invalid server selector":      {"mcpServerNamespaceSelector: {}\nmcpServerSelector:\n  matchExpressions:\n    - key: a\n      operator: Near\n", "mcpServerSelector is invalid"},
+		"the organization label exists":      {"mcpServerNamespaceSelector:\n  matchExpressions:\n    - key: " + organizationLabel + "\n      operator: Exists\n", ""},
+		"both organizations by name":         {"mcpServerNamespaceSelector:\n  matchExpressions:\n    - key: " + organizationLabel + "\n      operator: In\n      values: [agentlab-a, agentlab-b]\n", ""},
+		"every namespace":                    {"mcpServerNamespaceSelector: {}\n", ""},
+		"the proof's server selected":        {"mcpServerNamespaceSelector: {}\nmcpServerSelector:\n  matchLabels:\n    " + organizationsTestLabel + ": " + organizationsTestMark + "\n", ""},
+		"unset":                              {"namespace: agent-platform\n", "without mcpServerNamespaceSelector"},
+		"null":                               {"mcpServerNamespaceSelector: null\n", "without mcpServerNamespaceSelector"},
+		"another label":                      {"mcpServerNamespaceSelector:\n  matchLabels:\n    team: a\n", "does not select namespace agents-agentlab-a"},
+		"one organization only":              {"mcpServerNamespaceSelector:\n  matchLabels:\n    " + organizationLabel + ": agentlab-a\n", "does not select namespace agents-agentlab-b"},
+		"an invalid operator":                {"mcpServerNamespaceSelector:\n  matchExpressions:\n    - key: a\n      operator: Near\n", "mcpServerNamespaceSelector is invalid"},
+		"a list selects either organization": {"mcpServerNamespaceSelectors:\n- matchLabels:\n    " + organizationLabel + ": agentlab-a\n- matchLabels:\n    " + organizationLabel + ": agentlab-b\n", ""},
+		"a list misses an organization":      {"mcpServerNamespaceSelectors:\n- matchLabels:\n    " + organizationLabel + ": agentlab-a\n", "does not select namespace agents-agentlab-b"},
+		"an empty list":                      {"mcpServerNamespaceSelectors: []\n", "without mcpServerNamespaceSelector or mcpServerNamespaceSelectors"},
+		"a null list entry":                  {"mcpServerNamespaceSelectors: [null]\n", "mcpServerNamespaceSelectors[0] needs matchLabels or matchExpressions"},
+		"an empty list entry":                {"mcpServerNamespaceSelectors: [{}]\n", "mcpServerNamespaceSelectors[0] needs matchLabels or matchExpressions"},
+		"the two selector forms":             {"mcpServerNamespaceSelector: {}\nmcpServerNamespaceSelectors: [{matchLabels: {team: a}}]\n", "set mcpServerNamespaceSelector or mcpServerNamespaceSelectors"},
+		"the proof's server not selected":    {"mcpServerNamespaceSelector: {}\nmcpServerSelector:\n  matchLabels:\n    tier: gold\n", "does not select the proof's MCPServer"},
+		"an invalid server selector":         {"mcpServerNamespaceSelector: {}\nmcpServerSelector:\n  matchExpressions:\n    - key: a\n      operator: Near\n", "mcpServerSelector is invalid"},
 	} {
 		tenancy, err := parseMusterTenancy(tc.config)
 		if err != nil {
