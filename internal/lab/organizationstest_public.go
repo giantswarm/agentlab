@@ -632,7 +632,9 @@ func (p *organizationsProof) runPublic() error {
 	if err := pub.publish(); err != nil {
 		return err
 	}
-	for _, c := range slices.Concat(pub.checks(), pub.moveChecks()) {
+	deletes := organizationCheck{surface: surfaceMuster, boundary: "an organization admin deletes the organization's connector from its public namespace and its own namespace with connector-manager's delete_connector (organization, public), dry run first, and muster's MCPServer is gone from both",
+		run: pub.connectorManagerDeletes}
+	for _, c := range slices.Concat(pub.checks(), pub.moveChecks(), []organizationCheck{deletes}) {
 		v, err := c.verdict()
 		if err != nil {
 			return err
@@ -823,12 +825,9 @@ func (pub *organizationsPublic) publish() error {
 	if err := pub.startFixture(); err != nil {
 		return err
 	}
-	for _, target := range []struct {
-		namespace string
-		public    bool
-	}{{publicB, true}, {nsB, false}} {
+	for _, target := range pub.publicProofConnectorTargets() {
 		ns := target.namespace
-		if err := createPublicProofConnector(s, b, target.public, ns); err != nil {
+		if err := createPublicProofConnector(s, b, target); err != nil {
 			return err
 		}
 		state, err := waitTenantMCPServerState(ns, organizationsPublicMCPServer, mcpServerStateConnected)
@@ -840,12 +839,25 @@ func (pub *organizationsPublic) publish() error {
 	return nil
 }
 
-func createPublicProofConnector(session *musterSession, organization string, public bool, namespace string) error {
-	const tool = "x_connector-manager_create_connector"
-	arguments := map[string]any{
-		organizationArg:    organization,
-		publicArg:          public,
-		nameKey:            organizationsPublicMCPServer,
+// connectorManagerToolPrefix is how muster names connector-manager's tools.
+const connectorManagerToolPrefix = "x_connector-manager_"
+
+// publicProofConnectorTargets are where the part writes its connector:
+// agentlab-b's public namespace (public: true) and its own namespace.
+func (pub *organizationsPublic) publicProofConnectorTargets() []connectorTarget {
+	_, _, _, nsB, _, publicB := pub.names()
+	return []connectorTarget{{namespace: publicB, public: true}, {namespace: nsB}}
+}
+
+// connectorTarget is one place of the fixture connector: its namespace and
+// whether that is the organization's public one.
+type connectorTarget struct {
+	namespace string
+	public    bool
+}
+
+func createPublicProofConnector(session *musterSession, organization string, target connectorTarget) error {
+	return writePublicProofConnector(session, "create_connector", organization, target, map[string]any{
 		modeArg:            modeApply,
 		connectorPresetArg: "allow-all",
 		crSpec: map[string]any{
@@ -854,7 +866,16 @@ func createPublicProofConnector(session *musterSession, organization string, pub
 			urlKey:        publicMCPURL,
 			"autoStart":   true,
 		},
-	}
+	})
+}
+
+// writePublicProofConnector calls connector-manager's tool on the fixture
+// connector in organization's target, as a dry run and then for real, and
+// refuses an answer that names another connector, namespace or dry run.
+func writePublicProofConnector(session *musterSession, tool, organization string, target connectorTarget, arguments map[string]any) error {
+	arguments[organizationArg] = organization
+	arguments[publicArg] = target.public
+	arguments[nameKey] = organizationsPublicMCPServer
 	for _, dryRun := range []bool{true, false} {
 		arguments["dryRun"] = dryRun
 		var result struct {
@@ -864,15 +885,47 @@ func createPublicProofConnector(session *musterSession, organization string, pub
 				Namespace string `json:"namespace"`
 			} `json:"connector"`
 		}
-		if err := session.callServerJSON(tool, arguments, &result); err != nil {
-			return fmt.Errorf("create %s/%s (dry run %t): %w", namespace, organizationsPublicMCPServer, dryRun, err)
+		if err := session.callServerJSON(connectorManagerToolPrefix+tool, arguments, &result); err != nil {
+			return fmt.Errorf("%s %s/%s (dry run %t): %w", tool, target.namespace, organizationsPublicMCPServer, dryRun, err)
 		}
-		if result.Connector.Name != organizationsPublicMCPServer || result.Connector.Namespace != namespace || result.DryRun != dryRun {
+		if result.Connector.Name != organizationsPublicMCPServer || result.Connector.Namespace != target.namespace || result.DryRun != dryRun {
 			return fmt.Errorf("%s returned %s/%s with dryRun=%t, want %s/%s with dryRun=%t", tool,
-				result.Connector.Namespace, result.Connector.Name, result.DryRun, namespace, organizationsPublicMCPServer, dryRun)
+				result.Connector.Namespace, result.Connector.Name, result.DryRun, target.namespace, organizationsPublicMCPServer, dryRun)
 		}
 	}
 	return nil
+}
+
+// connectorManagerDeletes deletes the fixture connector from both places
+// with connector-manager's delete_connector and waits until muster's
+// MCPServer is gone from each.
+func (pub *organizationsPublic) connectorManagerDeletes() (string, error) {
+	p := pub.p
+	_, b, _, _, _, _ := pub.names()
+	s, err := openMusterSession(p.cfg, p.adminToken, organizationsPublicClient)
+	if err != nil {
+		return "", err
+	}
+	gvr, err := gvrFor(musterMCPServerResource)
+	if err != nil {
+		return "", err
+	}
+	targets := pub.publicProofConnectorTargets()
+	for _, target := range targets {
+		if err := writePublicProofConnector(s, "delete_connector", b, target, map[string]any{modeArg: modeApply}); err != nil {
+			return "", err
+		}
+		gone := waitFor(int(organizationsMusterSettle/pollInterval), pollInterval, func() bool {
+			ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+			defer cancel()
+			_, err := getObject(ctx, gvr, target.namespace, organizationsPublicMCPServer)
+			return apierrors.IsNotFound(err)
+		})
+		if !gone {
+			return "", fmt.Errorf("MCPServer %s still exists %s after delete_connector", tenantServerKey(target.namespace, organizationsPublicMCPServer), organizationsMusterSettle)
+		}
+	}
+	return fmt.Sprintf("delete_connector removed %s from %s and %s, dry run first", organizationsPublicMCPServer, targets[0].namespace, targets[1].namespace), nil
 }
 
 // startFixture runs the fake pro, answering without a bearer, in a

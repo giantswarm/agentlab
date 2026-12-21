@@ -878,21 +878,24 @@ diagnosis, and the next run deletes them first.
 ### The public part
 
 The public proof creates both fixture connectors through muster and
-connector-manager, waits for them to connect, and calls the fixture's tools.
-For a headless run, add the following to the isolated lab's
-`platform.valuesFiles` overlay and apply it with `agentlab platform`:
+connector-manager (`create_connector` with `organization` and `public`, dry
+run first), waits for them to connect, calls the fixture's tools, and at the
+end deletes both with `delete_connector`. For a headless run, add the
+following to the isolated lab's `platform.valuesFiles` overlay and apply it
+with `agentlab platform` (HACKS.md U55):
 
 ```yaml
 components:
   connector-manager:
     enabled: true
-    versionRange: 0.6.0-rc.2
+    versionRange: ">=0.6.0-rc.2 <0.7.0-0"
 connector-manager:
   muster:
     mcpServer:
       approval:
         tools:
           create_connector: Allow
+          delete_connector: Allow
 ```
 
 `organizations-test --part public` proves that an organization shares
