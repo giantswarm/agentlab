@@ -44,6 +44,6 @@ spec:
             value: /prometheus
       backendRefs:
         # The operator-owned headless Service, same name-stability argument
-        # as PROMETHEUS_URL in mcp-prometheus-values.yaml.tmpl.
+        # as prometheus.url in mcp-prometheus.yaml.tmpl.
         - name: prometheus-operated
           port: 9090

@@ -512,7 +512,7 @@ type Platform struct {
 	Observability bool `yaml:"observability"`
 	// Alertmanager adds the kube-prometheus-stack Alertmanager to the
 	// observability stack, a Prometheus alerting rule that always fires
-	// (AgentlabWatchdog) and ALERTMANAGER_URL on mcp-prometheus, so its alert
+	// (AgentlabWatchdog) and `alertmanager.url` on mcp-prometheus, so its alert
 	// tools (x_prometheus_get_alertmanager_alerts) have alerts to read. Off by
 	// default; --alertmanager turns it on; needs platform.observability. See
 	// docs/observability.md "Alertmanager".
