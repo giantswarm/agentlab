@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/giantswarm/agentlab/internal/config"
@@ -27,10 +28,10 @@ const (
 	kpsChartVersion = "22.0.0" // wraps upstream kube-prometheus-stack 87.3.0
 	// An exact version: the OCIRepository's semver range is this pin, unless
 	// platform.mcpPrometheusChartVersion names another (mcpPrometheusChartFor).
-	mcpPrometheusChartVersion = "0.13.9"
+	mcpPrometheusChartVersion = "0.17.0"
 )
 
-// observabilityNamespace also appears in the templates (the PROMETHEUS_URL and
+// observabilityNamespace also appears in the templates (the prometheus.url and
 // targetNamespace in mcp-prometheus.yaml.tmpl, the MCPServer URL in
 // agent-platform-values), which must stay in agreement.
 const observabilityNamespace = "monitoring"
@@ -52,6 +53,10 @@ const (
 	// kps-kube-prometheus-stack-prometheus as it is).
 	kpsRelease           = "kps"
 	mcpPrometheusRelease = "mcp-prometheus"
+	// mcpPrometheusClientSecret holds mcp-prometheus's Dex client secret
+	// (mcp-prometheus.yaml.tmpl).
+	mcpPrometheusClientSecret    = "mcp-prometheus-dex-client" // #nosec G101 -- a Secret's name
+	mcpPrometheusClientSecretKey = "clientSecret"
 )
 
 // watchdogAlert is the alert the lab's Prometheus fires at all times while
@@ -97,6 +102,11 @@ func observabilityUp(cfg *config.Config) error {
 	}
 	if err := ensureSecretFromFiles(observabilityNamespace, labCASecret, map[string]string{
 		caCertKey: trustBundleFile(cfg),
+	}); err != nil {
+		return err
+	}
+	if err := ensureSecret(observabilityNamespace, mcpPrometheusClientSecret, corev1.SecretTypeOpaque, map[string][]byte{
+		mcpPrometheusClientSecretKey: []byte(config.AgentPlatformClientSecret),
 	}); err != nil {
 		return err
 	}

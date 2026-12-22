@@ -61,8 +61,11 @@ func tenantServerKey(ns, name string) string {
 // server's redirect URI guard.
 type musterTenancy struct {
 	// NamespaceSelector selects the namespaces besides muster's whose
-	// MCPServers muster serves; nil when unset, which selects none.
+	// MCPServers muster serves; nil when unset.
 	NamespaceSelector *metav1.LabelSelector `json:"mcpServerNamespaceSelector"`
+	// NamespaceSelectors is the list form: a namespace any entry selects is
+	// served. muster refuses to start with both forms set.
+	NamespaceSelectors []*metav1.LabelSelector `json:"mcpServerNamespaceSelectors"`
 	// ServerSelector selects the served MCPServers by their own labels; nil
 	// when unset, which selects every one.
 	ServerSelector *metav1.LabelSelector `json:"mcpServerSelector"`
@@ -112,12 +115,20 @@ func (t musterTenancy) selfSignInProblem() string {
 // (labelled serverLabels) in each of namespaces (name to labels), "" when
 // nothing does.
 func (t musterTenancy) problem(namespaces map[string]labels.Set, serverLabels labels.Set) string {
-	if t.NamespaceSelector == nil {
-		return fmt.Sprintf("muster runs without mcpServerNamespaceSelector: it serves no organization namespace's MCPServer. The agent-platform chart is to set it on the label %s with agentPlatformOrganizations.enabled, on a muster range that carries giantswarm/muster#1783", organizationLabel)
+	configured := t.NamespaceSelectors
+	if t.NamespaceSelector != nil {
+		configured = append([]*metav1.LabelSelector{t.NamespaceSelector}, configured...)
 	}
-	selector, err := metav1.LabelSelectorAsSelector(t.NamespaceSelector)
-	if err != nil {
-		return fmt.Sprintf("muster's mcpServerNamespaceSelector is invalid: %v", err)
+	if len(configured) == 0 {
+		return fmt.Sprintf("muster runs without mcpServerNamespaceSelector or mcpServerNamespaceSelectors: it serves no organization namespace's MCPServer. The agent-platform chart sets them on the label %s with agentPlatformOrganizations.enabled", organizationLabel)
+	}
+	selectors := make([]labels.Selector, 0, len(configured))
+	for _, selector := range configured {
+		parsed, err := metav1.LabelSelectorAsSelector(selector)
+		if err != nil {
+			return fmt.Sprintf("muster's namespace selector is invalid: %v", err)
+		}
+		selectors = append(selectors, parsed)
 	}
 	names := make([]string, 0, len(namespaces))
 	for ns := range namespaces {
@@ -125,8 +136,10 @@ func (t musterTenancy) problem(namespaces map[string]labels.Set, serverLabels la
 	}
 	sort.Strings(names)
 	for _, ns := range names {
-		if !selector.Matches(namespaces[ns]) {
-			return fmt.Sprintf("muster's mcpServerNamespaceSelector (%s) does not select namespace %s (labels %s)", selector, ns, namespaces[ns])
+		if !slices.ContainsFunc(selectors, func(selector labels.Selector) bool {
+			return selector.Matches(namespaces[ns])
+		}) {
+			return fmt.Sprintf("muster's namespace selectors (%v) do not select namespace %s (labels %s)", selectors, ns, namespaces[ns])
 		}
 	}
 	if t.ServerSelector != nil {

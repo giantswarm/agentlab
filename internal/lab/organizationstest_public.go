@@ -51,6 +51,7 @@ import (
 // plan) is not here.
 const (
 	organizationPublicPart = "public"
+	connectorPresetArg     = "preset"
 	// OrganizationPublicOperatorFloor and OrganizationPublicManagerFloor are
 	// the first agent-platform-operator, which keeps every organization's
 	// public namespace with the everyone binding
@@ -539,26 +540,6 @@ func listIssuesCalls(calls []proFakeCall) int {
 	return n
 }
 
-// publicMCPServerManifest is the fixture's MCPServer in a namespace of
-// agentlab-b: the fake, no auth, started.
-func publicMCPServerManifest(ns string) string {
-	return fmt.Sprintf(`apiVersion: muster.giantswarm.io/v1alpha1
-kind: MCPServer
-metadata:
-  name: %s
-  namespace: %s
-  labels:
-    %s: %s
-spec:
-  description: >-
-    Lab fixture of agentlab organizations-test --part public: a fixed board
-    over MCP, which muster calls with no identity. Not a real integration.
-  type: streamable-http
-  url: %s
-  autoStart: true
-`, organizationsPublicMCPServer, ns, organizationsTestLabel, organizationsTestMark, publicMCPURL)
-}
-
 // removePublicFixtures deletes what the public part writes in an
 // organization's namespace and public namespace, best effort: the MCP
 // server and the moved agent in both, and in the public namespace the public
@@ -651,7 +632,9 @@ func (p *organizationsProof) runPublic() error {
 	if err := pub.publish(); err != nil {
 		return err
 	}
-	for _, c := range slices.Concat(pub.checks(), pub.moveChecks()) {
+	deletes := organizationCheck{surface: surfaceMuster, boundary: "an organization admin deletes the organization's connector from its public namespace and its own namespace with connector-manager's delete_connector (organization, public), dry run first, and muster's MCPServer is gone from both",
+		run: pub.connectorManagerDeletes}
+	for _, c := range slices.Concat(pub.checks(), pub.moveChecks(), []organizationCheck{deletes}) {
 		v, err := c.verdict()
 		if err != nil {
 			return err
@@ -676,7 +659,8 @@ func (pub *organizationsPublic) musterServesFixture() error {
 	if err != nil {
 		return err
 	}
-	if problem := firstNonEmpty(tenancy.problem(nsLabels, organizationMCPServerLabels), tenancy.privateHostProblem(publicMCPHost)); problem != "" {
+	connectorLabels := labels.Set{managedByLabel: "connector-manager"}
+	if problem := firstNonEmpty(tenancy.problem(nsLabels, connectorLabels), tenancy.privateHostProblem(publicMCPHost)); problem != "" {
 		return errors.New(problem)
 	}
 	return nil
@@ -841,8 +825,9 @@ func (pub *organizationsPublic) publish() error {
 	if err := pub.startFixture(); err != nil {
 		return err
 	}
-	for _, ns := range []string{publicB, nsB} {
-		if err := applyOrganizationManifest(publicMCPServerManifest(ns)); err != nil {
+	for _, target := range pub.publicProofConnectorTargets() {
+		ns := target.namespace
+		if err := createPublicProofConnector(s, b, target); err != nil {
 			return err
 		}
 		state, err := waitTenantMCPServerState(ns, organizationsPublicMCPServer, mcpServerStateConnected)
@@ -852,6 +837,108 @@ func (pub *organizationsPublic) publish() error {
 		note("MCPServer %s %s", tenantServerKey(ns, organizationsPublicMCPServer), state)
 	}
 	return nil
+}
+
+// connectorManagerToolPrefix is how muster names connector-manager's tools.
+const connectorManagerToolPrefix = "x_connector-manager_"
+
+// deleteConnectorTool is connector-manager's tool that deletes a connector.
+const deleteConnectorTool = "delete_connector"
+
+// publicProofConnectorTargets are where the part writes its connector:
+// agentlab-b's public namespace (public: true) and its own namespace.
+func (pub *organizationsPublic) publicProofConnectorTargets() []connectorTarget {
+	_, _, _, nsB, _, publicB := pub.names()
+	return []connectorTarget{{namespace: publicB, public: true}, {namespace: nsB}}
+}
+
+// connectorTarget is one place of the fixture connector: its namespace and
+// whether that is the organization's public one.
+type connectorTarget struct {
+	namespace string
+	public    bool
+}
+
+func createPublicProofConnector(session *musterSession, organization string, target connectorTarget) error {
+	return writePublicProofConnector(session, "create_connector", organization, target, map[string]any{
+		modeArg:            modeApply,
+		connectorPresetArg: "allow-all",
+		crSpec: map[string]any{
+			"description": "Agentlab public connector fixture",
+			"type":        "streamable-http",
+			urlKey:        publicMCPURL,
+			"autoStart":   true,
+		},
+	})
+}
+
+// writePublicProofConnector calls connector-manager's tool on the fixture
+// connector in organization's target, as a dry run and then for real, and
+// refuses an answer of another dry run, one that names another connector or
+// namespace, and a delete's that does not say it deleted: delete_connector
+// answers deleted, not the connector.
+func writePublicProofConnector(session *musterSession, tool, organization string, target connectorTarget, arguments map[string]any) error {
+	arguments[organizationArg] = organization
+	arguments[publicArg] = target.public
+	arguments[nameKey] = organizationsPublicMCPServer
+	for _, dryRun := range []bool{true, false} {
+		arguments["dryRun"] = dryRun
+		var result struct {
+			DryRun    bool `json:"dryRun"`
+			Deleted   bool `json:"deleted"`
+			Connector struct {
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"connector"`
+		}
+		if err := session.callServerJSON(connectorManagerToolPrefix+tool, arguments, &result); err != nil {
+			return fmt.Errorf("%s %s/%s (dry run %t): %w", tool, target.namespace, organizationsPublicMCPServer, dryRun, err)
+		}
+		if tool == deleteConnectorTool {
+			if result.DryRun != dryRun || result.Deleted == dryRun {
+				return fmt.Errorf("%s of %s/%s returned dryRun=%t deleted=%t, want dryRun=%t deleted=%t", tool,
+					target.namespace, organizationsPublicMCPServer, result.DryRun, result.Deleted, dryRun, !dryRun)
+			}
+			continue
+		}
+		if result.Connector.Name != organizationsPublicMCPServer || result.Connector.Namespace != target.namespace || result.DryRun != dryRun {
+			return fmt.Errorf("%s returned %s/%s with dryRun=%t, want %s/%s with dryRun=%t", tool,
+				result.Connector.Namespace, result.Connector.Name, result.DryRun, target.namespace, organizationsPublicMCPServer, dryRun)
+		}
+	}
+	return nil
+}
+
+// connectorManagerDeletes deletes the fixture connector from both places
+// with connector-manager's delete_connector and waits until muster's
+// MCPServer is gone from each.
+func (pub *organizationsPublic) connectorManagerDeletes() (string, error) {
+	p := pub.p
+	_, b, _, _, _, _ := pub.names()
+	s, err := openMusterSession(p.cfg, p.adminToken, organizationsPublicClient)
+	if err != nil {
+		return "", err
+	}
+	gvr, err := gvrFor(musterMCPServerResource)
+	if err != nil {
+		return "", err
+	}
+	targets := pub.publicProofConnectorTargets()
+	for _, target := range targets {
+		if err := writePublicProofConnector(s, deleteConnectorTool, b, target, map[string]any{modeArg: modeApply}); err != nil {
+			return "", err
+		}
+		gone := waitFor(int(organizationsMusterSettle/pollInterval), pollInterval, func() bool {
+			ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+			defer cancel()
+			_, err := getObject(ctx, gvr, target.namespace, organizationsPublicMCPServer)
+			return apierrors.IsNotFound(err)
+		})
+		if !gone {
+			return "", fmt.Errorf("MCPServer %s still exists %s after delete_connector", tenantServerKey(target.namespace, organizationsPublicMCPServer), organizationsMusterSettle)
+		}
+	}
+	return fmt.Sprintf("delete_connector removed %s from %s and %s, dry run first", organizationsPublicMCPServer, targets[0].namespace, targets[1].namespace), nil
 }
 
 // startFixture runs the fake pro, answering without a bearer, in a

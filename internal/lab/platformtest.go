@@ -707,7 +707,7 @@ func platformTest(cfg *config.Config, user *config.User, p *proofStages) (string
 
 	// The Alertmanager (platform.alertmanager): the always-firing
 	// AgentlabWatchdog rule reaches it through Prometheus, and mcp-prometheus
-	// reads it back over ALERTMANAGER_URL. A release without the alert tool
+	// reads it back over alertmanager.url. A release without the alert tool
 	// (mcp-prometheus before 0.12) has nothing to prove it with.
 	if !cfg.AlertmanagerEnabled() {
 		p.leaveOut("platform.alertmanager is off in "+config.File, stageAlerts)

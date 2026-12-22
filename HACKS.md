@@ -1232,6 +1232,18 @@ would be served over https with a public address. The live
 `--part credentials` run shows whether the issuer's host is needed; if it is
 not, the lab drops it.
 
+### U55. `docs/agents.md`: the public part's overlay lets connector-manager's write tools run without a person's approval — ACCEPTED
+muster asks a person before an agent's call of a governed tool, and only a
+browser answers that question: the decision API takes trusted clients only.
+`organizations-test --part public` writes its fixture connector headless
+through `x_connector-manager_create_connector` and `delete_connector`, so the
+overlay in docs/agents.md sets `create_connector` and `delete_connector` to
+`Allow` in `connector-manager.muster.mcpServer.approval.tools`.
+
+**Fix:** none needed for the lab; it is an overlay the run adds and removes,
+never a default. A run against an installation keeps the approval and has a
+person answer in the browser.
+
 ### U54. `organizationstest_credentials.go`: the tenant sign-in waits until the admin's view sees the server — BLOCKED UPSTREAM
 muster 5.68.0 keeps each caller's view, and the set of namespaces with
 servers it is built from, for 5 s (`internal/mcpserver/visibility.go`). A

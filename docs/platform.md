@@ -437,9 +437,9 @@ it, and removing the key returns to the pin:
 
 ```yaml
 platform:
-  mcpPrometheusChartVersion: 0.8.1-rc.1
+  mcpPrometheusChartVersion: 0.17.1-rc.1
   devImages:
-    mcp-prometheus: gsoci.azurecr.io/giantswarm/mcp-prometheus:0.8.1-rc.1   # optional: the chart's default image follows its version
+    mcp-prometheus: gsoci.azurecr.io/giantswarm/mcp-prometheus:0.17.1-rc.1   # optional: the chart's default image follows its version
 ```
 
 ### Deployment targets

@@ -42,6 +42,7 @@ type dexConfigDoc struct {
 		ID                string   `yaml:"id"`
 		Public            bool     `yaml:"public"`
 		Secret            string   `yaml:"secret"`
+		RedirectURIs      []string `yaml:"redirectURIs"`
 		TrustedPeers      []string `yaml:"trustedPeers"`
 		AllowedConnectors []string `yaml:"allowedConnectors"`
 	} `yaml:"staticClients"`
