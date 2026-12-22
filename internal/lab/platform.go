@@ -29,7 +29,7 @@ const backstageOIDCKey = "portal-dex-client-secret"
 // chart reads skill-manager's Dex client secret.
 const (
 	skillManagerDexClientSecretName = "skill-manager-dex-client"
-	skillManagerDexClientSecretKey  = "dex-client-secret"
+	skillManagerDexClientSecretKey  = "dex-client-secret" // #nosec G101 -- a Secret's data KEY, not a credential
 )
 
 // platformRelease is the platform's Helm release name. Also the name of the
