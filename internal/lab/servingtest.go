@@ -342,8 +342,8 @@ func ServingTest(cfg *config.Config, email string, opts ServingTestOptions) erro
 	// The agent turn must answer: the wired ModelConfig sends the agent to
 	// the models Gateway, whose certificate the lab CA signs, and Substrate's
 	// egress gateway, which terminates the actor's TLS and dials the Gateway
-	// itself, verifies the lab's hosts against the lab CA (the values'
-	// substrate.atenetEgress.backendTLS; upstreamTrust on 1.x). On the LLM endpoint (the
+	// itself, trusts the lab CA (the values'
+	// substrate.atenetEgress.upstreamCABundle; upstreamTrust on 1.x). On the LLM endpoint (the
 	// in-cluster listener, plain HTTP) with platform.observability on, its
 	// tokens must also show up in the data plane's per-model token metric
 	// under the served model's id.

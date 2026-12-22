@@ -1293,18 +1293,8 @@ func ensureSecretFromFiles(ns, name string, files map[string]string) error {
 	return ensureSecret(ns, name, corev1.SecretTypeOpaque, data)
 }
 
-// ensureConfigMapFromFiles idempotently applies a ConfigMap whose data keys
-// are the contents of the given files — `kubectl create configmap
-// --from-file=<key>=<path>`.
-func ensureConfigMapFromFiles(ns, name string, files map[string]string) error {
-	data := make(map[string]string, len(files))
-	for key, path := range files {
-		raw, err := os.ReadFile(path) // #nosec G304 -- lab-owned cert paths chosen by the caller
-		if err != nil {
-			return fmt.Errorf("configmap %s/%s key %s: %w", ns, name, key, err)
-		}
-		data[key] = string(raw)
-	}
+// ensureConfigMap idempotently applies a ConfigMap with the given data.
+func ensureConfigMap(ns, name string, data map[string]string) error {
 	_, err := applyTyped(context.Background(), &corev1.ConfigMap{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
