@@ -521,7 +521,7 @@ func TestMCPPrometheusRelease(t *testing.T) {
 		rel.URL != "oci://gsoci.azurecr.io/charts/giantswarm/mcp-prometheus" {
 		t.Errorf("release: %+v", rel)
 	}
-	if !strings.Contains(string(rel.Values), "PROMETHEUS_URL") || !strings.Contains(string(rel.Values), "prometheus-operated."+observabilityNamespace) {
+	if !strings.Contains(string(rel.Values), "prometheus:") || !strings.Contains(string(rel.Values), "prometheus-operated."+observabilityNamespace) {
 		t.Errorf("values: %s", rel.Values)
 	}
 	s := string(out)
@@ -648,7 +648,7 @@ func TestAlertmanagerSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := strings.Contains(string(mcp), "http://alertmanager-operated."+observabilityNamespace+".svc.cluster.local:9093"); got != on {
-			t.Errorf("alertmanager=%v: ALERTMANAGER_URL rendered = %v", on, got)
+			t.Errorf("alertmanager=%v: alertmanager.url rendered = %v", on, got)
 		}
 	}
 }

@@ -53,7 +53,7 @@ spec:
   # mcps entry's auth.mode: forward) and mcp-prometheus validates it against
   # Dex's JWKS because its audience, agent-platform, is trusted. The issuer is
   # the lab Dex on the host's loopback (see agent-platform-values.yaml.tmpl:
-  # why the issuer is https://localhost), hence allowPrivateIPJWKS and the
+  # why the issuer is https://localhost), hence allowPrivateIPJWKSHosts and the
   # sidecar; the lab CA (Secret dex-ca, mirrored into monitoring by
   # observability.go) verifies Dex's self-signed certificate. Nothing here is
   # routed on the edge: the issuer/redirect URLs only name this server's own
@@ -62,44 +62,55 @@ spec:
   #
   # The lab Prometheus is single-tenant (no Mimir, no X-Scope-OrgID), so the
   # tenancy resolver is `none`: OAuth authenticates the caller, no tenant header
-  # is injected. The client secret and the token-encryption key are lab-only
-  # throwaway values (the chart renders them into its Secret), like every other
-  # credential in this lab.
+  # is injected. The client secret comes from a Secret observability.go writes,
+  # and the chart generates the token-encryption key.
   values:
-    app:
-      env:
-        # The operator-owned headless Service: name-stable across releases,
-        # unlike the release-prefixed ones. Must agree with
-        # observabilityNamespace in observability.go.
-        - name: PROMETHEUS_URL
-          value: http://prometheus-operated.monitoring.svc.cluster.local:9090/prometheus
-        - name: MCP_OAUTH_ISSUER
-          value: https://mcp-prometheus.{{ .Platform.Domain }}
-        - name: DEX_ISSUER_URL
-          value: "{{ .Issuer }}"
-        - name: DEX_CLIENT_ID
-          value: agent-platform
+    # The operator-owned headless Service: name-stable across releases,
+    # unlike the release-prefixed ones. Must agree with
+    # observabilityNamespace in observability.go.
+    prometheus:
+      url: http://prometheus-operated.monitoring.svc.cluster.local:9090/prometheus
 {{- if .AlertmanagerEnabled }}
-        # platform.alertmanager: the operator's headless Service of the lab
-        # Alertmanager (kube-prometheus-stack-values.yaml.tmpl), for the alert
-        # tools (get_alertmanager_alerts, mcp-prometheus 0.12 and newer).
-        - name: ALERTMANAGER_URL
-          value: http://alertmanager-operated.monitoring.svc.cluster.local:9093
+    # platform.alertmanager: the operator's headless Service of the lab
+    # Alertmanager (kube-prometheus-stack-values.yaml.tmpl), for the alert
+    # tools (get_alertmanager_alerts).
+    alertmanager:
+      url: http://alertmanager-operated.monitoring.svc.cluster.local:9093
 {{- end }}
-      oauth:
-        enabled: true
-        provider: dex
-        redirectURL: https://mcp-prometheus.{{ .Platform.Domain }}/oauth/callback
-        dexClientSecret: "{{ .AgentPlatformClientSecret }}"
-        encryptionKey: "bGFiLW9ubHktbWNwLXByb21ldGhldXMta2V5LTMyYnk="
-        allowPrivateIPJWKS: true
-        dexCASecret:
-          name: dex-ca
-          key: ca.crt
-        trustedAudiences:
-          - agent-platform
-      tenancy:
-        mode: none
+    tenancy:
+      mode: none
+    oauth:
+      enabled: true
+      authorizationServer:
+        issuer: https://mcp-prometheus.{{ .Platform.Domain }}
+        openIDProvider:
+          type: dex
+          issuer: "{{ .Issuer }}"
+          client:
+            id: agent-platform
+            secretKeyRef:
+              name: mcp-prometheus-dex-client
+              key: clientSecret
+          certificateAuthority:
+            secretKeyRef:
+              name: dex-ca
+              key: ca.crt
+      resourceServer:
+        # The forwarded Dex id_token is not an access token for this server.
+        requireResourceAccessTokens: false
+        trustedIssuers:
+          - issuer: "{{ .Issuer }}"
+            jwksURI: "{{ .Issuer }}/keys"
+            openIDProvider: true
+            audiences:
+              - agent-platform
+            acceptedTypHeaders: ["", "JWT"]
+            allowPrivateIPJWKSHosts:
+              - {{ .DexHost }}
+            certificateAuthority:
+              secretKeyRef:
+                name: dex-ca
+                key: ca.crt
     # No Cilium in kind; the chart default is true and would render a CR
     # without a CRD.
     ciliumNetworkPolicy:
@@ -107,6 +118,7 @@ spec:
     # The MCP server's own metrics, scraped by the lab Prometheus (its
     # selectors match every ServiceMonitor — see
     # kube-prometheus-stack-values.yaml.tmpl).
-    monitoring:
-      serviceMonitor:
-        enabled: true
+    observability:
+      metrics:
+        serviceMonitor:
+          enabled: true
