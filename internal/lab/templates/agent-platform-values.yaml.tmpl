@@ -770,8 +770,7 @@ substrate:
   # its public roots (upstreamTrust). Each line ignores the other's key.
   atenetEgress:
     upstreamCABundle:
-      configMap: agentlab-ca
-      key: ca.crt
+      configMap: egress-upstream-ca-bundle
     upstreamTrust:
       caBundle: |
 {{ .LabCA | indent 8 }}

@@ -203,11 +203,11 @@ var systemRootsFiles = []string{
 
 // egressCABundle is the PEM bundle Substrate's egress gateway trusts for the
 // actors' HTTPS origins: the host's public roots (the first readable of
-// systemRootsFiles), so public origins keep verifying, then the lab's trust
+// rootsFiles), so public origins keep verifying, then the lab's trust
 // bundle, so the lab's own hosts do.
-func egressCABundle(cfg *config.Config) (string, error) {
+func egressCABundle(cfg *config.Config, rootsFiles []string) (string, error) {
 	var roots []byte
-	for _, path := range systemRootsFiles {
+	for _, path := range rootsFiles {
 		raw, err := os.ReadFile(path) // #nosec G304 -- fixed system paths
 		if err == nil && len(raw) > 0 {
 			roots = raw
@@ -215,7 +215,7 @@ func egressCABundle(cfg *config.Config) (string, error) {
 		}
 	}
 	if roots == nil {
-		return "", fmt.Errorf("no public roots on this host for the egress gateway's CA bundle (looked in %s)", strings.Join(systemRootsFiles, ", "))
+		return "", fmt.Errorf("no public roots on this host for the egress gateway's CA bundle (looked in %s)", strings.Join(rootsFiles, ", "))
 	}
 	lab, err := os.ReadFile(trustBundleFile(cfg)) // #nosec G304 -- lab-owned cert path
 	if err != nil {

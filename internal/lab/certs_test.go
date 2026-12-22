@@ -108,15 +108,11 @@ func TestEgressCABundle(t *testing.T) {
 
 	roots := filepath.Join(t.TempDir(), "roots.pem")
 	require.NoError(t, os.WriteFile(roots, []byte("PUBLIC ROOTS"), 0o600))
-	saved := systemRootsFiles
-	t.Cleanup(func() { systemRootsFiles = saved })
-
-	systemRootsFiles = []string{filepath.Join(t.TempDir(), "missing.pem"), roots}
-	bundle, err := egressCABundle(config.Default())
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	bundle, err := egressCABundle(config.Default(), []string{missing, roots})
 	require.NoError(t, err)
 	require.Equal(t, "PUBLIC ROOTS\n"+string(lab), bundle)
 
-	systemRootsFiles = []string{filepath.Join(t.TempDir(), "missing.pem")}
-	_, err = egressCABundle(config.Default())
+	_, err = egressCABundle(config.Default(), []string{missing})
 	require.ErrorContains(t, err, "no public roots on this host")
 }

@@ -74,9 +74,9 @@ const caCertKey = "ca.crt"
 // workload that dials Dex or the edge trusts it from here.
 const labCASecret = "dex-ca"
 
-// labCAConfigMap holds the egress gateway's CA bundle (public roots and the
-// lab CA) in the Substrate namespace.
-const labCAConfigMap = "agentlab-ca"
+// egressCABundleConfigMap holds the egress gateway's CA bundle (public roots
+// and the lab CA) in the Substrate namespace, under upstream's default key.
+const egressCABundleConfigMap = "egress-upstream-ca-bundle"
 
 // The platform's generated secrets (platformSecretsName): created once and
 // then left alone — regenerating the encryption key on every run would
@@ -408,14 +408,14 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 	// the ConfigMap carries the host's public roots and the lab's trust
 	// bundle. It must exist before the egress Deployment starts; the
 	// substrate release adopts the bare namespace.
-	bundle, err := egressCABundle(cfg)
+	bundle, err := egressCABundle(cfg, systemRootsFiles)
 	if err != nil {
 		return err
 	}
 	if err := ensureNamespace(substrateNamespace); err != nil {
 		return err
 	}
-	if err := ensureConfigMap(substrateNamespace, labCAConfigMap, map[string]string{caCertKey: bundle}); err != nil {
+	if err := ensureConfigMap(substrateNamespace, egressCABundleConfigMap, map[string]string{caCertKey: bundle}); err != nil {
 		return err
 	}
 	// The edge certificate: an externally provisioned pair when configured

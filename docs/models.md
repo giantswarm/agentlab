@@ -585,7 +585,7 @@ sends an agent to the model's route on the models Gateway with the caller's
 token, and the Gateway's certificate is the lab CA's. Substrate's egress
 gateway terminates the actor's TLS and dials the Gateway itself, so the CA
 that counts is the egress gateway's, not the runtime's: on Substrate 2.0 the
-lab applies the ConfigMap `ate-system/agentlab-ca`, the host's public roots
+lab applies the ConfigMap `ate-system/egress-upstream-ca-bundle`, the host's public roots
 and the lab CA, and names it in `substrate.atenetEgress.upstreamCABundle`,
 which replaces the gateway image's roots (Substrate 1.x:
 `substrate.atenetEgress.upstreamTrust.caBundle`, the CA next to the public
