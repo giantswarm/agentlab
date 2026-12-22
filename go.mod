@@ -17,7 +17,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2
 	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/fluxcd/cli-utils v1.5.0
-	github.com/giantswarm/giantswarm-platform-manager v0.103.1
+	github.com/giantswarm/giantswarm-platform-manager v0.107.0
 	github.com/giantswarm/go-selfupdate v1.7.7
 	github.com/giantswarm/klaus-gateway v1.21.0
 	github.com/giantswarm/pagekit v0.4.0
