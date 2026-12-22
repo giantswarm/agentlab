@@ -89,6 +89,10 @@ const (
 	BackstageClientID         = "backstage"
 	BackstageClientSecret     = "backstage-lab-secret"      // #nosec G101 -- static throwaway lab credential, by design
 	AgentPlatformClientSecret = "agent-platform-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
+	// skill-manager signs people in at Dex as its own client, the one the
+	// agent-platform chart names (skill-manager.oauth.authorizationServer.openIDProvider).
+	SkillManagerClientID     = "skill-manager"
+	SkillManagerClientSecret = "skill-manager-lab-secret" // #nosec G101 -- static throwaway lab credential, by design
 	// An audience-only client: Giant Swarm apiservers trust its id, and it
 	// trusts agent-platform to request its audience. It never runs a flow.
 	DexK8sAuthenticatorClientID = "dex-k8s-authenticator"
@@ -508,7 +512,7 @@ type Platform struct {
 	Observability bool `yaml:"observability"`
 	// Alertmanager adds the kube-prometheus-stack Alertmanager to the
 	// observability stack, a Prometheus alerting rule that always fires
-	// (AgentlabWatchdog) and ALERTMANAGER_URL on mcp-prometheus, so its alert
+	// (AgentlabWatchdog) and `alertmanager.url` on mcp-prometheus, so its alert
 	// tools (x_prometheus_get_alertmanager_alerts) have alerts to read. Off by
 	// default; --alertmanager turns it on; needs platform.observability. See
 	// docs/observability.md "Alertmanager".

@@ -3,10 +3,12 @@ package lab
 import (
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -211,6 +213,18 @@ func (flow *consentProofFlow) followProvider(ctx context.Context, user *config.U
 			target = local
 			continue
 		}
+		if request := dexApprovalRequest(reply.body); request != "" {
+			reply, err = consentRequest(ctx, flow.browser, http.MethodPost, target, url.Values{"req": {request}, "approval": {approvalDecisionApprove}}, consentOrigin(target))
+			if err := expectConsentStatus(reply, err, http.StatusSeeOther); err != nil && (reply == nil || reply.status != http.StatusFound) {
+				return "", fmt.Errorf("identity provider refused the granted access")
+			}
+			next, err := location.Parse(reply.header.Get("Location"))
+			if err != nil {
+				return "", err
+			}
+			target = next.String()
+			continue
+		}
 		if !strings.Contains(location.Path, "/auth/local") {
 			return "", fmt.Errorf("identity provider returned an unrecognized form")
 		}
@@ -225,6 +239,20 @@ func (flow *consentProofFlow) followProvider(ctx context.Context, user *config.U
 		target = next.String()
 	}
 	return "", fmt.Errorf("sign-in exceeded 20 redirects")
+}
+
+// dexApprovalRequestPattern is the request ID in the form of Dex's Grant Access
+// page, which Dex shows a person who is already signed in.
+var dexApprovalRequestPattern = regexp.MustCompile(`name="req" value="([^"]+)"\s*/?>\s*<input type="hidden" name="approval" value="approve"`)
+
+// dexApprovalRequest is the request ID on Dex's Grant Access page; "" when the
+// page is another one.
+func dexApprovalRequest(body []byte) string {
+	m := dexApprovalRequestPattern.FindSubmatch(body)
+	if m == nil {
+		return ""
+	}
+	return html.UnescapeString(string(m[1]))
 }
 
 func (flow *consentProofFlow) checkRemembered(ctx context.Context) error {

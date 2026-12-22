@@ -89,7 +89,7 @@ its Alertmanager (the operator's `alertmanager-operated` Service on 9093, the
 chart's own config: every alert to the `null` receiver, nothing sent
 anywhere), the lab Prometheus fires one alert at all times,
 `AgentlabWatchdog` (`vector(1)`, like the fleet's Watchdog), and
-mcp-prometheus gets `ALERTMANAGER_URL` pointing at that Service.
+mcp-prometheus gets `alertmanager.url` pointing at that Service.
 `agentlab platform-test`'s stage "Alertmanager alerts through muster" calls
 the tool as the signed-in person and expects `AgentlabWatchdog`; it is
 skipped with the switch off, or when the mcp-prometheus in place has no alert

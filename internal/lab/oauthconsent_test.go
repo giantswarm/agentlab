@@ -61,6 +61,35 @@ func TestConsentWalkDoesNotSubmitCredentialsToAnotherProvider(t *testing.T) {
 	require.Zero(t, requests)
 }
 
+// A person who is already signed in to Dex gets its Grant Access page instead
+// of the login form; the walk grants the access and submits no credentials.
+func TestConsentWalkGrantsAccessOnASignedInDexSession(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /dex/approval", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`<form method="post">
+        <input type="hidden" name="req" value="request-fixture"/>
+        <input type="hidden" name="approval" value="approve">
+      </form>`))
+	})
+	mux.HandleFunc("POST /dex/approval", func(w http.ResponseWriter, r *http.Request) {
+		if r.PostFormValue("req") != "request-fixture" || r.PostFormValue("approval") != approvalDecisionApprove || r.PostFormValue(passwordParam) != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		query := url.Values{oauthStateParam: {testConsentState}, "iss": {testConsentIssuer}, oauthCodeParam: {testConsentCode}}
+		http.Redirect(w, r, consentProofRedirect+"?"+query.Encode(), http.StatusSeeOther)
+	})
+	dex := httptest.NewServer(mux)
+	t.Cleanup(dex.Close)
+	browser, err := consentBrowserOn(http.DefaultTransport)
+	require.NoError(t, err)
+	flow := newConsentProofFlow(browser, &consentMetadata{Issuer: testConsentIssuer}, testConsentIssuer)
+	flow.state, flow.providerOrigin = testConsentState, dex.URL
+	code, err := flow.followProvider(t.Context(), &config.User{}, dex.URL+"/dex/approval")
+	require.NoError(t, err)
+	require.Equal(t, testConsentCode, code)
+}
+
 func TestConsentWalkChecksIssuerAndClientState(t *testing.T) {
 	browser, err := consentBrowserOn(http.DefaultTransport)
 	require.NoError(t, err)
