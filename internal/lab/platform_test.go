@@ -98,6 +98,10 @@ func TestEnsurePlatformSecrets(t *testing.T) {
 			t.Errorf("the created Secret lacks %s: %v", key, data)
 		}
 	}
+	smData, _, _ := unstructured.NestedMap(f.stored(t, gvrSecrets, platformNamespace, skillManagerDexClientSecretName).Object, "data")
+	if got, want := smData[skillManagerDexClientSecretKey], base64.StdEncoding.EncodeToString([]byte(config.SkillManagerClientSecret)); got != want {
+		t.Errorf("%s/%s = %v, want the Dex static client's %v", skillManagerDexClientSecretName, skillManagerDexClientSecretKey, got, want)
+	}
 	if got, want := data["dex-client-secret"], base64.StdEncoding.EncodeToString([]byte(config.AgentPlatformClientSecret)); got != want {
 		t.Errorf("dex-client-secret = %v, want the Dex static client's %v", got, want)
 	}
