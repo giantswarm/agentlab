@@ -762,10 +762,19 @@ substrate:
   # router's budget (ateletImageCacheArgs, substrate.go; docs/platform.md
   # "Platform gotchas"). platform-test asserts the flags on the DaemonSet.
   # The egress gateway terminates the actors' TLS and dials the upstream
-  # itself, with its image's public roots: the lab CA, which signs the models
-  # Gateway's certificate, is added to them, so an agent's turn on a served
-  # model answers (serving-test) instead of a 503 UnknownIssuer.
+  # itself, so an agent's turn on a served model answers (serving-test)
+  # instead of a 503 UnknownIssuer only when the gateway trusts the lab CA,
+  # which signs the models Gateway's certificate. Substrate 2.0 verifies the
+  # lab domain against the lab CA only (backendTLS, the ConfigMap agentlab
+  # applies); Substrate 1.x adds the CA to the public roots (upstreamTrust).
+  # Each line ignores the other's key.
   atenetEgress:
+    backendTLS:
+    - hostnames: ["*.{{ .Platform.Domain }}"]
+      caCertificateRefs:
+      - kind: ConfigMap
+        name: agentlab-ca
+        key: ca.crt
     upstreamTrust:
       caBundle: |
 {{ .LabCA | indent 8 }}

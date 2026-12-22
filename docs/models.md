@@ -584,9 +584,12 @@ Hugging Face Hub and the CPU runtime's start).
 sends an agent to the model's route on the models Gateway with the caller's
 token, and the Gateway's certificate is the lab CA's. Substrate's egress
 gateway terminates the actor's TLS and dials the Gateway itself, so the CA
-that counts is the egress gateway's, not the runtime's: the lab renders its
-CA into the platform values as `substrate.atenetEgress.upstreamTrust.caBundle`,
-which the egress gateway trusts next to its image's public roots. Without it
+that counts is the egress gateway's, not the runtime's: on Substrate 2.0 the
+lab applies its CA as the ConfigMap `ate-system/agentlab-ca` and lists
+`*.<domain>` under `substrate.atenetEgress.backendTLS`, so the egress gateway
+verifies the lab's hosts against the lab CA only and every other host against
+its image's public roots (Substrate 1.x: `substrate.atenetEgress.upstreamTrust.caBundle`,
+the CA next to the public roots). Without it
 every call fails at the egress gateway (`invalid peer certificate:
 UnknownIssuer`) and the runtime gets a `503`. The turn must answer; any other
 outcome fails the run.

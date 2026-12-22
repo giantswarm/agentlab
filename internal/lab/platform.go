@@ -74,6 +74,10 @@ const caCertKey = "ca.crt"
 // workload that dials Dex or the edge trusts it from here.
 const labCASecret = "dex-ca"
 
+// labCAConfigMap holds the lab CA in the Substrate namespace for the egress
+// gateway's backendTLS.
+const labCAConfigMap = "agentlab-ca"
+
 // The platform's generated secrets (platformSecretsName): created once and
 // then left alone — regenerating the encryption key on every run would
 // invalidate every issued token. dex-client-secret must match the
@@ -396,6 +400,18 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 	}
 	if err := ensureSecretFromFiles(platformNamespace, labCASecret, map[string]string{
 		caCertKey: trustBundleFile(cfg),
+	}); err != nil {
+		return err
+	}
+	// Substrate's egress gateway verifies an origin under the lab domain
+	// against the lab CA (substrate.atenetEgress.backendTLS): the ConfigMap
+	// must exist before the egress Deployment starts, and the substrate
+	// release adopts the bare namespace.
+	if err := ensureNamespace(substrateNamespace); err != nil {
+		return err
+	}
+	if err := ensureConfigMapFromFiles(substrateNamespace, labCAConfigMap, map[string]string{
+		caCertKey: caCertPath,
 	}); err != nil {
 		return err
 	}

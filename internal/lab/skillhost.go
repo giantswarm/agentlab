@@ -40,7 +40,7 @@ import (
 // carry — never a value. The proof puts it behind the lab's edge as
 // skillhost.<domain> (a path-scoped HTTPRoute), whose certificate the lab CA
 // signs and Substrate's egress gateway trusts (substrate.atenetEgress.
-// upstreamTrust), so the gateway binds the source's credential to that host
+// backendTLS; upstreamTrust on 1.x), so the gateway binds the source's credential to that host
 // as it would to a forge's. The Secret holding the credential is generated
 // and created by the proof, handed to the fixture through the container's
 // environment, and never printed: the record says `secret`, not the value.

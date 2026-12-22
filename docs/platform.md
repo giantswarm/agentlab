@@ -1036,7 +1036,7 @@ and the names of any header carrying the Secret value or the placeholder —
 never a value. The proof routes `skillhost.<domain>/agentlab/skill.git` to it on the
 edge (an HTTPRoute in the platform namespace; pods reach the name through
 the CoreDNS rewrite), whose lab-CA certificate the egress gateway trusts
-(`substrate.atenetEgress.upstreamTrust`), and reads the record from this
+(`substrate.atenetEgress.backendTLS` on Substrate 2.0, `upstreamTrust` on 1.x), and reads the record from this
 host. The run removes the Secret, the route, the Service and the
 container. Two verdict lines come of the record:
 
