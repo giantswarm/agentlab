@@ -207,7 +207,7 @@ func TestA2AEntryValues(t *testing.T) {
 	trusted, _ := lookupPath(values, a2aEntryMusterAudiencesPath)
 	require.Subset(t, trusted, []any{config.AgentPlatformClientID, config.DexK8sAuthenticatorClientID, config.KubernetesClientID, kagentNamespace})
 	kagent, _ := lookupPath(values, a2aEntryKagentAudiencesPath)
-	require.Equal(t, []any{config.AgentPlatformClientID, config.KubernetesClientID}, kagent)
+	require.Equal(t, []any{config.AgentPlatformClientID, componentMuster, config.KubernetesClientID}, kagent)
 	_, ok = lookupPath(values, append(slices.Clone(a2aEntryKagentAudiencesPath[:3]), "jwksURL"))
 	require.True(t, ok, "the lab's own kagent values stay")
 }
