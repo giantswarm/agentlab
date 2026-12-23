@@ -121,7 +121,7 @@ func TestConfigValidateChatGPTCodexBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 	for format, valid := range map[string]bool{"": false, APIFormatResponses: true} {
-		cfg.Platform.ExtraModels = []ExtraModel{{Name: "codex", Provider: ProviderOpenAI, Model: "some-model", BaseURL: ChatGPTCodexBaseURL, APIFormat: format}}
+		cfg.Platform.ExtraModels = []ExtraModel{{Name: "chatgpt-login", Provider: ProviderOpenAI, Model: "some-model", BaseURL: ChatGPTCodexBaseURL, APIFormat: format}}
 		if err := cfg.Validate(); (err == nil) != valid {
 			t.Errorf("apiFormat %q: %v, want valid %v", format, err, valid)
 		}
