@@ -348,8 +348,8 @@ agentlab coding-test --step egress  # one stage of coding-test and the stages it
 agentlab coding-test --part devctl  # platform.devctl: a coding agent opens a pull request as the person, waits for its CI (one pr_wait), merges it (pr_merge) and waits for its release (release_wait) through devctl's MCP server; one pr_wait with a progressToken beside it
 agentlab coding-test --part toolchains  # agent-manager's toolchains: start_session with --toolchains (default go) mounts them pinned by digest; a turn finds each tool under /opt/kagent/tools/<name> on its PATH, with go builds a fixture module; the actor template mounts those digests; --other-version go@0.1.0 adds a second Session at that version and a resume of the first (--harness claude|codex)
 agentlab coding-test --part reference  # the reference coding scenario (giantswarm#38890): a claude agent writes, tests and builds a hello-world program and opens a draft PR as the person; a kagent agent reviews it (one COMMENTED review); GitHub refuses the reviewer's approval, the PR still awaits a person's review, a grantless reviewer Session refused; verified on GitHub and this host's go test/build; prints what the platform does not enforce (#39105)
-agentlab egress-test     # an agent with one declared origin, probed from its actor and judged from the egress gateway's record, never the reply: the origin forwarded, an undeclared host 403 (actor egress policy denied), muster forwarded without an entry, raw TCP to github.com:22 held at the gate
-agentlab signin-test     # an MCP URL elicitation (muster's sign-in link) per Harness (kagent, claude, codex, omp): the turn paused at input-required, a decline completes it without the call, an accept after the sign-in runs the call in the same task
+agentlab egress-test     # an agent with one declared origin, probed from its actor and judged from the egress gateway's record, never the reply: the origin forwarded, an undeclared host refused (its name not resolved, or 403 actor egress policy denied), muster forwarded without an entry, raw TCP to github.com:22 held at the gate
+agentlab signin-test     # an MCP URL elicitation (muster's sign-in link) per Harness (kagent, claude, codex, omp): the turn paused at auth-required, a decline completes it without the call, an accept after the sign-in runs the call in the same task
 agentlab chatgpt-test    # platform.chatgptSubscription: codex on a person's own ChatGPT login, the lab's ModelConfig chatgpt-subscription (--connect: OpenAI's device code), judged from the egress gateway's record: the turn on the login, placeholders in the sandbox, a second person and a non-codex agent refused, the disconnect
 agentlab skills-test     # kagent API v2: an AgentTemplate with a git-pinned skill boots (the golden boot) and answers from the skill
 agentlab substrate-step-test --to <release>  # an idle-suspended conversation and its /data file survive the step to a newer Substrate; a new one starts from a golden (kept or taken again)
@@ -414,14 +414,14 @@ The lab's own e2e checks are the `*-test` subcommands, not `go test`.
   `Peek`); every writer keeps the strict refusal.
 - **One binary per kagent line** (`internal/lab/kagentline.go`): a lab's
   line is the major.minor of `components.kagent.versionRange`'s floor. This
-  agentlab drives the Session API lines (kagent 1.3 on, agent-platform
-  4.121.0 on) and the 3.x chart; the 4.x lines before 1.3 are agentlab
+  agentlab drives `kagent.api.v1` (kagent 2.0 on) and the 3.x chart; the 4.x
+  lines from 1.3 up to 2.0 are agentlab v0.142.0-rc.57's, those before 1.3
   v0.84.6's. `up`/`platform` record the line in `state/kagent-line.json` as
   the install starts and `list` shows it (the chart pin when no record:
   4.x up to 4.120.1 is `a line before 1.3`); every command that writes
   `agentlab.yaml` or renders into the lab (`configure`, `up`, `platform`,
   `portal dev|build`, `reload`, `test`, `platform-down`), `turn` and the
-  proofs refuse such a lab before their first step, naming v0.84.6, except
+  proofs refuse such a lab before their first step, naming the release that drives it, except
   an upgrade seed (`TestUndrivenLabIsLeftAlone`). Never write a lab on another line's `agentlab.yaml` with
   this release: the line's binary refuses the newer fields. Two labs on two
   lines: docs/cli.md "One binary per kagent line".

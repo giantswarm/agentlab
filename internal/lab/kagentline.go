@@ -17,15 +17,20 @@ import (
 
 // A lab's kagent line is the major.minor of the kagent its chart installs,
 // read off components.kagent.versionRange (the chart's default, or an
-// overlay's) — `>=1.31.0 <1.32.0` is the 1.31 line. The line decides which
-// kagent API the lab serves, and so which agentlab can drive it: this
-// release's `turn` and proofs speak the Session API (a v1alpha3 Agent, a
-// Session per conversation), which kagent serves from the 1.3 line on; the
-// 4.x charts before it serve AgentTemplates and AgentInstances, which
-// agentlab drove up to sessionlessAgentlab. The 3.x chart's kagent is
-// driven here still. docs/cli.md "One binary per kagent line".
+// overlay's): `>=2.0.0 <2.1.0` is the 2.0 line. The line decides which kagent
+// API the lab serves, and so which agentlab can drive it: this release's
+// `turn` and proofs speak kagent.api.v1, which kagent serves from
+// firstDrivenLine on. Each 4.x line before it is an earlier agentlab's
+// (drivingAgentlab). The 3.x chart's kagent is driven here still.
+// docs/cli.md "One binary per kagent line".
 const (
-	// sessionAPILine is the first kagent line that serves the Session API.
+	// firstDrivenLine is the first kagent line that serves kagent.api.v1.
+	firstDrivenLine = "2.0"
+	// v1alpha1Agentlab is the last agentlab release that drives the kagent
+	// lines serving kagent.api.v1alpha1's Session API: sessionAPILine up to
+	// firstDrivenLine.
+	v1alpha1Agentlab = "v0.142.0-rc.57"
+	// sessionAPILine is the first kagent line that serves a Session API.
 	sessionAPILine = "1.3"
 	// sessionlessAgentlab is the last agentlab release that drives the
 	// kagent lines before sessionAPILine.
@@ -40,7 +45,7 @@ const (
 
 // KagentLine is the line a lab's last install put in place.
 type KagentLine struct {
-	// Line is the kagent major.minor, `1.31`.
+	// Line is the kagent major.minor, `2.0`.
 	Line string `json:"line"`
 	// Range is the components.kagent.versionRange it was read from.
 	Range string `json:"range,omitempty"`
@@ -74,34 +79,41 @@ func lineOfRange(versionRange string) string {
 	return fmt.Sprintf("%d.%d", v.Major(), v.Minor())
 }
 
-// drivenHere reports whether this agentlab drives a lab on the line: the
-// 3.x chart's (legacy) whatever its kagent, and on 4.x every line from
-// sessionAPILine on. A line that is no version is not judged.
-func drivenHere(line string, legacy bool) bool {
+// drivingAgentlab is the agentlab release that drives a lab on the line, ""
+// for this one: the 3.x chart's (legacy) whatever its kagent, and on 4.x every
+// line from firstDrivenLine on. A line that is no version is not judged.
+func drivingAgentlab(line string, legacy bool) string {
 	if legacy || line == "" {
-		return true
+		return ""
 	}
 	if line == sessionlessLine {
-		return false
+		return sessionlessAgentlab
 	}
 	v, err := semver.NewVersion(line + ".0")
-	if err != nil {
-		return true
+	switch {
+	case err != nil:
+		return ""
+	case v.LessThan(semver.MustParse(sessionAPILine + ".0")):
+		return sessionlessAgentlab
+	case v.LessThan(semver.MustParse(firstDrivenLine + ".0")):
+		return v1alpha1Agentlab
 	}
-	return !v.LessThan(semver.MustParse(sessionAPILine + ".0"))
+	return ""
 }
 
-// undrivenLineError words a lab on a line this agentlab does not drive.
+// drivenHere reports whether this agentlab drives a lab on the line.
+func drivenHere(line string, legacy bool) bool { return drivingAgentlab(line, legacy) == "" }
+
+// undrivenLineError words a lab on a line another agentlab drives.
 func undrivenLineError(line KagentLine) error {
 	what := fmt.Sprintf("kagent %s (the %s line)", line.Range, line.Line)
 	if line.FromPin {
 		what = "a kagent line before " + sessionAPILine
 	}
-	return fmt.Errorf("%s installs %s, whose API is AgentTemplates and AgentInstances; "+
-		"this agentlab drives kagent's Session API, served from the %s line on (agent-platform releases after %s).\n\n"+
+	return fmt.Errorf("%s installs %s; this agentlab drives kagent.api.v1, which kagent serves from the %s line on.\n\n"+
 		"  Drive this lab with agentlab %s, kept beside this one (docs/cli.md \"One binary per kagent line\"),\n"+
-		"  or pin a chart on the %s line or later: `agentlab configure --chart-version %s` and run this again",
-		line.Chart, what, sessionAPILine, sessionlessChart, sessionlessAgentlab, sessionAPILine, config.DefaultChartVersion)
+		"  or pin an agent-platform chart that installs kagent %s or later: `agentlab configure --chart-version <release>` and run this again",
+		line.Chart, what, firstDrivenLine, drivingAgentlab(line.Line, false), firstDrivenLine)
 }
 
 // chartKagentLine is the kagent line the chart installs with the lab's
@@ -137,7 +149,7 @@ func refuseUndrivenLine(cfg *config.Config, chart platformChart, values map[stri
 		return record, nil
 	}
 	if cfg.Platform.UpgradeSeed {
-		note("the upgrade seed installs the kagent %s line, which this agentlab installs and upgrades but whose turns it does not drive (agentlab %s does)", line, sessionlessAgentlab)
+		note("the upgrade seed installs the kagent %s line, which this agentlab installs and upgrades but whose turns it does not drive (agentlab %s does)", line, drivingAgentlab(line, false))
 		return record, nil
 	}
 	return record, undrivenLineError(record)
@@ -245,7 +257,7 @@ func lineNote(line *KagentLine, driven bool) string {
 		fmt.Fprintf(&b, "%s line (%s)", line.Line, line.Range)
 	}
 	if !driven {
-		fmt.Fprintf(&b, " — driven by agentlab %s, not this binary", sessionlessAgentlab)
+		fmt.Fprintf(&b, " — driven by agentlab %s, not this binary", drivingAgentlab(line.Line, false))
 	}
 	return b.String()
 }
