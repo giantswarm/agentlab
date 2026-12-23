@@ -896,7 +896,8 @@ change. Every worker is another kubelet and containerd on the host's memory.
 The node-loss recipe, on a lab with `substrateNodes: 2`:
 
 1. Park a turn on a decision: a Generic-chart agent with
-   `muster.requireApproval: true` (the shape `a2a-test` writes) pauses its task
+   `requireApproval: true` on its muster binding (`extraAgentSpec.tools`, the
+   shape `a2a-test` writes) pauses its task
    at `input-required` on its first tool call. ate-api logs `Pause snapshot is
    durable` once the atelet has uploaded the copy. The atelet that logs
    `UploadPausedCheckpoint` names the node.
@@ -1961,8 +1962,8 @@ Agent), and its own muster carrier
 `RemoteMCPServer agentlab-klaus-gateway-test` (muster's in-cluster URL,
 `X-Muster-Toolset: preset:read-only`, discovery off, never an Authorization
 header) bound with **`requireApproval: true`**, so every muster call pauses
-for a decision (the Generic chart renders the same binding from
-`muster.requireApproval` since agent 1.1.0; the proof applies the pair
+for a decision (an agent of the Generic chart gets the same binding through
+`extraAgentSpec.tools`; the proof applies the pair
 directly so it depends on no chart release resolving in the lab); and
 `AgentTemplate agentlab-klaus-gateway-test-unadmitted` with an `Agent` whose
 `harnessRef` names a Harness that does not exist, so no Harness runs it.
@@ -2278,7 +2279,8 @@ reported, not judged.
 ## Toolsets (declared tool access)
 
 A **toolset** is the selector list an agent declares — the `agent` chart's
-`tools` value (`toolset` below chart 4.x, 3.x takes either) on the agent's HelmRelease, rendered as the `X-Muster-Toolset`
+`tools` value (`toolset` before chart 3.x) on the agent's HelmRelease, rendered
+as the `X-Muster-Toolset`
 header on the agent's own `RemoteMCPServer` (`spec.headersFrom`, the one its
 `AgentTemplate` binds), agent-manager's `toolset` argument, the portal's
 Tools step — that bounds which of the

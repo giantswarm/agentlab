@@ -36,7 +36,8 @@ const (
 
 func testSpec() agentSpec {
 	return agentSpec{
-		Name: testAgentName, ModelConfig: testModelConfig, DisplayName: testDisplay, Description: testDescription,
+		ChartLine: 4,
+		Name:      testAgentName, ModelConfig: testModelConfig, DisplayName: testDisplay, Description: testDescription,
 		SystemMessage: "Reply with pong.", IconURL: testIconURL, Toolset: []string{presetReadOnly, workflowIncidentTriage},
 		Skills: []agentSkill{{Name: testSkillName, Path: testSkillName, Git: &gitSkill{URL: testSkillURL, Commit: testCommit}}},
 	}
@@ -209,7 +210,7 @@ func helmRelease(name string, values map[string]any, ready, reason, message stri
 
 // TestReadAgentRelease: the release is read the way the proofs assert it —
 // who wrote it, the chart it renders from, values.tools (declared or not,
-// refused when not a string list), the skills' pins, one string value, the
+// refused when not a list of selectors), the skills' pins, one string value, the
 // deployed chart version, the Ready condition — and a missing one is the
 // apiserver's NotFound.
 func TestReadAgentRelease(t *testing.T) {
@@ -254,7 +255,7 @@ func TestReadAgentRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := oddRelease.toolset(); err == nil || !strings.Contains(err.Error(), "not a string list") {
+	if _, _, err := oddRelease.toolset(); err == nil || !strings.Contains(err.Error(), "values.tools is not a list") {
 		t.Errorf("a scalar toolset: %v", err)
 	}
 	if _, err := readAgentRelease("absent"); !apierrors.IsNotFound(err) {
@@ -419,7 +420,7 @@ func renderedAgent(spec agentSpec) *unstructured.Unstructured {
 func TestAssertAgentRender(t *testing.T) {
 	spec := testSpec()
 	chatOnly := agentSpec{Name: "chat", ModelConfig: testModelConfig, DisplayName: "Chat", Toolset: []string{presetNone}}
-	unscoped := agentSpec{Name: "unscoped", ModelConfig: testModelConfig}
+	unscoped := agentSpec{ChartLine: 4, Name: "unscoped", ModelConfig: testModelConfig}
 	authzSpec := agentSpec{Name: "authz", ModelConfig: testModelConfig, Toolset: []string{presetReadOnly}}
 	server := agentServer(spec.Name, strings.Join(spec.Toolset, ","))
 	authz := agentServer("authz", presetReadOnly)

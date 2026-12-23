@@ -169,8 +169,12 @@ func ToolsetsTest(cfg *config.Config, email string, opts ToolsetsTestOptions) er
 	if err := proveRenderedToolsets(admin, toolPrefix, opts.ModelConfig); err != nil {
 		return err
 	}
+	line, err := agentChartLineInUse()
+	if err != nil {
+		return err
+	}
 	unscopedRenders := presetDefault
-	if !(agentSpec{ChartMajor: agentChartMajorInUse()}).chartTakesTools() {
+	if !line.hasDefaultTools() {
 		unscopedRenders = "no header (implicit full access)"
 	}
 	pass("every HelmRelease carries its tool list as declared; %s binds its own RemoteMCPServer %s carrying %s=%s; %s (%s) renders no RemoteMCPServer and binds nothing; a release without a toolset renders %s with %s", toolsetsAgentReadOnly, toolsetsAgentReadOnly, toolsetHeader, presetReadOnly, toolsetsAgentNone, presetNone, toolsetsAgentUnscoped, unscopedRenders)
@@ -365,9 +369,13 @@ func proveRenderedToolsets(s *musterSession, toolPrefix, modelConfig string) err
 
 	step("A release without a toolset (HelmRelease %s applied directly): the header with the chart's default", toolsetsAgentUnscoped)
 	unscoped := toolsetsSpec(toolsetsAgentUnscoped, modelConfig, nil)
-	unscoped.ChartMajor = agentChartMajorInUse()
+	line, err := agentChartLineInUse()
+	if err != nil {
+		return err
+	}
+	unscoped.ChartLine = line
 	var want []string
-	if unscoped.chartTakesTools() {
+	if line.hasDefaultTools() {
 		want = []string{presetDefault}
 	}
 	unscoped.Description = "Throwaway agent of `agentlab toolsets-test` without a toolset; deleted by the same run."
@@ -714,7 +722,11 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 		}
 	}
 	note("presets: %s", strings.Join(presetNames, ", "))
-	if (agentSpec{ChartMajor: agentChartMajorInUse()}).chartTakesTools() {
+	line, err := agentChartLineInUse()
+	if err != nil {
+		return nil, err
+	}
+	if line.hasDefaultTools() {
 		// An agent without a tool list sends the default preset.
 		s.setHeader(toolsetHeader, presetDefault)
 		byDefault, err := s.filterTools(nil)
@@ -761,7 +773,7 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 		}
 		// The platform releases with agent charts below 4.x put core_* in the
 		// preset.
-		wantCore, coreSeen := !(agentSpec{ChartMajor: agentChartMajorInUse()}).chartTakesTools(), false
+		wantCore, coreSeen := !line.hasDefaultTools(), false
 		for _, t := range platform.Tools {
 			if t.Kind == "core" && wantCore {
 				coreSeen = true

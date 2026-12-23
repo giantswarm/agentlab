@@ -35,11 +35,12 @@ connectivity chart's `kagent.fluxServiceAccountName`). One release renders:
   toolset as the static `X-Muster-Toolset` header (`spec.headersFrom`, the
   selectors joined by `,`), labelled `kagent.dev/discovery: disabled`; the
   template binds it as its tools. A release without a `tools` value gets the
-  chart's default, `preset:default`; below chart 4.x that value is `toolset`
-  (3.x takes either),
-  and a release without it gets no header, implicit full access.
+  chart's default, `preset:default` from chart 4.x on; below, it gets no
+  header, implicit full access. The value is `toolset` before chart 3.x, 3.x
+  takes either and 4.x refuses `toolset`.
 
-The HelmRelease's `values.tools` (`values.toolset` below chart 4.x) is the stable anchor of the toolset; skills
+The HelmRelease's `values.tools` (`values.toolset` before chart 3.x) is the
+stable anchor of the toolset; skills
 are `{name, git: {url, commit}, path}` or `{name, oci: <ref@sha256:…>}`
 entries pinned at write time (the CRD refuses a branch, a tag or a short SHA).
 
@@ -1164,8 +1165,8 @@ POST gets 401); a forged `x-user-id` beside a valid token is replaced
 Agent Ready on the platform Harness with the display-name and icon-url
 annotations as Swarmgeist reads them; `start_session` is idempotent; a turn
 streams its answer; on the proof's agent — the Generic
-chart with `toolset: [preset:read-only]` and `muster.requireApproval: true`
-(chart ≥ 1.1.0) — a tool call pauses the task, the person's approval
+chart with the tool list `[preset:read-only]` and `requireApproval: true` on
+its muster binding (`extraAgentSpec.tools`, kagent's own approval) — a tool call pauses the task, the person's approval
 resumes it to completed with muster logging the call under the person, a
 rejection ends it without the call (every request is decided until the task
 settles, within five minutes: how many tool calls the model needs is its

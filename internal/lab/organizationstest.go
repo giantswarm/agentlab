@@ -565,43 +565,55 @@ func personClients(token string) (dynamic.Interface, kubernetes.Interface, error
 	return dyn, cs, err
 }
 
-// organizationChartSource is the name of the agent chart's OCIRepository
-// the operator keeps in the organization namespace, the one an agent's
-// HelmRelease must name (the chart's field lock).
-func organizationChartSource(ns string) (string, error) {
+// agentChartSourceRef is an agent chart's OCIRepository: its name, and the line
+// its range is on.
+type agentChartSourceRef struct {
+	name string
+	line agentChartLine
+}
+
+// organizationChartSource is the agent chart's OCIRepository the operator
+// keeps in the organization namespace, the one an agent's HelmRelease must name
+// (the chart's field lock).
+func organizationChartSource(ns string) (agentChartSourceRef, error) {
 	gvr, err := gvrFor(fluxOCIRepositoryResource)
 	if err != nil {
-		return "", err
+		return agentChartSourceRef{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	items, err := listObjects(ctx, gvr, ns, "")
 	if err != nil {
-		return "", err
+		return agentChartSourceRef{}, err
 	}
 	if len(items) != 1 {
 		names := make([]string, 0, len(items))
 		for _, item := range items {
 			names = append(names, item.GetName())
 		}
-		return "", fmt.Errorf("namespace %s holds %d OCIRepositories (%v), want the operator's one of the agent chart", ns, len(items), names)
+		return agentChartSourceRef{}, fmt.Errorf("namespace %s holds %d OCIRepositories (%v), want the operator's one of the agent chart", ns, len(items), names)
 	}
-	return items[0].GetName(), nil
+	semver, _, _ := unstructured.NestedString(items[0].Object, "spec", "ref", "semver")
+	line, err := agentChartLineOf(semver)
+	if err != nil {
+		return agentChartSourceRef{}, fmt.Errorf("OCIRepository %s/%s: %w", ns, items[0].GetName(), err)
+	}
+	return agentChartSourceRef{name: items[0].GetName(), line: line}, nil
 }
 
 // organizationAgentRelease is an agent's HelmRelease in an organization
 // namespace: the operator's chart source and Helm ServiceAccount, and the
 // organization's model.
-func organizationAgentRelease(ns, name, source, modelConfig string) *unstructured.Unstructured {
+func organizationAgentRelease(ns, name string, source agentChartSourceRef, modelConfig string) *unstructured.Unstructured {
 	spec := agentSpec{Name: name, ModelConfig: modelConfig, Toolset: []string{presetNone}, SystemMessage: egressTestSystemPrompt,
-		ChartMajor:  agentChartMajorInUse(),
+		ChartLine:   source.line,
 		Egress:      []string{DefaultEgressOrigin},
 		Description: "Throwaway agent of `agentlab organizations-test`; deleted by the same run."}
 	u := &unstructured.Unstructured{Object: map[string]any{
 		crSpec: map[string]any{
 			"interval":               helmReleaseInterval,
 			podServiceAccountNameKey: kagentFluxServiceAccount,
-			"chartRef":               map[string]any{kindKey: kindOCIRepository, nameKey: source, namespaceKey: ns},
+			"chartRef":               map[string]any{kindKey: kindOCIRepository, nameKey: source.name, namespaceKey: ns},
 			"values":                 agentValues(spec),
 		},
 	}}

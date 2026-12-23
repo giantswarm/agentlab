@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -104,8 +106,9 @@ const (
 	skillsKey        = "skills"
 	pluginsKey       = "plugins"
 	refreshSkillsKey = "refreshSkills"
-	// requireApprovalKey is the chart's muster.requireApproval value.
-	requireApprovalKey = "requireApproval"
+	// extraAgentSpecKey is the chart value merged over the template it renders,
+	// its lists replaced whole.
+	extraAgentSpecKey = "extraAgentSpec"
 	// verdictFailed is get_agent_status's verdict for an agent the platform
 	// will not get to run on its own.
 	verdictFailed = "failed"
@@ -139,10 +142,9 @@ type agentSpec struct {
 	// none: the chart's preset:default, implicit full access below chart 4.x
 	// (the direct writer only — agent-manager refuses a create without one).
 	Toolset []string
-	// ChartMajor is the major of the agent chart the direct writer writes
-	// values for; 0 is chartToolsMajor. createAgent fills it from the chart
-	// line the platform is on.
-	ChartMajor uint64
+	// ChartLine is the agent chart line the direct writer writes values for;
+	// createAgent fills it from the line the platform is on.
+	ChartLine agentChartLine
 	// Skills the agent mounts, pinned (agent-manager pins a ref for the
 	// platform path; the direct writer takes a commit).
 	Skills []agentSkill
@@ -151,9 +153,10 @@ type agentSpec struct {
 	// the direct writer's way to an agent nothing runs.
 	Harness string
 	// RequireApproval gates every tool call through the agent's muster
-	// binding behind the person's approval (the chart's
-	// muster.requireApproval → spec.tools[].mcp.requireApproval): with the
-	// HITL extension negotiated, the task pauses at input-required until the
+	// binding behind the person's approval, kagent's own
+	// (spec.tools[].mcp.requireApproval, written through extraAgentSpec: the
+	// chart has no value for it on every line): with the HITL extension
+	// negotiated, the task pauses at input-required until the
 	// decision. The direct writer only — agent-manager's create_agent has no
 	// such argument.
 	RequireApproval bool
@@ -393,7 +396,9 @@ func (helmReleaseWriter) createAgent(spec agentSpec) (*agentWritten, error) {
 	}
 	spec.MusterAudience = audience
 	want := agentChartRangeInUse()
-	spec.ChartMajor, _ = agentChartMajor(want)
+	if spec.ChartLine, err = agentChartLineOf(want); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	written := &agentWritten{HelmRelease: true}
@@ -443,22 +448,44 @@ func agentChartRangeInUse() string {
 	return agentChartRange
 }
 
-// agentChartMajorInUse is the major of agentChartRangeInUse, 0 when it is on
-// no single line.
-func agentChartMajorInUse() uint64 {
-	major, _ := agentChartMajor(agentChartRangeInUse())
-	return major
+// onDeclaredChartLine is a line of the Generic agent chart, by its major version:
+// each has values of its own, and the chart refuses a key it does not know.
+type agentChartLine uint64
+
+// agentChartLineOf is the line a version or range is on; an error for a range
+// that admits releases of no major or of several.
+func agentChartLineOf(semver string) (agentChartLine, error) {
+	major, ok := agentChartMajor(semver)
+	if !ok {
+		return 0, fmt.Errorf("the agent chart at %q is on no single major line, so its values are unknown", semver)
+	}
+	return agentChartLine(major), nil
 }
 
-// chartToolsMajor is the first agent chart major whose only tool list is
-// `tools`, with a default of its own.
-const chartToolsMajor = 4
+// agentChartLineInUse is the line of agentChartRangeInUse.
+func agentChartLineInUse() (agentChartLine, error) { return agentChartLineOf(agentChartRangeInUse()) }
 
-// chartTakesTools reports whether the spec's chart is on chartToolsMajor or
-// later.
-func (s agentSpec) chartTakesTools() bool {
-	return s.ChartMajor == 0 || s.ChartMajor >= chartToolsMajor
+// toolListKey is the value holding the agent's tool list: `tools` from 3.x,
+// where `toolset` is deprecated before 4.x refuses it.
+func (l agentChartLine) toolListKey() string {
+	if l >= 3 {
+		return toolsKey
+	}
+	return toolsetKey
 }
+
+// refusesKey reports whether the line's chart refuses a tool list key.
+func (l agentChartLine) refusesKey(key string) bool {
+	return key == toolsKey && l < 3 || key == toolsetKey && l >= 4
+}
+
+// hasDefaultTools reports whether an agent without a tool list gets the
+// chart's preset:default; before, muster gives it everything.
+func (l agentChartLine) hasDefaultTools() bool { return l >= 4 }
+
+// needsKagentVersion reports whether the chart renders kagent 2's Agent only
+// with kagent.version: 2.8 does, 3.x drops the value.
+func (l agentChartLine) needsKagentVersion() bool { return l == 2 }
 
 // agentChartDeclared is the Generic chart range the lab's agent-manager
 // declares: its --agent-chart-semver, which the meta chart sets from
@@ -516,12 +543,12 @@ spec:
 `, fluxOCIRepositoryAPIVersion, agentChartOCIRepository, kagentNamespace, managedByLabel, managedByAgentlabValue, ociRepositoryInterval, agentChartURL, semver)
 }
 
-// agentChartLine reports whether semver (a range, or a chart version) stays
+// onDeclaredChartLine reports whether semver (a range, or a chart version) stays
 // on the line agent-manager declares: both admit exactly one major, the same
 // one. The meta chart caps the line (">=1.5.0 <2.0.0", ">=2.0.0 <3.0.0") and
 // agent-manager composes that cap into every namespace's OCIRepository. The
 // major is the API boundary; a range that admits two majors is no line.
-func agentChartLine(semver, declared string) bool {
+func onDeclaredChartLine(semver, declared string) bool {
 	want, ok := agentChartMajor(declared)
 	if !ok {
 		return false
@@ -530,10 +557,10 @@ func agentChartLine(semver, declared string) bool {
 	return ok && got == want
 }
 
-// checkAgentChartLine is agentChartLine as the proofs' error: what tracks
+// checkAgentChartLine is onDeclaredChartLine as the proofs' error: what tracks
 // which chart off the declared line, naming both.
 func checkAgentChartLine(what, semver, declared string) error {
-	if agentChartLine(semver, declared) {
+	if onDeclaredChartLine(semver, declared) {
 		return nil
 	}
 	return fmt.Errorf("%s is the agent chart at %q, off the line agent-manager declares (--agent-chart-semver %q)", what, semver, declared)
@@ -612,27 +639,20 @@ func agentValues(spec agentSpec) map[string]any {
 		}
 	}
 	values := map[string]any{"agent": agent, modelConfigKey: map[string]any{nameKey: spec.ModelConfig}}
-	if !spec.chartTakesTools() {
-		// Agent chart 2.8 renders the Agent of kagent 2 only with
-		// kagent.version.
-		values["kagent"] = map[string]any{"version": "2"}
+	if spec.ChartLine.needsKagentVersion() {
+		values[componentKagent] = map[string]any{"version": "2"}
 	}
 	if spec.Toolset != nil {
-		key := toolsKey
-		if !spec.chartTakesTools() {
-			key = toolsetKey
-		}
-		values[key] = spec.Toolset
+		values[spec.ChartLine.toolListKey()] = spec.Toolset
 	}
-	muster := map[string]any{}
 	if spec.RequireApproval {
-		muster[requireApprovalKey] = true
+		values[extraAgentSpecKey] = map[string]any{toolsKey: []any{map[string]any{"mcp": map[string]any{
+			"server":          map[string]any{kindKey: remoteMCPServerKind, nameKey: spec.Name},
+			"requireApproval": true,
+		}}}}
 	}
 	if spec.MusterAudience != "" {
-		muster["actorJwt"] = map[string]any{"audiences": []string{spec.MusterAudience}}
-	}
-	if len(muster) > 0 {
-		values[componentMuster] = muster
+		values[componentMuster] = map[string]any{"actorJwt": map[string]any{"audiences": []string{spec.MusterAudience}}}
 	}
 	if len(spec.Skills) > 0 {
 		skills := make([]agentSkill, len(spec.Skills))
@@ -716,28 +736,38 @@ func readKagentFluxObject(resourceArg, name string) (*unstructured.Unstructured,
 	return getObject(ctx, gvr, kagentNamespace, name)
 }
 
-// toolset is the release's `values.tools`, or `values.toolset` on an agent
-// chart below 4.x — the stable anchor of the agent's toolset — and whether the
-// release declares one at all.
+// toolset is the release's tool list, the stable anchor of the agent's
+// toolset, and whether the release declares one at all: `values.tools`, or
+// `values.toolset` on a chart line before it. An item may be a selector or, on
+// 4.x, a selector with its approval (`server:github: Ask`), read as the
+// selector.
 func (r *agentRelease) toolset() ([]string, bool, error) {
-	raw, found := r.Spec.Values[toolsKey]
+	key := toolsKey
+	raw, found := r.Spec.Values[key]
 	if !found {
-		raw, found = r.Spec.Values[toolsetKey]
+		key = toolsetKey
+		raw, found = r.Spec.Values[key]
 	}
 	if !found || raw == nil {
 		return nil, false, nil
 	}
 	items, ok := raw.([]any)
 	if !ok {
-		return nil, true, fmt.Errorf("HelmRelease %s values.tools is not a string list: %v", r.Metadata.Name, raw)
+		return nil, true, fmt.Errorf("HelmRelease %s values.%s is not a list: %v", r.Metadata.Name, key, raw)
 	}
 	toolset := make([]string, 0, len(items))
 	for _, item := range items {
-		s, ok := item.(string)
-		if !ok {
-			return nil, true, fmt.Errorf("HelmRelease %s values.tools is not a string list: %v", r.Metadata.Name, raw)
+		switch item := item.(type) {
+		case string:
+			toolset = append(toolset, item)
+			continue
+		case map[string]any:
+			if len(item) == 1 {
+				toolset = slices.AppendSeq(toolset, maps.Keys(item))
+				continue
+			}
 		}
-		toolset = append(toolset, s)
+		return nil, true, fmt.Errorf("HelmRelease %s values.%s holds an item that is no selector: %v", r.Metadata.Name, key, item)
 	}
 	return toolset, true, nil
 }

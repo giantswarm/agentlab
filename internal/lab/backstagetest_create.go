@@ -244,20 +244,17 @@ func assertManifests(m agentManifests, spec agentSpec, info *agentManagerInfo) e
 	if got, _, _ := unstructured.NestedString(m.Values, modelConfigKey, nameKey); got != spec.ModelConfig {
 		return fmt.Errorf("manifests.values.modelConfig.name is %q, wanted %s", got, spec.ModelConfig)
 	}
-	line := agentSpec{}
-	line.ChartMajor, _ = agentChartMajor(info.Chart.Semver)
-	if line.chartTakesTools() {
-		if _, found := m.Values[toolsetKey]; found {
-			return fmt.Errorf("manifests.values carries %s, which agent chart %s refuses", toolsetKey, info.Chart.Semver)
+	line, err := agentChartLineOf(info.Chart.Semver)
+	if err != nil {
+		return err
+	}
+	for _, key := range []string{toolsKey, toolsetKey} {
+		if _, found := m.Values[key]; found && line.refusesKey(key) {
+			return fmt.Errorf("manifests.values carries %s, which agent chart %s refuses", key, info.Chart.Semver)
 		}
 	}
 	listed := agentRelease{}
 	listed.Spec.Values = m.Values
-	if !line.chartTakesTools() && line.ChartMajor < chartToolsMajor-1 {
-		if _, found := m.Values[toolsKey]; found {
-			return fmt.Errorf("manifests.values carries %s, which agent chart %s refuses", toolsKey, info.Chart.Semver)
-		}
-	}
 	toolset, _, err := listed.toolset()
 	if err != nil {
 		return err

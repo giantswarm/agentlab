@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/giantswarm/agentlab/internal/config"
 )
 
@@ -249,7 +247,7 @@ func testInfo() *agentManagerInfo {
 // discovered commits — and each deviation is named.
 func TestAssertDryRun(t *testing.T) {
 	spec := testSpec()
-	spec.ChartMajor = 1
+	spec.ChartLine = 1
 	values := jsonRoundTrip(agentValues(spec)).(map[string]any)
 	if err := assertDryRun(dryRunReportPtr(spec, validateModeCreate, values), spec, testInfo()); err != nil {
 		t.Fatalf("a matching dry run: %v", err)
@@ -711,35 +709,6 @@ func TestParseExistingAgent(t *testing.T) {
 	}
 }
 
-// TestHITLAgentManifest: the fixture's HelmRelease is the direct writer's
-// with muster.requireApproval on top and nothing else changed.
-func TestHITLAgentManifest(t *testing.T) {
-	spec := testSpec()
-	manifest, err := hitlAgentManifest(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got, plain map[string]any
-	if err := yaml.Unmarshal([]byte(manifest), &got); err != nil {
-		t.Fatalf("%v\n%s", err, manifest)
-	}
-	if err := yaml.Unmarshal([]byte(agentHelmReleaseManifest(spec)), &plain); err != nil {
-		t.Fatal(err)
-	}
-	values := got[fieldSpec].(map[string]any)["values"].(map[string]any)
-	muster, _ := values["muster"].(map[string]any)
-	if muster[musterRequireApprovalKey] != true {
-		t.Errorf("values.muster = %v", values["muster"])
-	}
-	delete(values, "muster")
-	if !reflect.DeepEqual(jsonRoundTrip(got), jsonRoundTrip(plain)) {
-		t.Errorf("beyond muster.requireApproval the manifest differs:\n%s\n---\n%s", manifest, agentHelmReleaseManifest(spec))
-	}
-	if !chartVersionBelow("1.0.5", agentChartWithApproval) || chartVersionBelow("1.1.0", agentChartWithApproval) || chartVersionBelow("1.2.3", agentChartWithApproval) || !chartVersionBelow("", agentChartWithApproval) {
-		t.Error("chartVersionBelow")
-	}
-}
-
 // TestKagentPath: the installation is appended the way the plugin's client
 // builds the routes, whether or not the path carries a query already.
 func TestKagentPath(t *testing.T) {
@@ -781,27 +750,5 @@ func TestEnsureMCPKubernetesSignInKeepsAnExistingGrant(t *testing.T) {
 	}
 	if err := ps.ensureMCPKubernetesSignIn(); err != nil {
 		t.Fatalf("ensureMCPKubernetesSignIn: %v", err)
-	}
-}
-
-// TestHITLAgentManifestKeepsTheMusterAudience: requireApproval joins the
-// direct writer's muster block; the actor JWT's audience muster accepts stays,
-// or the actor's MCP session is refused and the agent runs without muster's
-// tools.
-func TestHITLAgentManifestKeepsTheMusterAudience(t *testing.T) {
-	spec := testSpec()
-	spec.MusterAudience = "https://muster.example.com"
-	manifest, err := hitlAgentManifest(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got map[string]any
-	if err := yaml.Unmarshal([]byte(manifest), &got); err != nil {
-		t.Fatalf("%v\n%s", err, manifest)
-	}
-	muster, _ := got[fieldSpec].(map[string]any)["values"].(map[string]any)["muster"].(map[string]any)
-	audiences, _ := muster["actorJwt"].(map[string]any)["audiences"].([]any)
-	if muster[musterRequireApprovalKey] != true || len(audiences) != 1 || audiences[0] != spec.MusterAudience {
-		t.Errorf("values.muster = %v", muster)
 	}
 }

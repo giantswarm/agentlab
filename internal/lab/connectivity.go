@@ -16,6 +16,9 @@ import (
 	"github.com/giantswarm/agentlab/internal/config"
 )
 
+// fluxReconcileAnnotation asks a Flux controller to reconcile an object now.
+const fluxReconcileAnnotation = "reconcile.fluxcd.io/requestedAt"
+
 // The connectivity chart of a checkout (platform.chartPath).
 //
 // The meta chart installs its wiring chart, agent-platform-connectivity, at

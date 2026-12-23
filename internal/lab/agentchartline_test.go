@@ -2,6 +2,8 @@ package lab
 
 import (
 	"encoding/json"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,15 +51,15 @@ func TestAgentChartMajor(t *testing.T) {
 	}
 }
 
-// TestAgentChartLine checks every probe against a declared 1.x and a declared
+// TestOnDeclaredChartLine checks every probe against a declared 1.x and a declared
 // 2.x line: on the line exactly when it admits the declared major alone.
-func TestAgentChartLine(t *testing.T) {
+func TestOnDeclaredChartLine(t *testing.T) {
 	for declared, major := range map[string]int{testChartLine1: 1, testChartLine2: 2} {
 		t.Run(declared, func(t *testing.T) {
 			for semver, want := range agentChartMajors {
 				on := want == major
-				if got := agentChartLine(semver, declared); got != on {
-					t.Errorf("agentChartLine(%q, %q) = %v, want %v", semver, declared, got, on)
+				if got := onDeclaredChartLine(semver, declared); got != on {
+					t.Errorf("onDeclaredChartLine(%q, %q) = %v, want %v", semver, declared, got, on)
 				}
 				if err := checkAgentChartLine("the chart", semver, declared); (err == nil) != on {
 					t.Errorf("checkAgentChartLine(%q, %q) = %v, want on the line: %v", semver, declared, err, on)
@@ -66,8 +68,8 @@ func TestAgentChartLine(t *testing.T) {
 		})
 	}
 	for semver := range agentChartMajors {
-		if agentChartLine(semver, "x.x.x") {
-			t.Errorf("agentChartLine(%q, x.x.x) = true: a declaration of no line admits nothing", semver)
+		if onDeclaredChartLine(semver, "x.x.x") {
+			t.Errorf("onDeclaredChartLine(%q, x.x.x) = true: a declaration of no line admits nothing", semver)
 		}
 	}
 }
@@ -173,25 +175,79 @@ func TestAgentManagerStatusShapes(t *testing.T) {
 	}
 }
 
-// Below chart 4.x the direct writer keeps that line's keys, and an agent
-// without a list has no default of the chart's.
+// TestAgentValuesFollowTheChartLine: every line gets the tool list under its
+// own key, kagent.version on 2.x alone, and no key its chart refuses.
 func TestAgentValuesFollowTheChartLine(t *testing.T) {
-	other := map[string]string{toolsKey: toolsetKey, toolsetKey: toolsKey}
-	for major, key := range map[uint64]string{2: toolsetKey, chartToolsMajor: toolsKey} {
-		values := agentValues(agentSpec{Name: "a", Toolset: []string{presetReadOnly}, ChartMajor: major})
-		if _, ok := values[key]; !ok {
-			t.Errorf("chart %d.x: no %s in %v", major, key, values)
+	for line, want := range map[agentChartLine]struct {
+		key           string
+		kagentVersion bool
+		defaultTools  bool
+	}{
+		1: {toolsetKey, false, false},
+		2: {toolsetKey, true, false},
+		3: {toolsKey, false, false},
+		4: {toolsKey, false, true},
+	} {
+		values := agentValues(agentSpec{Name: "a", Toolset: []string{presetReadOnly}, ChartLine: line})
+		for _, key := range []string{toolsKey, toolsetKey} {
+			if _, ok := values[key]; ok != (key == want.key) || ok && line.refusesKey(key) {
+				t.Errorf("chart %d.x: %s set %v in %v, want the list under %s", line, key, ok, values, want.key)
+			}
 		}
-		if _, ok := values[other[key]]; ok {
-			t.Errorf("chart %d.x: the other line's %s in %v", major, other[key], values)
+		if _, ok := values[componentKagent]; ok != want.kagentVersion {
+			t.Errorf("chart %d.x: kagent block present %v, want %v", line, ok, want.kagentVersion)
 		}
-		if _, ok := values["kagent"]; ok != (major < chartToolsMajor) {
-			t.Errorf("chart %d.x: kagent block present %v", major, ok)
+		if got := line.hasDefaultTools(); got != want.defaultTools {
+			t.Errorf("chart %d.x: hasDefaultTools = %v, want %v", line, got, want.defaultTools)
 		}
 		release := &agentRelease{}
 		release.Spec.Values = jsonRoundTrip(values).(map[string]any)
-		if list, declared, err := release.toolset(); err != nil || !declared || len(list) != 1 {
-			t.Errorf("chart %d.x: read back %v %v %v", major, list, declared, err)
+		if list, declared, err := release.toolset(); err != nil || !declared || !slices.Equal(list, []string{presetReadOnly}) {
+			t.Errorf("chart %d.x: read back %v %v %v", line, list, declared, err)
+		}
+	}
+}
+
+// TestAgentChartLineOf: a range over several majors names no line, instead of
+// the values of one of them.
+func TestAgentChartLineOf(t *testing.T) {
+	if line, err := agentChartLineOf(">=4.0.0-0 <5.0.0"); err != nil || line != 4 {
+		t.Errorf("agentChartLineOf = %d, %v, want 4", line, err)
+	}
+	for _, semver := range []string{">=3.0.0 <5.0.0", "*", ""} {
+		if line, err := agentChartLineOf(semver); err == nil {
+			t.Errorf("agentChartLineOf(%q) = %d, want an error", semver, line)
+		}
+	}
+}
+
+// TestAgentValuesRequireApproval: the approval is kagent's, on the binding of
+// the agent's own RemoteMCPServer, beside the audience muster accepts.
+func TestAgentValuesRequireApproval(t *testing.T) {
+	for line := agentChartLine(2); line <= 4; line++ {
+		values := jsonRoundTrip(agentValues(agentSpec{Name: "a", Toolset: []string{presetReadOnly}, RequireApproval: true, MusterAudience: testMusterAudience, ChartLine: line})).(map[string]any)
+		const want = `{"tools":[{"mcp":{"requireApproval":true,"server":{"kind":"RemoteMCPServer","name":"a"}}}]}`
+		if got, err := json.Marshal(values[extraAgentSpecKey]); err != nil || string(got) != want {
+			t.Errorf("chart %d.x: %s = %s, %v, want %s", line, extraAgentSpecKey, got, err, want)
+		}
+		if got := values[componentMuster]; !reflect.DeepEqual(got, map[string]any{"actorJwt": map[string]any{"audiences": []any{testMusterAudience}}}) {
+			t.Errorf("chart %d.x: muster = %v", line, got)
+		}
+	}
+}
+
+// TestAgentReleaseToolsetItems: an item with its approval reads as its
+// selector; any other shape is an error naming the key it was read from.
+func TestAgentReleaseToolsetItems(t *testing.T) {
+	release := &agentRelease{}
+	release.Spec.Values = map[string]any{toolsKey: []any{presetReadOnly, map[string]any{"server:github": "Ask"}}}
+	if got, declared, err := release.toolset(); err != nil || !declared || !slices.Equal(got, []string{presetReadOnly, "server:github"}) {
+		t.Errorf("toolset = %v, %v, %v", got, declared, err)
+	}
+	for key, raw := range map[string]any{toolsKey: []any{1}, toolsetKey: "preset:none"} {
+		release.Spec.Values = map[string]any{key: raw}
+		if _, _, err := release.toolset(); err == nil || !strings.Contains(err.Error(), "values."+key+" ") {
+			t.Errorf("%s %v: %v, want an error naming the key", key, raw, err)
 		}
 	}
 }
