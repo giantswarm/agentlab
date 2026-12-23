@@ -787,8 +787,12 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 		if labels[agentManagerMCPServer] == toolGroupAgentPlatform && !slices.Contains(platform.names(), "x_"+agentManagerMCPServer+"_create_agent") {
 			return nil, fmt.Errorf("%s lacks agent-manager's tools although its CR carries the agent-platform label", presetAgentPlatform)
 		}
-		note("%s: %d tools of the %s families, all from infrastructure-labelled servers; %s: %d tools, all from agent-platform-labelled servers", presetInfrastructure, len(infra.Tools), strings.Join(labFamilies(cfg), " and "), presetAgentPlatform, len(platform.Tools))
-		out.presetsVerdict = fmt.Sprintf("the shipped presets resolve by the tool-group label: %s -> %d tools of infrastructure servers, %s -> %d tools of agent-platform servers", presetInfrastructure, len(infra.Tools), presetAgentPlatform, len(platform.Tools))
+		alsoCore := ""
+		if wantCore {
+			alsoCore = " and core tools"
+		}
+		note("%s: %d tools of the %s families, all from infrastructure-labelled servers; %s: %d tools, all from agent-platform-labelled servers%s", presetInfrastructure, len(infra.Tools), strings.Join(labFamilies(cfg), " and "), presetAgentPlatform, len(platform.Tools), alsoCore)
+		out.presetsVerdict = fmt.Sprintf("the shipped presets resolve by the tool-group label: %s -> %d tools of infrastructure servers, %s -> %d tools of agent-platform servers%s", presetInfrastructure, len(infra.Tools), presetAgentPlatform, len(platform.Tools), alsoCore)
 	}
 	return out, nil
 }

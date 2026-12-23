@@ -195,3 +195,43 @@ func TestAgentValuesFollowTheChartLine(t *testing.T) {
 		}
 	}
 }
+
+// The direct writer takes the chart range and the values from the one line
+// agent-manager declares.
+func TestTheDirectWriterFollowsAgentManagersChartLine(t *testing.T) {
+	const line = ">=4.0.0 <5.0.0"
+	d := &unstructured.Unstructured{}
+	if err := yaml.Unmarshal([]byte(`
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: `+agentManagerMCPServer+`
+  namespace: `+platformNamespace+`
+spec:
+  selector: {}
+  template:
+    spec:
+      containers:
+      - name: manager
+        args: ["serve", "--agent-chart-semver=`+line+`"]
+`), &d.Object); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeLab(t, d)
+	if _, err := (helmReleaseWriter{}).createAgent(testSpec()); err != nil {
+		t.Fatal(err)
+	}
+	source := f.stored(t, fluxOCIRepositoryGVR, kagentNamespace, agentChartOCIRepository)
+	if got, _, _ := unstructured.NestedString(source.Object, "spec", "ref", "semver"); got != line {
+		t.Errorf("the source tracks %q, want %q", got, line)
+	}
+	values, _, _ := unstructured.NestedMap(f.stored(t, fluxHelmReleaseGVR, kagentNamespace, testAgentName).Object, "spec", "values")
+	if _, ok := values[toolsKey]; !ok {
+		t.Errorf("no %s in %v", toolsKey, values)
+	}
+	for _, old := range []string{toolsetKey, componentKagent} {
+		if _, ok := values[old]; ok {
+			t.Errorf("%s, which chart 4.x refuses, in %v", old, values)
+		}
+	}
+}

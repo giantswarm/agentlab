@@ -39,7 +39,7 @@ connectivity chart's `kagent.fluxServiceAccountName`). One release renders:
   (3.x takes either),
   and a release without it gets no header, implicit full access.
 
-The HelmRelease's `values.tools` is the stable anchor of the toolset; skills
+The HelmRelease's `values.tools` (`values.toolset` below chart 4.x) is the stable anchor of the toolset; skills
 are `{name, git: {url, commit}, path}` or `{name, oci: <ref@sha256:…>}`
 entries pinned at write time (the CRD refuses a branch, a tag or a short SHA).
 
