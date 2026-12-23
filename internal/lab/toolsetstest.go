@@ -722,6 +722,13 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 			return nil, fmt.Errorf("%s, which an agent without a tool list sends: %w", presetDefault, err)
 		}
 		s.setHeader(toolsetHeader, "")
+		asked, err := s.filterTools(map[string]any{toolsetKey: []string{presetDefault}})
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Equal(byDefault.names(), asked.names()) {
+			return nil, fmt.Errorf("the header %s=%s gives %v, the same toolset as an argument %v", toolsetHeader, presetDefault, byDefault.names(), asked.names())
+		}
 		if !slices.Equal(byDefault.Toolset, []string{presetDefault}) {
 			return nil, fmt.Errorf("muster answered under the toolset %v, wanted %s", byDefault.Toolset, presetDefault)
 		}
@@ -749,14 +756,20 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 				return nil, fmt.Errorf("%s includes %s of server %q (label %q)", presetInfrastructure, t.Name, t.Server, labels[t.Server])
 			}
 		}
+		// The platform releases with agent charts below 4.x put core_* in the
+		// preset.
+		wantCore, coreSeen := !(agentSpec{ChartMajor: agentChartMajorInUse()}).chartTakesTools(), false
 		for _, t := range platform.Tools {
-			if t.Kind == "core" && !(agentSpec{ChartMajor: agentChartMajorInUse()}).chartTakesTools() {
-				// The platform releases of that line put core_* in the preset.
+			if t.Kind == "core" && wantCore {
+				coreSeen = true
 				continue
 			}
 			if labels[t.Server] != toolGroupAgentPlatform {
 				return nil, fmt.Errorf("%s includes %s of server %q (label %q)", presetAgentPlatform, t.Name, t.Server, labels[t.Server])
 			}
+		}
+		if wantCore && !coreSeen {
+			return nil, fmt.Errorf("%s lacks muster's core tools", presetAgentPlatform)
 		}
 		// Infrastructure is the lab's families: every one of them has tools
 		// in the preset, served under the family's name.
