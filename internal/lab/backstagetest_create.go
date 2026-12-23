@@ -244,12 +244,26 @@ func assertManifests(m agentManifests, spec agentSpec, info *agentManagerInfo) e
 	if got, _, _ := unstructured.NestedString(m.Values, modelConfigKey, nameKey); got != spec.ModelConfig {
 		return fmt.Errorf("manifests.values.modelConfig.name is %q, wanted %s", got, spec.ModelConfig)
 	}
-	toolset, found, _ := unstructured.NestedStringSlice(m.Values, toolsKey)
-	if !found {
-		toolset, _, _ = unstructured.NestedStringSlice(m.Values, toolsetKey)
+	line := agentSpec{}
+	line.ChartMajor, _ = agentChartMajor(info.Chart.Semver)
+	if line.chartTakesTools() {
+		if _, found := m.Values[toolsetKey]; found {
+			return fmt.Errorf("manifests.values carries %s, which agent chart %s refuses", toolsetKey, info.Chart.Semver)
+		}
+	}
+	listed := agentRelease{}
+	listed.Spec.Values = m.Values
+	if !line.chartTakesTools() && line.ChartMajor < chartToolsMajor-1 {
+		if _, found := m.Values[toolsKey]; found {
+			return fmt.Errorf("manifests.values carries %s, which agent chart %s refuses", toolsKey, info.Chart.Semver)
+		}
+	}
+	toolset, _, err := listed.toolset()
+	if err != nil {
+		return err
 	}
 	if !slices.Equal(toolset, spec.Toolset) {
-		return fmt.Errorf("manifests.values.tools is %v, wanted %v", toolset, spec.Toolset)
+		return fmt.Errorf("manifests.values carries the tool list %v, wanted %v", toolset, spec.Toolset)
 	}
 	pinned := skillCommits(m.Values)
 	for _, s := range spec.Skills {

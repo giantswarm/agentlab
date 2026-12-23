@@ -392,7 +392,8 @@ func (helmReleaseWriter) createAgent(spec agentSpec) (*agentWritten, error) {
 		return nil, err
 	}
 	spec.MusterAudience = audience
-	spec.ChartMajor = agentChartMajorInUse()
+	want := agentChartRangeInUse()
+	spec.ChartMajor, _ = agentChartMajor(want)
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	written := &agentWritten{HelmRelease: true}
@@ -400,7 +401,6 @@ func (helmReleaseWriter) createAgent(spec agentSpec) (*agentWritten, error) {
 	if err != nil {
 		return nil, err
 	}
-	want := agentChartRangeInUse()
 	current, exists, err := agentChartSourceRange(ctx, ociGVR)
 	if err != nil {
 		return nil, err

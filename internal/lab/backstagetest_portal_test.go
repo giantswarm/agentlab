@@ -249,6 +249,7 @@ func testInfo() *agentManagerInfo {
 // discovered commits — and each deviation is named.
 func TestAssertDryRun(t *testing.T) {
 	spec := testSpec()
+	spec.ChartMajor = 1
 	values := jsonRoundTrip(agentValues(spec)).(map[string]any)
 	if err := assertDryRun(dryRunReportPtr(spec, validateModeCreate, values), spec, testInfo()); err != nil {
 		t.Fatalf("a matching dry run: %v", err)
@@ -267,7 +268,8 @@ func TestAssertDryRun(t *testing.T) {
 		}, "serviceAccountName"},
 		"runtime":      {func(r *validateReport) { r.Manifests.Values["agent"].(map[string]any)["runtime"] = "go" }, "runtime"},
 		fieldHarness:   {func(r *validateReport) { r.Manifests.Values["agent"].(map[string]any)["harness"] = testOtherHarness }, "harness"},
-		"toolset list": {func(r *validateReport) { r.Manifests.Values[toolsKey] = []any{presetNone} }, toolsKey},
+		"tool list":    {func(r *validateReport) { r.Manifests.Values[toolsetKey] = []any{presetNone} }, "tool list"},
+		"4.x tool key": {func(r *validateReport) { r.Manifests.Values[toolsKey] = []any{presetNone} }, "refuses"},
 		"skill pin": {func(r *validateReport) {
 			r.Manifests.Values[skillsKey].([]any)[0].(map[string]any)["git"].(map[string]any)["commit"] = testHeadCommit
 		}, "discovered commit"},

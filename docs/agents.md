@@ -35,7 +35,8 @@ connectivity chart's `kagent.fluxServiceAccountName`). One release renders:
   toolset as the static `X-Muster-Toolset` header (`spec.headersFrom`, the
   selectors joined by `,`), labelled `kagent.dev/discovery: disabled`; the
   template binds it as its tools. A release without a `tools` value gets the
-  chart's default, `preset:default`; below chart 4.x that value is `toolset`,
+  chart's default, `preset:default`; below chart 4.x that value is `toolset`
+  (3.x takes either),
   and a release without it gets no header, implicit full access.
 
 The HelmRelease's `values.tools` is the stable anchor of the toolset; skills

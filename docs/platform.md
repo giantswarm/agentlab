@@ -2278,7 +2278,7 @@ reported, not judged.
 ## Toolsets (declared tool access)
 
 A **toolset** is the selector list an agent declares — the `agent` chart's
-`tools` value (`toolset` below chart 4.x) on the agent's HelmRelease, rendered as the `X-Muster-Toolset`
+`tools` value (`toolset` below chart 4.x, 3.x takes either) on the agent's HelmRelease, rendered as the `X-Muster-Toolset`
 header on the agent's own `RemoteMCPServer` (`spec.headersFrom`, the one its
 `AgentTemplate` binds), agent-manager's `toolset` argument, the portal's
 Tools step — that bounds which of the
