@@ -2376,7 +2376,7 @@ components, as the admin, and leaves nothing behind (its agents are named
    muster's error), and the create path the Dev Portal's wizard takes —
    `x_agent-manager_create_agent` through the portal's muster backend
    (`POST /api/muster/call`) with the person's forwarded token — landing the
-   HelmRelease as agent-manager's write with `values.tools`, rendered and
+   HelmRelease as agent-manager's write with its tool list, rendered and
    Ready on the platform Harness with the header on the agent's
    RemoteMCPServer.
 
