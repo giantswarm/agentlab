@@ -732,6 +732,9 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 		if !slices.Equal(byDefault.Toolset, []string{presetDefault}) {
 			return nil, fmt.Errorf("muster answered under the toolset %v, wanted %s", byDefault.Toolset, presetDefault)
 		}
+		if len(byDefault.Tools) == 0 {
+			return nil, fmt.Errorf("%s gives no tool", presetDefault)
+		}
 		note("%s: %d tools", presetDefault, len(byDefault.Tools))
 	}
 	if slices.Contains(presetNames, "infrastructure") && slices.Contains(presetNames, "agent-platform") {
