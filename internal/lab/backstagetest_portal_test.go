@@ -267,7 +267,7 @@ func TestAssertDryRun(t *testing.T) {
 		}, "serviceAccountName"},
 		"runtime":      {func(r *validateReport) { r.Manifests.Values["agent"].(map[string]any)["runtime"] = "go" }, "runtime"},
 		fieldHarness:   {func(r *validateReport) { r.Manifests.Values["agent"].(map[string]any)["harness"] = testOtherHarness }, "harness"},
-		"toolset list": {func(r *validateReport) { r.Manifests.Values[toolsetKey] = []any{presetNone} }, toolsetKey},
+		"toolset list": {func(r *validateReport) { r.Manifests.Values[toolsKey] = []any{presetNone} }, toolsKey},
 		"skill pin": {func(r *validateReport) {
 			r.Manifests.Values[skillsKey].([]any)[0].(map[string]any)["git"].(map[string]any)["commit"] = testHeadCommit
 		}, "discovered commit"},

@@ -31,7 +31,7 @@ import (
 // (spec.template.ref, spec.harnessRef) and, unless the toolset is exactly
 // [preset:none], one RemoteMCPServer named after the agent that points at
 // muster and carries the toolset as the X-Muster-Toolset header; the
-// template binds it as its tools. The HelmRelease's `values.toolset` is the
+// template binds it as its tools. The HelmRelease's `values.tools` is the
 // stable anchor of the toolset; skills are `{name, git: {url, commit}, path}`
 // or `{name, oci}` entries pinned at write time. Readiness is the Agent's
 // status: Ready once the golden snapshot exists.
@@ -136,7 +136,7 @@ type agentSpec struct {
 	// own; empty keeps the chart's default.
 	DisplayName, Description, SystemMessage, IconURL string
 	// Toolset is the selector list muster resolves per request. nil declares
-	// none: implicit full access on the release (the direct writer only —
+	// none: the chart's preset:default (the direct writer only —
 	// agent-manager refuses a create without one).
 	Toolset []string
 	// Skills the agent mounts, pinned (agent-manager pins a ref for the
@@ -576,7 +576,7 @@ spec:
 }
 
 // agentValues is the agent chart values of a spec: only what is set, plus the
-// Harness the template is placed on and the kagent line.
+// Harness the template is placed on.
 func agentValues(spec agentSpec) map[string]any {
 	agent := map[string]any{nameKey: spec.Name, "harness": spec.harnessValue()}
 	if len(spec.Egress) > 0 {
@@ -589,11 +589,9 @@ func agentValues(spec agentSpec) map[string]any {
 			agent[key] = value
 		}
 	}
-	// The lab runs kagent 2: the agent chart renders its Agent (agent chart
-	// 2.8.0 or later, kagent.version).
-	values := map[string]any{"agent": agent, modelConfigKey: map[string]any{nameKey: spec.ModelConfig}, "kagent": map[string]any{"version": "2"}}
+	values := map[string]any{"agent": agent, modelConfigKey: map[string]any{nameKey: spec.ModelConfig}}
 	if spec.Toolset != nil {
-		values[toolsetKey] = spec.Toolset
+		values[toolsKey] = spec.Toolset
 	}
 	muster := map[string]any{}
 	if spec.RequireApproval {
@@ -687,22 +685,22 @@ func readKagentFluxObject(resourceArg, name string) (*unstructured.Unstructured,
 	return getObject(ctx, gvr, kagentNamespace, name)
 }
 
-// toolset is the release's `values.toolset` — the stable anchor of the
+// toolset is the release's `values.tools` — the stable anchor of the
 // agent's toolset — and whether the release declares one at all.
 func (r *agentRelease) toolset() ([]string, bool, error) {
-	raw, found := r.Spec.Values[toolsetKey]
+	raw, found := r.Spec.Values[toolsKey]
 	if !found || raw == nil {
 		return nil, false, nil
 	}
 	items, ok := raw.([]any)
 	if !ok {
-		return nil, true, fmt.Errorf("HelmRelease %s values.toolset is not a string list: %v", r.Metadata.Name, raw)
+		return nil, true, fmt.Errorf("HelmRelease %s values.tools is not a string list: %v", r.Metadata.Name, raw)
 	}
 	toolset := make([]string, 0, len(items))
 	for _, item := range items {
 		s, ok := item.(string)
 		if !ok {
-			return nil, true, fmt.Errorf("HelmRelease %s values.toolset is not a string list: %v", r.Metadata.Name, raw)
+			return nil, true, fmt.Errorf("HelmRelease %s values.tools is not a string list: %v", r.Metadata.Name, raw)
 		}
 		toolset = append(toolset, s)
 	}
@@ -1084,7 +1082,7 @@ func firstSessionTurnAs(cfg *config.Config, name, token, prompt string) (reply, 
 // toolsetHeaderOf is the X-Muster-Toolset the agent's runtime sends, read
 // off the RemoteMCPServer the template binds: the header's value and true,
 // or "" and false for a server without the header (a release that declares
-// no toolset: implicit full access). An error when the template binds no
+// no toolset on an agent chart below 4.x). An error when the template binds no
 // MCP server at all (the chat-only shape, preset:none) or the bound server
 // cannot be read.
 func toolsetHeaderOf(t *agentTemplate) (string, bool, error) {

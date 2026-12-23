@@ -2301,13 +2301,13 @@ components, as the admin, and leaves nothing behind (its agents are named
    created with `preset:read-only`, `preset:none`, `preset:full`,
    `server:lab-oauth-fixture` and `server:lab-oauth-subject-fixture` — a
    HelmRelease of the agent chart each.
-2. **What was rendered**: `values.toolset` on each HelmRelease with the
+2. **What was rendered**: `values.tools` on each HelmRelease with the
    declared list, the `AgentTemplate` on the platform Harness binding the
    agent's own `RemoteMCPServer` that carries the header with the joined
    selectors, `get_agent` reporting the same; the `preset:none` agent has
    **no** RemoteMCPServer and no binding at all; a HelmRelease applied
-   without the value (every agent that predates toolsets) renders the server
-   without the header and `list_agents` reports `implicitFullAccess: true`.
+   without the value renders the chart's default, `preset:default`, and
+   `list_agents` reports it.
 3. **muster's resolution**, in sessions of the same user carrying the header
    an agent's runtime sends: two workflows are created (`core_workflow_create`
    as the caller), one query-only and one with a destructive step, and
@@ -2374,7 +2374,7 @@ components, as the admin, and leaves nothing behind (its agents are named
    muster's error), and the create path the Dev Portal's wizard takes —
    `x_agent-manager_create_agent` through the portal's muster backend
    (`POST /api/muster/call`) with the person's forwarded token — landing the
-   HelmRelease as agent-manager's write with `values.toolset`, rendered and
+   HelmRelease as agent-manager's write with `values.tools`, rendered and
    Ready on the platform Harness with the header on the agent's
    RemoteMCPServer.
 

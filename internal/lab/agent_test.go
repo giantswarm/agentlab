@@ -140,7 +140,7 @@ func TestAgentManifests(t *testing.T) {
 		t.Errorf("HelmRelease head:\n%s", agentHelmReleaseManifest(spec))
 	}
 	values, _, _ := unstructured.NestedMap(release, "spec", "values")
-	toolset, _, _ := unstructured.NestedStringSlice(values, toolsetKey)
+	toolset, _, _ := unstructured.NestedStringSlice(values, toolsKey)
 	harness, _, _ := unstructured.NestedString(values, "agent", "harness")
 	displayName, _, _ := unstructured.NestedString(values, "agent", displayNameKey)
 	iconURL, _, _ := unstructured.NestedString(values, "agent", iconURLKey)
@@ -161,7 +161,7 @@ func TestAgentManifests(t *testing.T) {
 	}
 
 	unscoped := agentValues(agentSpec{Name: testAgentName, ModelConfig: testModelConfig, Harness: testNoHarness})
-	if _, declared := unscoped[toolsetKey]; declared {
+	if _, declared := unscoped[toolsKey]; declared {
 		t.Errorf("a spec without a toolset renders one: %v", unscoped)
 	}
 	if harness, _, _ := unstructured.NestedString(unscoped, "agent", "harness"); harness != testNoHarness {
@@ -208,13 +208,13 @@ func helmRelease(name string, values map[string]any, ready, reason, message stri
 }
 
 // TestReadAgentRelease: the release is read the way the proofs assert it —
-// who wrote it, the chart it renders from, values.toolset (declared or not,
+// who wrote it, the chart it renders from, values.tools (declared or not,
 // refused when not a string list), the skills' pins, one string value, the
 // deployed chart version, the Ready condition — and a missing one is the
 // apiserver's NotFound.
 func TestReadAgentRelease(t *testing.T) {
 	values := agentValues(testSpec())
-	odd := helmRelease("odd", map[string]any{toolsetKey: presetReadOnly}, "", "", "")
+	odd := helmRelease("odd", map[string]any{toolsKey: presetReadOnly}, "", "", "")
 	newFakeLab(t,
 		helmRelease(testAgentName, values, conditionTrue, "InstallSucceeded", "Helm install succeeded"),
 		helmRelease("unscoped", agentValues(agentSpec{Name: "unscoped", ModelConfig: testModelConfig}), condFalse, helmInstallFailed, retriesExhausted),
@@ -415,7 +415,7 @@ func renderedAgent(spec agentSpec) *unstructured.Unstructured {
 // TestAssertAgentRender: the render passes for a bound agent whose server
 // points at muster with the header and discovery off, and for a chat-only
 // agent with neither; it fails naming the Agent's Harness, a missing header,
-// a header on an unscoped release, and an Authorization header.
+// another list than the default on an unscoped release, and an Authorization header.
 func TestAssertAgentRender(t *testing.T) {
 	spec := testSpec()
 	chatOnly := agentSpec{Name: "chat", ModelConfig: testModelConfig, DisplayName: "Chat", Toolset: []string{presetNone}}
@@ -455,8 +455,8 @@ func TestAssertAgentRender(t *testing.T) {
 	if err := check(chatOnly.Name, chatOnly, testMusterURL); err != nil {
 		t.Errorf("a chat-only agent: %v", err)
 	}
-	if err := check(unscoped.Name, unscoped, testMusterURL); err == nil || !strings.Contains(err.Error(), "although the release declares no toolset") {
-		t.Errorf("a header on an unscoped release: %v", err)
+	if err := check(unscoped.Name, unscoped, testMusterURL); err == nil || !strings.Contains(err.Error(), presetDefault) {
+		t.Errorf("another list than the chart's default on an unscoped release: %v", err)
 	}
 	if err := check("authz", authzSpec, testMusterURL); err == nil || !strings.Contains(err.Error(), "Authorization") {
 		t.Errorf("an Authorization header: %v", err)
@@ -488,8 +488,8 @@ func TestHelmReleaseWriter(t *testing.T) {
 		t.Errorf("OCIRepository tracks %q", semver)
 	}
 	release := f.stored(t, fluxHelmReleaseGVR, kagentNamespace, testAgentName)
-	if toolset, _, _ := unstructured.NestedStringSlice(release.Object, "spec", "values", toolsetKey); !reflect.DeepEqual(toolset, testSpec().Toolset) {
-		t.Errorf("HelmRelease values.toolset = %v", toolset)
+	if toolset, _, _ := unstructured.NestedStringSlice(release.Object, "spec", "values", toolsKey); !reflect.DeepEqual(toolset, testSpec().Toolset) {
+		t.Errorf("HelmRelease values.tools = %v", toolset)
 	}
 	second := agentSpec{Name: "second", ModelConfig: testModelConfig, Toolset: []string{presetNone}}
 	written, err = helmReleaseWriter{}.createAgent(second)

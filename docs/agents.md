@@ -34,11 +34,10 @@ connectivity chart's `kagent.fluxServiceAccountName`). One release renders:
   named after the agent that points at muster (`muster.url`) and carries the
   toolset as the static `X-Muster-Toolset` header (`spec.headersFrom`, the
   selectors joined by `,`), labelled `kagent.dev/discovery: disabled`; the
-  template binds it as its tools. A release without a `toolset` value renders
-  the server without the header — implicit full access, the way agents that
-  predate toolsets look.
+  template binds it as its tools. A release without a `tools` value gets the
+  chart's default, `preset:default`.
 
-The HelmRelease's `values.toolset` is the stable anchor of the toolset; skills
+The HelmRelease's `values.tools` is the stable anchor of the toolset; skills
 are `{name, git: {url, commit}, path}` or `{name, oci: <ref@sha256:…>}`
 entries pinned at write time (the CRD refuses a branch, a tag or a short SHA).
 

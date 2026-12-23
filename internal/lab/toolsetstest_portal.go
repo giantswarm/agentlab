@@ -517,7 +517,7 @@ func portalFilterTools(ps *portalSession, toolset []string, includePresets bool)
 // Dev Portal's create flow calls agent-manager's create_agent through the
 // muster plugin's backend as the signed-in person, the same tool the MCP
 // session drives — asserted on what lands: the HelmRelease as agent-manager's
-// write with values.toolset, the AgentTemplate binding the agent's
+// write with values.tools, the AgentTemplate binding the agent's
 // RemoteMCPServer that carries the header, Ready on the platform Harness.
 func proveToolsetPortal(cfg *config.Config, user *config.User, opts ToolsetsTestOptions) ([]string, error) {
 	var verdicts []string
@@ -617,13 +617,13 @@ func proveToolsetPortal(cfg *config.Config, user *config.User, opts ToolsetsTest
 		return nil, err
 	}
 	if !set || !slices.Equal(declared, spec.Toolset) {
-		return nil, fmt.Errorf("HelmRelease %s carries values.toolset=%v, wanted %v", toolsetsAgentPortal, declared, spec.Toolset)
+		return nil, fmt.Errorf("HelmRelease %s carries values.tools=%v, wanted %v", toolsetsAgentPortal, declared, spec.Toolset)
 	}
 	if err := assertAgentRender(readiness.template, readiness.agent, spec, release.value("muster", "url")); err != nil {
 		return nil, err
 	}
-	note("requestedBy=%s; HelmRelease managers %q, values.toolset %v; AgentTemplate Ready on Harness %s, binds %s carrying %s=%s", written.RequestedBy, release.managers, declared, kagentHarness, toolsetsAgentPortal, toolsetHeader, presetReadOnly)
-	verdicts = append(verdicts, fmt.Sprintf("PASS: the portal's create path (POST /api/muster/call %screate_agent with the person's forwarded token) lands HelmRelease %s as agent-manager's write with values.toolset [%s], rendered as the AgentTemplate binding RemoteMCPServer %s with %s=%s and Ready on Harness %s", agentManagerToolPrefix, toolsetsAgentPortal, presetReadOnly, toolsetsAgentPortal, toolsetHeader, presetReadOnly, kagentHarness))
+	note("requestedBy=%s; HelmRelease managers %q, values.tools %v; AgentTemplate Ready on Harness %s, binds %s carrying %s=%s", written.RequestedBy, release.managers, declared, kagentHarness, toolsetsAgentPortal, toolsetHeader, presetReadOnly)
+	verdicts = append(verdicts, fmt.Sprintf("PASS: the portal's create path (POST /api/muster/call %screate_agent with the person's forwarded token) lands HelmRelease %s as agent-manager's write with values.tools [%s], rendered as the AgentTemplate binding RemoteMCPServer %s with %s=%s and Ready on Harness %s", agentManagerToolPrefix, toolsetsAgentPortal, presetReadOnly, toolsetsAgentPortal, toolsetHeader, presetReadOnly, kagentHarness))
 	return verdicts, nil
 }
 
