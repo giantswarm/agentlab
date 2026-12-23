@@ -162,7 +162,7 @@ func ToolsetsTest(cfg *config.Config, email string, opts ToolsetsTestOptions) er
 	}
 	pass("agent-manager refuses create_agent without a toolset (naming the presets and preset:none), refuses toolNames, and writes a HelmRelease of the agent chart for each toolset")
 
-	// 2. What agent-manager wrote and the chart rendered: values.tools on
+	// 2. What agent-manager wrote and the chart rendered: the tool list on
 	//    the HelmRelease, the AgentTemplate binding the agent's own
 	//    RemoteMCPServer with the header, agent-manager's own report — the
 	//    chat-only agent without any, and the release that declares none.
@@ -319,14 +319,14 @@ func proveAgentManagerToolset(s *musterSession, toolPrefix, modelConfig string) 
 }
 
 // proveRenderedToolsets asserts the release behind each created agent and
-// what the chart rendered from it — values.tools as declared, the
+// what the chart rendered from it — the tool list as declared, the
 // AgentTemplate admitted by the platform Harness binding the agent's own
 // RemoteMCPServer that sends the header, none of either for the chat-only
 // agent — next to agent-manager's report; and the shape of a release that
 // declares no toolset: the header with the chart's default, preset:default.
 func proveRenderedToolsets(s *musterSession, toolPrefix, modelConfig string) error {
 	for _, a := range toolsetsAgents {
-		step("Agent %s: values.tools on the HelmRelease, the AgentTemplate, its RemoteMCPServer and the header", a.name)
+		step("Agent %s: the tool list on the HelmRelease, the AgentTemplate, its RemoteMCPServer and the header", a.name)
 		release, err := readAgentRelease(a.name)
 		if err != nil {
 			return err
@@ -336,7 +336,7 @@ func proveRenderedToolsets(s *musterSession, toolPrefix, modelConfig string) err
 			return err
 		}
 		if !set || !slices.Equal(declared, a.toolset) {
-			return fmt.Errorf("HelmRelease %s carries values.tools=%v (declared %v), wanted %v — the release is the toolset's anchor", a.name, declared, set, a.toolset)
+			return fmt.Errorf("HelmRelease %s carries the tool list %v (declared %v), wanted %v — the release is the toolset's anchor", a.name, declared, set, a.toolset)
 		}
 		t, agent, err := waitAgentRender(a.name)
 		if err != nil {
@@ -346,9 +346,9 @@ func proveRenderedToolsets(s *musterSession, toolPrefix, modelConfig string) err
 			return err
 		}
 		if bound := t.mcpServer(); bound == "" {
-			note("values.tools %v; the template binds nothing and no RemoteMCPServer %s exists (chat-only)", declared, a.name)
+			note("tool list %v; the template binds nothing and no RemoteMCPServer %s exists (chat-only)", declared, a.name)
 		} else {
-			note("values.tools %v; binds %s/%s carrying %s=%s", declared, remoteMCPServerKind, bound, toolsetHeader, strings.Join(a.toolset, ","))
+			note("tool list %v; binds %s/%s carrying %s=%s", declared, remoteMCPServerKind, bound, toolsetHeader, strings.Join(a.toolset, ","))
 		}
 		var got struct {
 			Toolset            []string `json:"toolset"`

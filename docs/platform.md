@@ -2302,7 +2302,7 @@ components, as the admin, and leaves nothing behind (its agents are named
    created with `preset:read-only`, `preset:none`, `preset:full`,
    `server:lab-oauth-fixture` and `server:lab-oauth-subject-fixture` — a
    HelmRelease of the agent chart each.
-2. **What was rendered**: `values.tools` on each HelmRelease with the
+2. **What was rendered**: the tool list on each HelmRelease with the
    declared list, the `AgentTemplate` on the platform Harness binding the
    agent's own `RemoteMCPServer` that carries the header with the joined
    selectors, `get_agent` reporting the same; the `preset:none` agent has
