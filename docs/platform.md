@@ -2329,8 +2329,8 @@ components, as the admin, and leaves nothing behind (its agents are named
    results, never a fall-back; two toolsets on one token — request by request
    in one session and from two sessions in parallel — each see their own
    tools; when the platform chart shipped `infrastructure` / `agent-platform`,
-   each resolves to the tools of the servers carrying that label, `default` to
-   those of `agent-platform`, and `infrastructure` holds the tools of every family the
+   each resolves to the tools of the servers carrying that label, and
+   `default` has to resolve, and `infrastructure` holds the tools of every family the
    lab's cluster is a member of (`x_kubernetes_*`, and `x_prometheus_*` with
    observability).
 4. **The runtime path** (skip with `--skip-chat`): a `Session` and

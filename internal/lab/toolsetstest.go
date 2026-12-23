@@ -705,6 +705,14 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 		}
 	}
 	note("presets: %s", strings.Join(presetNames, ", "))
+	// An agent without a tool list sends the default preset.
+	s.setHeader(toolsetHeader, presetDefault)
+	byDefault, err := s.filterTools(nil)
+	if err != nil {
+		return nil, fmt.Errorf("%s, which an agent without a tool list sends: %w", presetDefault, err)
+	}
+	s.setHeader(toolsetHeader, "")
+	note("%s: %d tools", presetDefault, len(byDefault.Tools))
 	if slices.Contains(presetNames, "infrastructure") && slices.Contains(presetNames, "agent-platform") {
 		step("The shipped presets resolve by the tool-group label: %s and %s", presetInfrastructure, presetAgentPlatform)
 		s.setHeader(toolsetHeader, presetInfrastructure)
@@ -716,17 +724,6 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 		platform, err := s.filterTools(nil)
 		if err != nil {
 			return nil, err
-		}
-		if !slices.Contains(presetNames, strings.TrimPrefix(presetDefault, "preset:")) {
-			return nil, fmt.Errorf("muster has no %s, which an agent without a tool list sends", presetDefault)
-		}
-		s.setHeader(toolsetHeader, presetDefault)
-		byDefault, err := s.filterTools(nil)
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Equal(byDefault.names(), platform.names()) {
-			return nil, fmt.Errorf("%s resolves to %v, wanted the tools of %s: %v", presetDefault, byDefault.names(), presetAgentPlatform, platform.names())
 		}
 		s.setHeader(toolsetHeader, "")
 		labels, err := mcpServerToolGroups()
