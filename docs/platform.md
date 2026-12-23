@@ -2278,14 +2278,15 @@ reported, not judged.
 ## Toolsets (declared tool access)
 
 A **toolset** is the selector list an agent declares — the `agent` chart's
-`toolset` value on the agent's HelmRelease, rendered as the `X-Muster-Toolset`
+`tools` value on the agent's HelmRelease, rendered as the `X-Muster-Toolset`
 header on the agent's own `RemoteMCPServer` (`spec.headersFrom`, the one its
 `AgentTemplate` binds), agent-manager's `toolset` argument, the portal's
 Tools step — that bounds which of the
 gateway's tools the agent's meta-tools can see and call. Selectors:
 `preset:<name>`, `server:<name>`, `workflow:<name>`, `tool:<name>`; built-in
 presets `read-only`, `none`, `full`; the platform chart ships `infrastructure`
-and `agent-platform`, defined by the tool-group label above. muster evaluates
+and `agent-platform`, defined by the tool-group label above, and `default`,
+which includes `agent-platform` and is what an agent without a list gets. muster evaluates
 the header **per request** on the caller's own catalogue, so the invoking
 human's identity and the backends' authorization stay the boundary: a toolset
 is composition, not authorization, and it never widens what the person could
@@ -2328,8 +2329,8 @@ components, as the admin, and leaves nothing behind (its agents are named
    results, never a fall-back; two toolsets on one token — request by request
    in one session and from two sessions in parallel — each see their own
    tools; when the platform chart shipped `infrastructure` / `agent-platform`,
-   each resolves to the tools of the servers carrying that label (the latter
-   plus `core_*`), and `infrastructure` holds the tools of every family the
+   each resolves to the tools of the servers carrying that label, `default` to
+   those of `agent-platform`, and `infrastructure` holds the tools of every family the
    lab's cluster is a member of (`x_kubernetes_*`, and `x_prometheus_*` with
    observability).
 4. **The runtime path** (skip with `--skip-chat`): a `Session` and

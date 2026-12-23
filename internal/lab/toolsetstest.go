@@ -179,7 +179,7 @@ func ToolsetsTest(cfg *config.Config, email string, opts ToolsetsTestOptions) er
 	}
 	pass("%s resolves to exactly the %d tools annotated read-only, whatever their kind — the query-only workflows %s and %s included, workflow_%s excluded, core tools by their own readOnlyHint (reads such as core_config_get in, writes such as core_workflow_delete out); the read-only Kubernetes call succeeds and the destructive call (x_%s_delete_agent) is refused naming the toolset",
 		presetReadOnly, res.readOnlyCount, "workflow_"+toolsetsWorkflowQuery, "workflow_lab-cluster-overview", toolsetsWorkflowMutating, agentManagerMCPServer)
-	pass("two toolsets on one token — in one session request by request and from two sessions in parallel — each see their own tools; %s sees nothing; %s equals the unscoped catalogue (%d tools) like an agent without a toolset", presetNone, presetFull, res.fullCount)
+	pass("two toolsets on one token — in one session request by request and from two sessions in parallel — each see their own tools; %s sees nothing; %s equals the catalogue of a request without a toolset (%d tools)", presetNone, presetFull, res.fullCount)
 	if res.presetsVerdict != "" {
 		pass("%s", res.presetsVerdict)
 	} else {
@@ -717,6 +717,17 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 		if err != nil {
 			return nil, err
 		}
+		if !slices.Contains(presetNames, strings.TrimPrefix(presetDefault, "preset:")) {
+			return nil, fmt.Errorf("muster has no %s, which an agent without a tool list sends", presetDefault)
+		}
+		s.setHeader(toolsetHeader, presetDefault)
+		byDefault, err := s.filterTools(nil)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Equal(byDefault.names(), platform.names()) {
+			return nil, fmt.Errorf("%s resolves to %v, wanted the tools of %s: %v", presetDefault, byDefault.names(), presetAgentPlatform, platform.names())
+		}
 		s.setHeader(toolsetHeader, "")
 		labels, err := mcpServerToolGroups()
 		if err != nil {
@@ -727,18 +738,10 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 				return nil, fmt.Errorf("%s includes %s of server %q (label %q)", presetInfrastructure, t.Name, t.Server, labels[t.Server])
 			}
 		}
-		coreSeen := false
 		for _, t := range platform.Tools {
-			if t.Kind == "core" {
-				coreSeen = true
-				continue
-			}
 			if labels[t.Server] != toolGroupAgentPlatform {
 				return nil, fmt.Errorf("%s includes %s of server %q (label %q)", presetAgentPlatform, t.Name, t.Server, labels[t.Server])
 			}
-		}
-		if !coreSeen {
-			return nil, fmt.Errorf("%s lacks muster's core tools", presetAgentPlatform)
 		}
 		// Infrastructure is the lab's families: every one of them has tools
 		// in the preset, served under the family's name.
@@ -753,8 +756,8 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 		if labels[agentManagerMCPServer] == toolGroupAgentPlatform && !slices.Contains(platform.names(), "x_"+agentManagerMCPServer+"_create_agent") {
 			return nil, fmt.Errorf("%s lacks agent-manager's tools although its CR carries the agent-platform label", presetAgentPlatform)
 		}
-		note("%s: %d tools of the %s families, all from infrastructure-labelled servers; %s: %d tools, all from agent-platform-labelled servers plus core_*", presetInfrastructure, len(infra.Tools), strings.Join(labFamilies(cfg), " and "), presetAgentPlatform, len(platform.Tools))
-		out.presetsVerdict = fmt.Sprintf("the shipped presets resolve by the tool-group label: %s -> %d tools of infrastructure servers, %s -> %d tools of agent-platform servers plus core tools", presetInfrastructure, len(infra.Tools), presetAgentPlatform, len(platform.Tools))
+		note("%s: %d tools of the %s families, all from infrastructure-labelled servers; %s: %d tools, all from agent-platform-labelled servers", presetInfrastructure, len(infra.Tools), strings.Join(labFamilies(cfg), " and "), presetAgentPlatform, len(platform.Tools))
+		out.presetsVerdict = fmt.Sprintf("the shipped presets resolve by the tool-group label: %s -> %d tools of infrastructure servers, %s -> %d tools of agent-platform servers", presetInfrastructure, len(infra.Tools), presetAgentPlatform, len(platform.Tools))
 	}
 	return out, nil
 }
