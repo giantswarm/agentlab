@@ -36,13 +36,12 @@ test: EXTLDFLAGS :=
 comma := ,
 test: export GODEBUG := $(if $(GODEBUG),$(GODEBUG)$(comma))netdns=go
 
-# Commit of giantswarm/kagent-upstream the kagent.api.v1 protos under
-# hack/kagent-proto/ are copied from: the tag of the kagent line the platform
-# release the lab follows resolved when they were last copied. Bump it, run
+# Tag of giantswarm/kagent-upstream the kagent.api.v1 protos under
+# hack/kagent-proto/ are copied from. Bump it, run
 # `make generate-kagent`, and commit hack/kagent-proto/ and internal/kagent/gen/
 # together.
 KAGENT_PROTO_REPO ?= https://github.com/giantswarm/kagent-upstream.git
-KAGENT_PROTO_COMMIT ?= a76f7e3195963b5ca38d0aa0d61e570688399d96
+KAGENT_PROTO_TAG ?= v2.0.0-rc.2
 KAGENT_PROTO_FILES := common agent_templates agents sessions runtime system
 
 # Tag of giantswarm/substrate whose ate-api-server protocol
@@ -51,12 +50,12 @@ KAGENT_PROTO_FILES := common agent_templates agents sessions runtime system
 # carries the line's fields ahead of kagent's. The oldest release whose fields
 # a proof uses; a server without one of them refuses it, and the proof says so.
 SUBSTRATE_PROTO_REPO ?= https://github.com/giantswarm/substrate.git
-SUBSTRATE_PROTO_TAG ?= v1.19.0-rc.2
+SUBSTRATE_PROTO_TAG ?= v2.0.0-rc.3
 
 .PHONY: generate-kagent
-generate-kagent: ## Refresh the kagent protos from KAGENT_PROTO_COMMIT, ateapi.proto from SUBSTRATE_PROTO_TAG, and regenerate internal/kagent/gen.
+generate-kagent: ## Refresh the kagent protos from KAGENT_PROTO_TAG, ateapi.proto from SUBSTRATE_PROTO_TAG, and regenerate internal/kagent/gen.
 	@tmp=$$(mktemp -d) && git clone -q --filter=blob:none --no-checkout $(KAGENT_PROTO_REPO) $$tmp \
-	  && git -C $$tmp checkout -q $(KAGENT_PROTO_COMMIT) -- proto/kagent/api/v1 \
+	  && git -C $$tmp checkout -q $(KAGENT_PROTO_TAG) -- proto/kagent/api/v1 \
 	  && mkdir -p hack/kagent-proto/kagent/api/v1 \
 	  && for f in $(KAGENT_PROTO_FILES); do cp $$tmp/proto/kagent/api/v1/$$f.proto hack/kagent-proto/kagent/api/v1/; done \
 	  && rm -rf $$tmp

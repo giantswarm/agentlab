@@ -1,6 +1,6 @@
 # The kagent API service protos the lab generates its client stubs from.
 # The files under kagent/ are verbatim copies from giantswarm/kagent-upstream
-# at KAGENT_PROTO_COMMIT, and api/ateapi/v1/ateapi.proto (Agent Substrate's
+# at KAGENT_PROTO_TAG, and api/ateapi/v1/ateapi.proto (Agent Substrate's
 # API, which system.proto imports) from giantswarm/substrate at
 # SUBSTRATE_PROTO_TAG, both in ../../Makefile.custom.mk;
 # `make generate-kagent` refreshes both.

@@ -935,13 +935,8 @@ message HttpRuleEffects {
   // Replaces placeholder request headers with credentials. A header is
   // replaced only when the request from the Actor carries it; requests
   // without the header are forwarded unchanged, so a credential reaches only
-  // the requests that ask for it.
-  //
-  // A header name may appear more than once when each entry has a different
-  // path_prefix: of a name's entries, the one with the longest path_prefix
-  // that matches the request path applies, and the one without a path_prefix
-  // otherwise. A header name and path_prefix must be unique, the name
-  // compared case-insensitively.
+  // the requests that ask for it. Header names must be unique
+  // case-insensitively.
   //
   // Replacement is supported on HTTP and HTTPS. On HTTP, the gateway does
   // not originate TLS to the destination. Without separate transport
@@ -954,10 +949,44 @@ message HttpRuleEffects {
   // +k8s:maxItems=16
   // +k8s:listType=map
   // +k8s:listMapKey=header
-  // +k8s:listMapKey=path_prefix
-  // +k8s:customUnique # case-insensitive header name
-  // +k8s:customValidation # for duplicate headers and path prefixes
+  // +k8s:customUnique # case-insensitive
+  // +k8s:customValidation # for duplicate headers
   repeated CredentialHeader replace_headers = 1;
+
+  // Credential header replacements selected by the request path. For each
+  // header name, the longest matching prefix that configures that header
+  // takes precedence over replace_headers. Path prefixes must be unique.
+  //
+  // +k8s:optional
+  // +k8s:maxItems=16
+  // +k8s:listType=map
+  // +k8s:listMapKey=path_prefix
+  repeated HttpPathHeaderReplacements path_header_replacements = 10001;
+}
+
+// HttpPathHeaderReplacements replaces credential headers for one HTTP path prefix.
+message HttpPathHeaderReplacements {
+  // A literal path prefix beginning with "/". It permits URI unreserved
+  // characters and slashes, without dot or empty segments. Matching is
+  // case-sensitive, ignores the query and requires a segment boundary.
+  // A trailing slash is significant: "/api/" matches "/api/v4" but not "/api".
+  // Request paths with ambiguous segments or encoding match no path prefix.
+  //
+  // +k8s:required
+  // +k8s:maxLength=1024
+  // +k8s:customValidation # format
+  string path_prefix = 1;
+
+  // Replaces placeholder request headers with credentials, as
+  // HttpRuleEffects.replace_headers does, on the requests under path_prefix.
+  //
+  // +k8s:required
+  // +k8s:maxItems=16
+  // +k8s:listType=map
+  // +k8s:listMapKey=header
+  // +k8s:customUnique # case-insensitive
+  // +k8s:customValidation # for duplicate headers
+  repeated CredentialHeader replace_headers = 2;
 }
 
 // CredentialHeader replaces the value of an HTTP request header with a
@@ -996,23 +1025,6 @@ message CredentialHeader {
   // +k8s:optional
   // +k8s:unionMember
   ActorJwtSource actor_jwt = 4;
-
-  // Scopes the replacement to the requests whose path lies under this prefix.
-  // Empty applies it to every path of the rule's hosts. The prefix matches
-  // the path without its query, byte for byte, at a segment boundary:
-  // "/api" matches "/api" and "/api/v4" but not "/apis", "/api/" matches
-  // "/api/v4" but not "/api". A request path with a dot segment, an empty
-  // segment (a percent-encoded "/" read as a separator too), a backslash, or
-  // a percent-encoded "." or "\" matches no prefix, since an origin may
-  // resolve it outside the prefix it starts with.
-  //
-  // The prefix must start with "/", be printable ASCII, and carry no query,
-  // none of the forms above, and no percent-encoded "/".
-  //
-  // +k8s:optional
-  // +k8s:maxLength=1024
-  // +k8s:customValidation # format
-  string path_prefix = 5;
 }
 
 // ActorJwtSource has the gateway mint a JWT for the Actor that sent the
@@ -2192,7 +2204,7 @@ message DescribeEgressPolicyContractRequest {}
 message DescribeEgressPolicyContractResponse {
   // The contract version: the upstream release whose EgressPolicy and
   // EgressRule shape the server decodes, plus a "+" suffix for each field the
-  // server carries ahead of that release, such as "v1.0.1+path-prefix+tcp".
+  // server carries ahead of that release, such as "v1.0.1+path-header-replacements+tcp".
   // Two versions that differ encode the same field numbers with another
   // meaning, or a field one of them drops.
   string version = 1;
