@@ -136,9 +136,13 @@ type agentSpec struct {
 	// own; empty keeps the chart's default.
 	DisplayName, Description, SystemMessage, IconURL string
 	// Toolset is the selector list muster resolves per request. nil declares
-	// none: the chart's preset:default (the direct writer only —
-	// agent-manager refuses a create without one).
+	// none: the chart's preset:default, implicit full access below chart 4.x
+	// (the direct writer only — agent-manager refuses a create without one).
 	Toolset []string
+	// ChartMajor is the major of the agent chart the direct writer writes
+	// values for; 0 is chartToolsMajor. createAgent fills it from the chart
+	// line the platform is on.
+	ChartMajor uint64
 	// Skills the agent mounts, pinned (agent-manager pins a ref for the
 	// platform path; the direct writer takes a commit).
 	Skills []agentSkill
@@ -388,6 +392,7 @@ func (helmReleaseWriter) createAgent(spec agentSpec) (*agentWritten, error) {
 		return nil, err
 	}
 	spec.MusterAudience = audience
+	spec.ChartMajor = agentChartMajorInUse()
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	written := &agentWritten{HelmRelease: true}
@@ -436,6 +441,23 @@ func agentChartRangeInUse() string {
 		return declared
 	}
 	return agentChartRange
+}
+
+// agentChartMajorInUse is the major of agentChartRangeInUse, 0 when it is on
+// no single line.
+func agentChartMajorInUse() uint64 {
+	major, _ := agentChartMajor(agentChartRangeInUse())
+	return major
+}
+
+// chartToolsMajor is the first agent chart major whose only tool list is
+// `tools`, with a default of its own.
+const chartToolsMajor = 4
+
+// chartTakesTools reports whether the spec's chart is on chartToolsMajor or
+// later.
+func (s agentSpec) chartTakesTools() bool {
+	return s.ChartMajor == 0 || s.ChartMajor >= chartToolsMajor
 }
 
 // agentChartDeclared is the Generic chart range the lab's agent-manager
@@ -590,8 +612,17 @@ func agentValues(spec agentSpec) map[string]any {
 		}
 	}
 	values := map[string]any{"agent": agent, modelConfigKey: map[string]any{nameKey: spec.ModelConfig}}
+	if !spec.chartTakesTools() {
+		// Agent chart 2.8 renders the Agent of kagent 2 only with
+		// kagent.version.
+		values["kagent"] = map[string]any{"version": "2"}
+	}
 	if spec.Toolset != nil {
-		values[toolsKey] = spec.Toolset
+		key := toolsKey
+		if !spec.chartTakesTools() {
+			key = toolsetKey
+		}
+		values[key] = spec.Toolset
 	}
 	muster := map[string]any{}
 	if spec.RequireApproval {
@@ -685,10 +716,14 @@ func readKagentFluxObject(resourceArg, name string) (*unstructured.Unstructured,
 	return getObject(ctx, gvr, kagentNamespace, name)
 }
 
-// toolset is the release's `values.tools` — the stable anchor of the
-// agent's toolset — and whether the release declares one at all.
+// toolset is the release's `values.tools`, or `values.toolset` on an agent
+// chart below 4.x — the stable anchor of the agent's toolset — and whether the
+// release declares one at all.
 func (r *agentRelease) toolset() ([]string, bool, error) {
 	raw, found := r.Spec.Values[toolsKey]
+	if !found {
+		raw, found = r.Spec.Values[toolsetKey]
+	}
 	if !found || raw == nil {
 		return nil, false, nil
 	}

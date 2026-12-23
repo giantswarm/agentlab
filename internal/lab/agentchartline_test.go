@@ -172,3 +172,22 @@ func TestAgentManagerStatusShapes(t *testing.T) {
 		}
 	}
 }
+
+// Below chart 4.x the direct writer keeps that line's keys, and an agent
+// without a list has no default of the chart's.
+func TestAgentValuesFollowTheChartLine(t *testing.T) {
+	for major, key := range map[uint64]string{2: toolsetKey, chartToolsMajor: toolsKey} {
+		values := agentValues(agentSpec{Name: "a", Toolset: []string{presetReadOnly}, ChartMajor: major})
+		if _, ok := values[key]; !ok {
+			t.Errorf("chart %d.x: no %s in %v", major, key, values)
+		}
+		if _, ok := values["kagent"]; ok != (major < chartToolsMajor) {
+			t.Errorf("chart %d.x: kagent block present %v", major, ok)
+		}
+		release := &agentRelease{}
+		release.Spec.Values = jsonRoundTrip(values).(map[string]any)
+		if list, declared, err := release.toolset(); err != nil || !declared || len(list) != 1 {
+			t.Errorf("chart %d.x: read back %v %v %v", major, list, declared, err)
+		}
+	}
+}

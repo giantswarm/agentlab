@@ -488,8 +488,8 @@ func TestHelmReleaseWriter(t *testing.T) {
 		t.Errorf("OCIRepository tracks %q", semver)
 	}
 	release := f.stored(t, fluxHelmReleaseGVR, kagentNamespace, testAgentName)
-	if toolset, _, _ := unstructured.NestedStringSlice(release.Object, "spec", "values", toolsKey); !reflect.DeepEqual(toolset, testSpec().Toolset) {
-		t.Errorf("HelmRelease values.tools = %v", toolset)
+	if toolset, _, _ := unstructured.NestedStringSlice(release.Object, "spec", "values", toolsetKey); !reflect.DeepEqual(toolset, testSpec().Toolset) {
+		t.Errorf("HelmRelease values.toolset on chart %s = %v", agentChartRange, toolset)
 	}
 	second := agentSpec{Name: "second", ModelConfig: testModelConfig, Toolset: []string{presetNone}}
 	written, err = helmReleaseWriter{}.createAgent(second)

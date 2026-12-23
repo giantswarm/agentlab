@@ -244,7 +244,10 @@ func assertManifests(m agentManifests, spec agentSpec, info *agentManagerInfo) e
 	if got, _, _ := unstructured.NestedString(m.Values, modelConfigKey, nameKey); got != spec.ModelConfig {
 		return fmt.Errorf("manifests.values.modelConfig.name is %q, wanted %s", got, spec.ModelConfig)
 	}
-	toolset, _, _ := unstructured.NestedStringSlice(m.Values, toolsKey)
+	toolset, found, _ := unstructured.NestedStringSlice(m.Values, toolsKey)
+	if !found {
+		toolset, _, _ = unstructured.NestedStringSlice(m.Values, toolsetKey)
+	}
 	if !slices.Equal(toolset, spec.Toolset) {
 		return fmt.Errorf("manifests.values.tools is %v, wanted %v", toolset, spec.Toolset)
 	}

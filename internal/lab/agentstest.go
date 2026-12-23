@@ -601,6 +601,12 @@ func assertAgentRender(t *agentTemplate, agent *agentObject, spec agentSpec, mus
 		return fmt.Errorf("RemoteMCPServer %s carries an Authorization header: a static one would override the person's forwarded token", name)
 	}
 	want := strings.Join(spec.Toolset, ",")
+	if spec.Toolset == nil && !spec.chartTakesTools() {
+		if found {
+			return fmt.Errorf("RemoteMCPServer %s carries %s=%q although the release declares no toolset (implicit full access renders no header)", name, toolsetHeader, header)
+		}
+		return nil
+	}
 	if spec.Toolset == nil {
 		want = presetDefault
 	}

@@ -361,6 +361,11 @@ func proveRenderedToolsets(s *musterSession, toolPrefix, modelConfig string) err
 
 	step("A release without a toolset (HelmRelease %s applied directly): the header with the chart's default", toolsetsAgentUnscoped)
 	unscoped := toolsetsSpec(toolsetsAgentUnscoped, modelConfig, nil)
+	unscoped.ChartMajor = agentChartMajorInUse()
+	var want []string
+	if unscoped.chartTakesTools() {
+		want = []string{presetDefault}
+	}
 	unscoped.Description = "Throwaway agent of `agentlab toolsets-test` without a toolset; deleted by the same run."
 	if _, err := (helmReleaseWriter{}).createAgent(unscoped); err != nil {
 		return err
@@ -376,8 +381,8 @@ func proveRenderedToolsets(s *musterSession, toolPrefix, modelConfig string) err
 	if err != nil {
 		return fmt.Errorf("agent %s: %w", toolsetsAgentUnscoped, err)
 	}
-	if !found || header != presetDefault {
-		return fmt.Errorf("agent %s declares no toolset: its RemoteMCPServer carries %s=%q, wanted the chart's default %s", toolsetsAgentUnscoped, toolsetHeader, header, presetDefault)
+	if found != (want != nil) || header != strings.Join(want, ",") {
+		return fmt.Errorf("agent %s declares no toolset: its RemoteMCPServer carries %s=%q, wanted the chart's default %v", toolsetsAgentUnscoped, toolsetHeader, header, want)
 	}
 	var list struct {
 		Agents []struct {
@@ -395,14 +400,14 @@ func proveRenderedToolsets(s *musterSession, toolPrefix, modelConfig string) err
 			continue
 		}
 		seen = true
-		if a.ImplicitFullAccess || !slices.Equal(a.Toolset, []string{presetDefault}) {
-			return fmt.Errorf("list_agents reports %s with toolset=%v implicitFullAccess=%v, wanted [%s]/false", a.Name, a.Toolset, a.ImplicitFullAccess, presetDefault)
+		if a.ImplicitFullAccess != (want == nil) || !slices.Equal(a.Toolset, want) {
+			return fmt.Errorf("list_agents reports %s with toolset=%v implicitFullAccess=%v, wanted %v/%v", a.Name, a.Toolset, a.ImplicitFullAccess, want, want == nil)
 		}
 	}
 	if !seen {
 		return fmt.Errorf("list_agents does not list %s", toolsetsAgentUnscoped)
 	}
-	note("binds its RemoteMCPServer %s carrying %s=%s; list_agents reports the same", toolsetsAgentUnscoped, toolsetHeader, presetDefault)
+	note("binds its RemoteMCPServer %s with %s=%q; list_agents reports the same", toolsetsAgentUnscoped, toolsetHeader, header)
 	return nil
 }
 
@@ -705,14 +710,16 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 		}
 	}
 	note("presets: %s", strings.Join(presetNames, ", "))
-	// An agent without a tool list sends the default preset.
-	s.setHeader(toolsetHeader, presetDefault)
-	byDefault, err := s.filterTools(nil)
-	if err != nil {
-		return nil, fmt.Errorf("%s, which an agent without a tool list sends: %w", presetDefault, err)
+	if (agentSpec{ChartMajor: agentChartMajorInUse()}).chartTakesTools() {
+		// An agent without a tool list sends the default preset.
+		s.setHeader(toolsetHeader, presetDefault)
+		byDefault, err := s.filterTools(nil)
+		if err != nil {
+			return nil, fmt.Errorf("%s, which an agent without a tool list sends: %w", presetDefault, err)
+		}
+		s.setHeader(toolsetHeader, "")
+		note("%s: %d tools", presetDefault, len(byDefault.Tools))
 	}
-	s.setHeader(toolsetHeader, "")
-	note("%s: %d tools", presetDefault, len(byDefault.Tools))
 	if slices.Contains(presetNames, "infrastructure") && slices.Contains(presetNames, "agent-platform") {
 		step("The shipped presets resolve by the tool-group label: %s and %s", presetInfrastructure, presetAgentPlatform)
 		s.setHeader(toolsetHeader, presetInfrastructure)
@@ -736,6 +743,10 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 			}
 		}
 		for _, t := range platform.Tools {
+			if t.Kind == "core" && !(agentSpec{ChartMajor: agentChartMajorInUse()}).chartTakesTools() {
+				// The platform releases of that line put core_* in the preset.
+				continue
+			}
 			if labels[t.Server] != toolGroupAgentPlatform {
 				return nil, fmt.Errorf("%s includes %s of server %q (label %q)", presetAgentPlatform, t.Name, t.Server, labels[t.Server])
 			}

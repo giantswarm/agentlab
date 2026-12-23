@@ -58,6 +58,7 @@ func (hitlFixtureWriter) createAgent(spec agentSpec) (*agentWritten, error) {
 		return nil, err
 	}
 	spec.MusterAudience = audience
+	spec.ChartMajor = agentChartMajorInUse()
 	manifest, err := hitlAgentManifest(spec)
 	if err != nil {
 		return nil, err
