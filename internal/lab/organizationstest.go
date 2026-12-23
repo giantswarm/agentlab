@@ -594,6 +594,7 @@ func organizationChartSource(ns string) (string, error) {
 // organization's model.
 func organizationAgentRelease(ns, name, source, modelConfig string) *unstructured.Unstructured {
 	spec := agentSpec{Name: name, ModelConfig: modelConfig, Toolset: []string{presetNone}, SystemMessage: egressTestSystemPrompt,
+		ChartMajor:  agentChartMajorInUse(),
 		Egress:      []string{DefaultEgressOrigin},
 		Description: "Throwaway agent of `agentlab organizations-test`; deleted by the same run."}
 	u := &unstructured.Unstructured{Object: map[string]any{

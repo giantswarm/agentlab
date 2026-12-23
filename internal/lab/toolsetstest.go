@@ -169,7 +169,11 @@ func ToolsetsTest(cfg *config.Config, email string, opts ToolsetsTestOptions) er
 	if err := proveRenderedToolsets(admin, toolPrefix, opts.ModelConfig); err != nil {
 		return err
 	}
-	pass("every HelmRelease carries values.tools as declared; %s binds its own RemoteMCPServer %s carrying %s=%s; %s (%s) renders no RemoteMCPServer and binds nothing; a release without a toolset renders %s with preset:default", toolsetsAgentReadOnly, toolsetsAgentReadOnly, toolsetHeader, presetReadOnly, toolsetsAgentNone, presetNone, toolsetsAgentUnscoped)
+	unscopedRenders := presetDefault
+	if !(agentSpec{ChartMajor: agentChartMajorInUse()}).chartTakesTools() {
+		unscopedRenders = "no header (implicit full access)"
+	}
+	pass("every HelmRelease carries its tool list as declared; %s binds its own RemoteMCPServer %s carrying %s=%s; %s (%s) renders no RemoteMCPServer and binds nothing; a release without a toolset renders %s with %s", toolsetsAgentReadOnly, toolsetsAgentReadOnly, toolsetHeader, presetReadOnly, toolsetsAgentNone, presetNone, toolsetsAgentUnscoped, unscopedRenders)
 
 	// 3. muster resolves and refuses per request, under the header the
 	//    agents' runtimes send, in a session of the same user.

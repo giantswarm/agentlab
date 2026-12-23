@@ -2308,7 +2308,8 @@ components, as the admin, and leaves nothing behind (its agents are named
    selectors, `get_agent` reporting the same; the `preset:none` agent has
    **no** RemoteMCPServer and no binding at all; a HelmRelease applied
    without the value renders the chart's default, `preset:default`, and
-   `list_agents` reports it.
+   `list_agents` reports it. Below agent chart 4.x the value is `toolset`, and
+   a release without it renders no header: `implicitFullAccess: true`.
 3. **muster's resolution**, in sessions of the same user carrying the header
    an agent's runtime sends: two workflows are created (`core_workflow_create`
    as the caller), one query-only and one with a destructive step, and
