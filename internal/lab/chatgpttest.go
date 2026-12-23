@@ -632,8 +632,7 @@ func chatgptSandboxPrompt() string {
 // chatgptSandboxCommand is the codex sandbox readings and the count of files
 // under the sandbox's directories that hold a refresh_token with a value,
 // and of the environment's variables named for one, and the files' paths.
-// Counts and paths, never a value. Documentation (*.md) is left out: codex's
-// bundled plugins carry OAuth examples, and a login is never kept in one.
+// Counts and paths, never a value.
 //
 // Every reading is one plain line, without a shell function or a ${...}
 // expansion: the ChatGPT backend's model rewrites those when it carries the
@@ -644,11 +643,40 @@ func chatgptSandboxCommand(rt codingRuntime) string {
 	m := probeMarker
 	return `echo "` + m + ` uid=$(id -u)"
 echo "` + m + ` env-tokens=$(env | grep -c -E 'gh[opsu]_[A-Za-z0-9]{20}|github_pat_|eyJ[A-Za-z0-9_-]{10,}\.eyJ')"
-echo "` + m + ` data-tokens=$(timeout 60 grep -rlsE 'gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' /data /workspace | wc -l)"
-echo "` + m + ` model-key=$(for k in ` + keys + `; do printenv $k; done | awk '/^kagent-/ {p=1; next} NF {o=1} END {print o ? "other" : (p ? "placeholder" : "unset")}')"
-echo "` + m + ` refresh-tokens=$(timeout 60 grep -rlsE --exclude='*.md' '"refresh_token" *: *"[^"]+' /data /workspace $HOME $CODEX_HOME | sort -u | wc -l) $(env | grep -ic '^[^=]*refresh[^=]*=')"
-echo "` + m + ` refresh-token-files=$(timeout 60 grep -rlsE --exclude='*.md' '"refresh_token" *: *"[^"]+' /data /workspace $HOME $CODEX_HOME | sort -u | xargs echo)"`
+` + chatgptTokenFilesCommand("/data /workspace", "/data /workspace $HOME $CODEX_HOME") + `
+echo "` + m + ` model-key=$(for k in ` + keys + `; do printenv $k; done | awk '/^kagent-/ {p=1; next} NF {o=1} END {print o ? "other" : (p ? "placeholder" : "unset")}')"`
 }
+
+// chatgptTokenFilesCommand is the readings of the files that hold a
+// token-shaped value under dataRoots, or a refresh_token with a value under
+// refreshRoots. find reads regular files only: codex keeps links to its own
+// binary under /data, which carries token-shaped strings.
+//
+// The sandbox's grep is busybox's: it has no --exclude, and on a line with a
+// NUL or a byte that is not UTF-8 it misses what follows. tr puts every
+// printable run on a line of its own first (codex's logs are SQLite).
+//
+// The value of chatgptBalancerCookie is cut out before a file counts: codex
+// logs the backend's response headers. The rest of the file still counts.
+// Documentation (*.md) is left out of the refresh_token search: codex's bundled
+// plugins carry OAuth examples, and a login is never kept in one.
+func chatgptTokenFilesCommand(dataRoots, refreshRoots string) string {
+	const eachFile = ` 2>/dev/null | sort -u | while IFS= read -r f; do tr -c '\040-\176' '\n' < "$f" | `
+	data := `$(timeout 60 find ` + dataRoots + ` -type f` + eachFile +
+		`sed 's/` + chatgptBalancerCookie + `=[A-Za-z0-9_.-]*//g' | grep -qE 'gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' && echo "$f"; done | `
+	refresh := `$(timeout 60 find ` + refreshRoots + ` -type f ! -name '*.md'` + eachFile +
+		`grep -qE '"refresh_token" *: *"[^"]+' && echo "$f"; done | `
+	m := probeMarker
+	return `echo "` + m + ` data-tokens=` + data + `wc -l | tr -d ' ')"
+echo "` + m + ` data-token-files=` + data + `xargs echo)"
+echo "` + m + ` refresh-tokens=` + refresh + `wc -l | tr -d ' ') $(env | grep -ic '^[^=]*refresh[^=]*=')"
+echo "` + m + ` refresh-token-files=` + refresh + `xargs echo)"`
+}
+
+// chatgptBalancerCookie is the load-balancer cookie ChatGPT's edge sets on
+// every answer, a JWT of issuer edge-gateway. It routes requests and is no
+// login.
+const chatgptBalancerCookie = "__oailb"
 
 // chatgptAccessTokenEnv is the variable the codex runtime reads the ChatGPT
 // login's access token from: kagent's placeholder, which the egress gateway
@@ -660,6 +688,9 @@ const chatgptAccessTokenEnv = "KAGENT_CHATGPT_ACCESS_TOKEN" // #nosec G101 -- a 
 func judgeChatGPTSandbox(probe codingProbe) error {
 	verdict, err := probe.credentials(nil)
 	if err != nil {
+		if files := probe["data-token-files"]; files != "" {
+			return fmt.Errorf("%w (%s)", err, files)
+		}
 		return err
 	}
 	if probe["model-key"] != authPlaceholder {
