@@ -722,6 +722,9 @@ func proveMusterToolsets(cfg *config.Config, token string) (*musterToolsetResult
 			return nil, fmt.Errorf("%s, which an agent without a tool list sends: %w", presetDefault, err)
 		}
 		s.setHeader(toolsetHeader, "")
+		if !slices.Equal(byDefault.Toolset, []string{presetDefault}) {
+			return nil, fmt.Errorf("muster answered under the toolset %v, wanted %s", byDefault.Toolset, presetDefault)
+		}
 		note("%s: %d tools", presetDefault, len(byDefault.Tools))
 	}
 	if slices.Contains(presetNames, "infrastructure") && slices.Contains(presetNames, "agent-platform") {
