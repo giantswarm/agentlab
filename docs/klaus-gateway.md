@@ -245,7 +245,7 @@ decided from Slack and from the portal (giantswarm/klaus-gateway#140). The
 Agent `klaus-gateway-signin` carries muster on the OAuth fixture's toolset
 (`server:lab-oauth-fixture`, Auth Required) with no approval on the binding,
 so the only pause is the sign-in: its turn asks for the fixture's
-`filter_tools`, and the runtime parks the task at `input-required` on
+`filter_tools`, and the runtime parks the task at `auth-required` on
 muster's `url_elicitation_request`. The gateway runs on the host as in the
 proof above, with `--obo-connectors-enabled`. The prompt must show the whole link, in code, and
 its Sign in button must open muster's link unchanged, with no `redirect=`
@@ -253,14 +253,14 @@ its Sign in button must open muster's link unchanged, with no `redirect=`
 `POST /kagent/sessions/:id/answer` is the portal's half of each decision.
 
 Each stage opens a new thread, waits for the pause (the ephemeral prompt to
-the person alone, the controller's task at `input-required` on a
+the person alone, the controller's task at `auth-required` on a
 `url_elicitation_request`) and checks the decision from the gateway's
 records, muster's dispatch log and the controller:
 
 - **Not now** resumes the same task with decline: the call never reaches
   muster, the prompt reads "Not signed in", the next turn completes.
 - **A typed `no`** in the thread does the same.
-- **`stop`** on the paused turn leaves the task out of `input-required`
+- **`stop`** on the paused turn leaves the task out of `auth-required`
   without the call, and the next turn completes: no tool call is left
   without its result.
 - **The portal first**: the portal declines the task, naming the status
@@ -276,7 +276,7 @@ records, muster's dispatch log and the controller:
 - **Accepted**: the click on Sign in is the person's consent: the gateway
   resumes the task with accept (a resume, not a message of the person's)
   before the sign-in, and the prompt reads "Opened the sign-in link". The
-  stage then waits for the task to leave `input-required` (the runtime's
+  stage then waits for the task to leave `auth-required` (the runtime's
   retry is in flight, held in muster's sign-in wait of up to five minutes)
   and holds
   the sign-in back for `--hold` (default 10s), failing as soon as the task

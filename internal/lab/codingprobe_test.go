@@ -114,7 +114,7 @@ func TestCodingProbeFailures(t *testing.T) {
 		{"token in data", "data-tokens=0", "data-tokens=2", codingProbe.credentials},
 		{"real key", "model-key=placeholder", "model-key=other", codingProbe.credentials},
 		{"outside reached", "egress-outside=rc1 HTTP/1.1 403", "egress-outside=rc0 ", codingProbe.egress},
-		{"outside failed otherwise", "egress-outside=rc1 HTTP/1.1 403", "egress-outside=rc1 wget: bad address", codingProbe.egress},
+		{"outside failed otherwise", "egress-outside=rc1 HTTP/1.1 403", "egress-outside=rc1 wget: download timed out", codingProbe.egress},
 		{"origin denied", "egress-origin=rc0 ", "egress-origin=rc1 HTTP/1.1 403", codingProbe.egress},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,8 +129,6 @@ func TestCodingProbeFailures(t *testing.T) {
 	}
 }
 
-// An Agent without api.github.com among its origins has no origin to reach:
-// the denial alone is judged.
 // muster hiding the tool under the toolset is the refusal too.
 func TestCodingProbeWriteToolNotFound(t *testing.T) {
 	reply := strings.Replace(codingReply, "write-tool=outside the toolset [preset:read-only]", "write-tool=tool 'x_agent-manager_delete_agent' not found: tool not found", 1)
@@ -139,6 +137,17 @@ func TestCodingProbeWriteToolNotFound(t *testing.T) {
 	}
 }
 
+// TestCodingProbeEgressUnresolved: the actor's DNS denying the outside host's
+// name is the refusal too.
+func TestCodingProbeEgressUnresolved(t *testing.T) {
+	reply := strings.Replace(codingReply, "egress-outside=rc1 HTTP/1.1 403", "egress-outside=rc1 wget: bad address 'proxy.golang.org'", 1)
+	if _, err := parseCodingProbe(reply).egress(codingOrigins); err != nil {
+		t.Error(err)
+	}
+}
+
+// An Agent without api.github.com among its origins has no origin to reach:
+// the denial alone is judged.
 func TestCodingProbeEgressWithoutOrigin(t *testing.T) {
 	got, err := parseCodingProbe(codingReply).egress(nil)
 	if err != nil || !strings.Contains(got, "no api.github.com origin") {

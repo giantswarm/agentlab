@@ -40,7 +40,7 @@ const (
 	// groups in, as the API server reads it (--oidc-groups-claim).
 	tenantsTestGroupsClaim = "groups"
 	// edgeUpdateConflictWait bounds the member's update retries while the
-	// controller's cached read of a new Agent is stale (HACKS.md U37).
+	// controller's cached read of a new Agent is stale.
 	edgeUpdateConflictWait = 30 * time.Second
 	// organizationsTestEdgeChange is the change label's value.
 	organizationsTestEdgeChange = "changed"
@@ -140,7 +140,7 @@ func agentsIn(namespaces ...string) (refSet, error) {
 // namespace the caller may list when ns is empty — the roster call of
 // klaus-gateway and the portal across tenants.
 func (a *kagentAPI) listAgentsIn(ctx context.Context, ns string) ([]*apiv1.Agent, error) {
-	agents, err := everyPage(func(page *apiv1.PageRequest) ([]*apiv1.Agent, *apiv1.PageResponse, error) {
+	agents, err := collectPages(func(page *apiv1.PageRequest) ([]*apiv1.Agent, *apiv1.PageResponse, error) {
 		resp, err := a.agents.ListAgents(a.callCtx(ctx), &apiv1.ListAgentsRequest{Namespace: ns, Page: page})
 		return resp.GetAgents(), resp.GetPage(), err
 	})
@@ -353,12 +353,11 @@ func (e *organizationsEdge) run() ([]organizationVerdict, [2]refSet, error) {
 	}
 	// The controller writes the update over its cached read of the Agent,
 	// which a create a moment ago leaves stale: the API server's conflict
-	// comes back as Internal (kagent's kubecrud Update), so a few tries
-	// (HACKS.md U37).
+	// comes back as Aborted, which asks the client to reload and retry.
 	var updateErr error
 	waitFor(int(edgeUpdateConflictWait/pollInterval), pollInterval, func() bool {
 		updateErr = aliceAPI.updateAgent(ctx, edgeAgent(a, organizationsTestAgent, map[string]string{organizationsTestEdgeLabel: organizationsTestEdgeChange}))
-		return updateErr == nil || status.Code(updateErr) != codes.Internal
+		return updateErr == nil || status.Code(updateErr) != codes.Aborted
 	})
 	if updateErr != nil {
 		return nil, rosters, fmt.Errorf("the twin: %s's UpdateAgent %s/%s: %w", alice.Email, a, organizationsTestEdgeAgent, updateErr)

@@ -656,7 +656,7 @@ func TestMusterTenancyProblem(t *testing.T) {
 		"the proof's server not selected":    {"mcpServerNamespaceSelector: {}\nmcpServerSelector:\n  matchLabels:\n    tier: gold\n", "does not select the proof's MCPServer"},
 		"an invalid server selector":         {"mcpServerNamespaceSelector: {}\nmcpServerSelector:\n  matchExpressions:\n    - key: a\n      operator: Near\n", "mcpServerSelector is invalid"},
 	} {
-		tenancy, err := parseMusterTenancy(tc.config)
+		tenancy, err := parseMusterConfig(tc.config)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -801,7 +801,7 @@ func TestMusterTenancySelfSignInProblem(t *testing.T) {
 		"only localhost redirect URIs":  {"aggregator:\n  oauth:\n    server:\n      allowLocalhostRedirectURIs: true\n", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			tenancy, err := parseMusterTenancy(tc.config)
+			tenancy, err := parseMusterConfig(tc.config)
 			require.NoError(t, err)
 			problem := tenancy.selfSignInProblem()
 			if !tc.refused {

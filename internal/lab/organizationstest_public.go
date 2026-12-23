@@ -651,7 +651,7 @@ func (p *organizationsProof) runPublic() error {
 // them during a run.
 func (pub *organizationsPublic) musterServesFixture() error {
 	_, _, _, nsB, _, publicB := pub.names()
-	tenancy, err := readMusterTenancy()
+	tenancy, err := readMusterConfig()
 	if err != nil {
 		return err
 	}
@@ -1534,7 +1534,7 @@ func waitMusterWindow(email, subject string, since, until time.Time) (accepted, 
 	case calls == 0:
 		return accepted, 0, fmt.Errorf("muster's log from %s carries no tools/call request under %s's subject %.8s…", window, email, subject)
 	case accepted == 0:
-		return 0, calls, fmt.Errorf("muster's log from %s carries no %s record for %s and no %s record for subject %.8s…: the calls rode neither the person's id_token nor an actor bound to them", window, musterTokenAccepted, email, musterActorBearerAccepted, subject)
+		return 0, calls, fmt.Errorf("muster's log from %s carries no %s record for %s and no %s record for subject %.8s…: the calls rode neither the person's id_token nor an actor bound to them", window, musterTokenAcceptedLog, email, musterActorBearerAccepted, subject)
 	}
 	return accepted, calls, nil
 }

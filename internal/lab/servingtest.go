@@ -343,10 +343,10 @@ func ServingTest(cfg *config.Config, email string, opts ServingTestOptions) erro
 	// the models Gateway, whose certificate the lab CA signs, and Substrate's
 	// egress gateway, which terminates the actor's TLS and dials the Gateway
 	// itself, trusts the lab CA (the values'
-	// substrate.atenetEgress.upstreamCABundle; upstreamTrust on 1.x). On the LLM endpoint (the
-	// in-cluster listener, plain HTTP) with platform.observability on, its
-	// tokens must also show up in the data plane's per-model token metric
-	// under the served model's id.
+	// substrate.atenetEgress.upstreamCABundle; upstreamTrust on 1.x). On the
+	// LLM endpoint (the in-cluster listener, plain HTTP) with
+	// platform.observability on, its tokens must also show up in the data
+	// plane's per-model token metric under the served model's id.
 	agentTurn := "skipped (--skip-chat)"
 	if !opts.SkipChat {
 		metered, meteringSkipped := llmUsageMetering(cfg, llmEndpoint)

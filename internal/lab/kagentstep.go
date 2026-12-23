@@ -329,11 +329,11 @@ func (r *kagentStepRun) seed(email string) error {
 	if !strings.Contains(reply, r.marker) {
 		return fmt.Errorf("turn 2: the agent did not write %s (did it run its bash tool?): %s", kagentStepFile, excerpt(reply, 200))
 	}
-	quiesced, err := r.api.awaitIdleSuspended(ctx, r.session)
+	suspended, err := r.api.awaitIdleSuspended(ctx, r.session)
 	if err != nil {
 		return err
 	}
-	r.pass("on kagent %s: Session %s took two turns (codeword %s, %s holding %q on the durable volume) and is %s, its actor suspended by kagent's idle settlement", r.before.kagent, r.session, r.codeword, kagentStepFile, r.marker, sessionState(quiesced))
+	r.pass("on kagent %s: Session %s took two turns (codeword %s, %s holding %q on the durable volume) and is %s, its actor suspended by kagent's idle settlement", r.before.kagent, r.session, r.codeword, kagentStepFile, r.marker, sessionState(suspended))
 	return nil
 }
 
@@ -433,18 +433,18 @@ func (r *kagentStepRun) chartOnly() bool {
 // suspend the conversation's actor once more and has a turn restore it: the
 // turn answers the codeword of the first turn.
 func (r *kagentStepRun) suspendResume(ctx context.Context) error {
-	quiesced, err := r.api.awaitIdleSuspended(ctx, r.session)
+	suspended, err := r.api.awaitIdleSuspended(ctx, r.session)
 	if err != nil {
 		return fmt.Errorf("the idle suspend on kagent %s: %w", r.after.kagent, err)
 	}
-	reply, err := r.turn(ctx, quiesced, recallPrompt)
+	reply, err := r.turn(ctx, suspended, recallPrompt)
 	if err != nil {
 		return fmt.Errorf("the turn after the idle suspend on kagent %s: %w", r.after.kagent, err)
 	}
 	if !strings.Contains(reply, r.codeword) {
 		return fmt.Errorf("after the idle suspend on kagent %s the agent did not answer the codeword %s: %s", r.after.kagent, r.codeword, excerpt(reply, 200))
 	}
-	r.pass("suspend: Session %s %s with its actor idle-suspended, and the next turn restored it with the codeword %s on kagent %s", r.session, sessionState(quiesced), r.codeword, r.after.kagent)
+	r.pass("suspend: Session %s %s with its actor idle-suspended, and the next turn restored it with the codeword %s on kagent %s", r.session, sessionState(suspended), r.codeword, r.after.kagent)
 	return nil
 }
 

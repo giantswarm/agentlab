@@ -320,8 +320,8 @@ var codingChartFloor = semver.MustParse("4.110.0")
 
 // chatgptSubscriptionChartFloor is the first agent-platform release that
 // wires a person's own ChatGPT login (muster's provider App chatgpt and
-// kagent's installation provider chatgpt) for a ModelConfig with
-// a keyless OpenAI model on the ChatGPT Codex backend.
+// kagent's installation provider chatgpt) for a keyless OpenAI ModelConfig on
+// the ChatGPT Codex backend.
 var chatgptSubscriptionChartFloor = semver.MustParse("4.164.0-0")
 
 // refusalNoticesChartFloor is the first agent-platform release that runs
@@ -1604,10 +1604,10 @@ const APIFormatResponses = "responses"
 // chatgpt serves the login to.
 const ChatGPTCodexBaseURL = "https://chatgpt.com/backend-api/codex"
 
-// OnChatGPTLogin reports whether the model is an OpenAI model on the ChatGPT
-// Codex backend, which serves a person's own ChatGPT login and takes no API
-// key.
-func (m ExtraModel) OnChatGPTLogin() bool {
+// UsesChatGPTCodexBackend reports whether the model is an OpenAI model on the
+// ChatGPT Codex backend, which serves a person's own ChatGPT login and takes no
+// API key.
+func (m ExtraModel) UsesChatGPTCodexBackend() bool {
 	return m.Provider == ProviderOpenAI && m.BaseURL == ChatGPTCodexBaseURL
 }
 
@@ -1618,7 +1618,7 @@ func (m ExtraModel) SecretName() string { return "kagent-" + m.Name }
 // name. Empty for keyless providers (no Secret attached at all) and for a
 // model on the ChatGPT Codex backend.
 func (m ExtraModel) SecretKey() string {
-	if m.OnChatGPTLogin() {
+	if m.UsesChatGPTCodexBackend() {
 		return ""
 	}
 	return ModelProviders[m.Provider]
@@ -2280,8 +2280,11 @@ func (m ExtraModel) Validate() error {
 			return fmt.Errorf("%s: unknown apiFormat %q (one of %s)", m.Name, m.APIFormat, strings.Join(APIFormats, ", "))
 		}
 	}
-	if m.OnChatGPTLogin() && m.APIKeyEnv != "" {
+	if m.UsesChatGPTCodexBackend() && m.APIKeyEnv != "" {
 		return fmt.Errorf("%s: a model on the ChatGPT Codex backend takes no apiKeyEnv (it runs on the person's own ChatGPT login)", m.Name)
+	}
+	if m.UsesChatGPTCodexBackend() && m.APIFormat != APIFormatResponses {
+		return fmt.Errorf("%s: a model on the ChatGPT Codex backend needs apiFormat: %s", m.Name, APIFormatResponses)
 	}
 	return nil
 }

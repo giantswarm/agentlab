@@ -95,8 +95,9 @@ creates no Secret, and the chart's EgressPolicy `chatgpt` serves the login:
 ```
 
 The 1.x field `credentialType` is gone on kagent 2.0, and agentlab.yaml with it
-is refused with that message;
-an `Ollama` entry may set `think` (`true` or
+is refused with that message.
+
+An `Ollama` entry may set `think` (`true` or
 `false`, kagent 1.0.3 or newer), rendered as the ModelConfig's
 `ollama.think`; `reasoningEffort: none` and `think: false` switch a local
 model's thinking off (see

@@ -159,9 +159,9 @@ func TestControllerReads(t *testing.T) {
 func TestMusterAttribution(t *testing.T) {
 	since := time.Date(2026, 9, 11, 17, 0, 0, 0, time.UTC)
 	logs := strings.Join([]string{
-		`{"time":"2026-09-11T16:59:59Z","level":"INFO","msg":"security_audit","audit":{"event_type":"forwarded_id_token_accepted","details":{"email":"admin@lab.local"}}}`,
-		`[muster-1] {"time":"2026-09-11T17:00:01Z","level":"INFO","msg":"security_audit","audit":{"event_type":"forwarded_id_token_accepted","details":{"email":"admin@lab.local"}}}`,
-		`{"time":"2026-09-11T17:00:02Z","level":"INFO","msg":"security_audit","audit":{"event_type":"forwarded_id_token_accepted","details":{"email":"dev@lab.local"}}}`,
+		`{"time":"2026-09-11T16:59:59Z","level":"INFO","msg":"security event","event_type":"forwarded_id_token_accepted","details":{"email_hash":"204305da17438f85"}}`,
+		`[muster-1] {"time":"2026-09-11T17:00:01Z","level":"INFO","msg":"security event","event_type":"forwarded_id_token_accepted","details":{"email_hash":"204305da17438f85"}}`,
+		`{"time":"2026-09-11T17:00:02Z","level":"INFO","msg":"security event","event_type":"forwarded_id_token_accepted","details":{"email_hash":"1dad10433c2ffe07"}}`,
 		`{"time":"2026-09-11T17:00:03Z","level":"INFO","msg":"tools/call request","subsystem":"MCP-Protocol","subject":"CiRjNGNl...","tool":"call_tool"}`,
 		`{"time":"2026-09-11T17:00:04Z","level":"INFO","msg":"tools/call request","subsystem":"MCP-Protocol","subject":"Cg9vdGhl...","tool":"call_tool"}`,
 		`{"time":"2026-09-11T17:00:05Z","level":"INFO","msg":"[AUDIT] action=actor_bearer outcome=success subject=CiRjNGNl... target=muster details=actor=spiffe://substrate-actor.local/actor/kagent/session-x session=kagent/x","subsystem":"AUDIT"}`,

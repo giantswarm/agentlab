@@ -280,7 +280,7 @@ func requireSessionErased(ctx context.Context, api *kagentAPI, id string) error 
 func organizationActors(ctx context.Context, api *ateAPI, namespace string) ([]*ateapi.Actor, error) {
 	var actors []*ateapi.Actor
 	pageToken := ""
-	for range substrateMaxPages {
+	for range maxListPages {
 		response, err := api.ListActors(ctx, &ateapi.ListActorsRequest{Atespace: namespace, Options: &ateapi.ListOptions{PageToken: pageToken}})
 		if err != nil {
 			return nil, err
@@ -291,7 +291,7 @@ func organizationActors(ctx context.Context, api *ateAPI, namespace string) ([]*
 			return actors, nil
 		}
 	}
-	return nil, fmt.Errorf("actors of %s still paging after %d pages", namespace, substrateMaxPages)
+	return nil, fmt.Errorf("actors of %s still paging after %d pages", namespace, maxListPages)
 }
 
 func requireSnapshotCount(ctx context.Context, client *s3.Client, bucket, prefix string, expected int) error {

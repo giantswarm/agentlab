@@ -22,7 +22,7 @@ import (
 
 // The sign-in surfaces proof (`klaus-gateway-test --part signin`,
 // docs/klaus-gateway.md "The sign-in surfaces"): a turn of an agent whose
-// toolset is the OAuth fixture pauses at input-required on muster's sign-in
+// toolset is the OAuth fixture pauses at auth-required on muster's sign-in
 // link (kagent's url_elicitation_request), and klaus-gateway's Slack prompt
 // and the portal's answer route decide it. Every decision resumes the paused
 // task; an answer to a request the task no longer waits on — the other
@@ -262,7 +262,7 @@ func (p *signInPause) asked() string {
 }
 
 // pause asks for the fixture's tool in the thread: the turn must pause at
-// input-required, the controller hold the task there on a
+// auth-required, the controller hold the task there on a
 // url_elicitation_request, and the person get the sign-in prompt.
 func (s *signInSurfaces) pause(t *slackThread, text string) (*signInPause, error) {
 	before := len(s.slack.fake.thread(s.slack.channel, t.ts))
@@ -282,7 +282,7 @@ func (s *signInSurfaces) pause(t *slackThread, text string) (*signInPause, error
 	return s.paused(t, turn, before)
 }
 
-// paused reads a turn that ended at input-required: its sign-in prompt in
+// paused reads a turn that ended at auth-required: its sign-in prompt in
 // the thread and its task at the controller.
 func (s *signInSurfaces) paused(t *slackThread, turn *slackTurn, before int) (*signInPause, error) {
 	msgs, ok := waitThread(s.slack.fake, s.slack.channel, t.ts, klausGatewayReplyWait, func(msgs []slackMessage) bool {
@@ -305,7 +305,7 @@ func (s *signInSurfaces) paused(t *slackThread, turn *slackTurn, before int) (*s
 		return nil, err
 	}
 	elicitation := parseURLElicitationRequest(task.Status.Message)
-	if !waitsForPerson(task.Status.State) || elicitation == nil {
+	if task.Status.State != a2a.TaskStateAuthRequired || elicitation == nil {
 		return nil, fmt.Errorf("the thread shows a sign-in prompt for task %s but the controller has it %s without a url_elicitation_request", task.ID, task.Status.State)
 	}
 	if link != elicitation.URL {
@@ -314,7 +314,7 @@ func (s *signInSurfaces) paused(t *slackThread, turn *slackTurn, before int) (*s
 	if shown := signInLinkShown(link); !strings.Contains(prompt.Text, shown) {
 		return nil, fmt.Errorf("the sign-in prompt does not show %q before the link is opened: %s", shown, excerpt(prompt.Text, 300))
 	}
-	note("task %s of Session %s paused at input-required (status message %s); the prompt went to %s alone, showing its link %s whole and opening it unchanged",
+	note("task %s of Session %s paused at auth-required (status message %s); the prompt went to %s alone, showing its link %s whole and opening it unchanged",
 		task.ID, session.GetId(), task.Status.Message.ID, prompt.Recipient, linkPath(link))
 	return &signInPause{turn: turn, prompt: prompt, link: link, session: session, task: task, before: len(msgs)}, nil
 }
@@ -513,7 +513,7 @@ func (s *signInSurfaces) slackFirst(t *slackThread) error {
 	if err != nil {
 		return err
 	}
-	if !waitsForPerson(task.Status.State) || task.Status.Message == nil || task.Status.Message.ID != second.asked() {
+	if task.Status.State != a2a.TaskStateAuthRequired || task.Status.Message == nil || task.Status.Message.ID != second.asked() {
 		return fmt.Errorf("after the refused answer task %s is %s, not still waiting on status message %s", task.ID, task.Status.State, second.asked())
 	}
 	if err := s.slack.driver.click(t.user, second.prompt, slackActionSignInDecline); err != nil {
@@ -626,7 +626,7 @@ func (s *signInSurfaces) awaitLeft(paused *signInPause) error {
 	return fmt.Errorf("task %s still waits on status message %s %s after the portal's answer (%s)", paused.task.ID, paused.asked(), klausGatewayTurnTimeout, state)
 }
 
-// awaitParked waits for the accepted task to leave input-required on the
+// awaitParked waits for the accepted task to leave auth-required on the
 // request it asked in: the runtime's retry is in flight, parked in muster's
 // sign-in wait. It returns the state the task waits in.
 func (s *signInSurfaces) awaitParked(paused *signInPause) (a2a.TaskState, error) {

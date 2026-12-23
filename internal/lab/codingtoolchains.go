@@ -308,12 +308,12 @@ func (p *codingProof) otherVersionAndResume(ctx context.Context, ate *ateAPI, fi
 	}
 
 	p.stages.begin("toolchains: resume", "The first Session's actor suspended by kagent's idle settlement and resumed by a turn whose check passes: its prepared revision and digests kept")
-	quiesced, err := p.api.awaitIdleSuspended(opCtx, first.GetId())
+	suspended, err := p.api.awaitIdleSuspended(opCtx, first.GetId())
 	if err != nil {
 		return err
 	}
-	note("Session %s: %s, its actor suspended by kagent's idle settlement; the next turn resumes it", first.GetId(), sessionState(quiesced))
-	if err := p.toolchainCheck(ctx, quiesced, names); err != nil {
+	note("Session %s: %s, its actor suspended by kagent's idle settlement; the next turn resumes it", first.GetId(), sessionState(suspended))
+	if err := p.toolchainCheck(ctx, suspended, names); err != nil {
 		return err
 	}
 	resumed, err := p.api.getSession(opCtx, first.GetId())

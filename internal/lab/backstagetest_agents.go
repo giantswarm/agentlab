@@ -53,7 +53,7 @@ func (hitlFixtureWriter) String() string {
 }
 
 func (hitlFixtureWriter) createAgent(spec agentSpec) (*agentWritten, error) {
-	audience, err := agentManagerMusterResourceIdentifier()
+	audience, err := musterActorAudience()
 	if err != nil {
 		return nil, err
 	}

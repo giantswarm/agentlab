@@ -4,46 +4,41 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 const testMusterAudience = "https://muster.lab.example"
 
-func agentManagerDeployment(args ...string) *appsv1.Deployment {
-	return &appsv1.Deployment{
-		TypeMeta:   metav1.TypeMeta{APIVersion: appsv1.SchemeGroupVersion.String(), Kind: kindDeployment},
-		ObjectMeta: metav1.ObjectMeta{Name: agentManagerMCPServer, Namespace: platformNamespace},
-		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
-			Containers: []corev1.Container{{Name: agentManagerMCPServer, Args: args}},
-		}}},
-	}
-}
-
-// TestAgentManagerMusterResourceIdentifier: the identifier is agent-manager's
-// --muster-resource-identifier; none without the flag or without agent-manager.
-func TestAgentManagerMusterResourceIdentifier(t *testing.T) {
+// TestMusterActorAudience: the audience is the one muster's config.yaml accepts
+// an Actor's JWT for; none while muster accepts no such JWT or is not
+// deployed.
+func TestMusterActorAudience(t *testing.T) {
 	for name, tc := range map[string]struct {
-		deployment *appsv1.Deployment
-		want       string
+		config string
+		want   string
 	}{
-		"flag":          {agentManagerDeployment("serve", "--muster-url=http://muster", agentManagerResourceIdentifierFlag+testMusterAudience), testMusterAudience},
-		"no flag":       {agentManagerDeployment("serve", "--muster-url=http://muster"), ""},
-		"no deployment": {nil, ""},
+		"an audience":    {"aggregator:\n  credentialProvider:\n    actorBearer:\n      enabled: true\n      audience: " + testMusterAudience + "\n", testMusterAudience},
+		"not enabled":    {"aggregator:\n  credentialProvider:\n    actorBearer:\n      audience: " + testMusterAudience + "\n", ""},
+		"not configured": {"aggregator: {}\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeLab(t)
-			if tc.deployment != nil {
-				_, err := f.cs.AppsV1().Deployments(platformNamespace).Create(t.Context(), tc.deployment, metav1.CreateOptions{})
-				require.NoError(t, err)
-			}
-			got, err := agentManagerMusterResourceIdentifier()
+			require.NoError(t, f.dyn.Tracker().Create(gvrConfigMaps, &unstructured.Unstructured{Object: map[string]any{
+				fieldAPIVersion: "v1", fieldKind: kindConfigMap,
+				crMetadata: map[string]any{nameKey: musterConfigMap, "namespace": platformNamespace},
+				fieldData:  map[string]any{musterConfigKey: tc.config},
+			}}, platformNamespace))
+			got, err := musterActorAudience()
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})
 	}
+	t.Run("no config", func(t *testing.T) {
+		newFakeLab(t)
+		got, err := musterActorAudience()
+		require.NoError(t, err)
+		require.Empty(t, got)
+	})
 }
 
 // TestAgentValuesMusterAudience: a spec's MusterAudience is the chart's

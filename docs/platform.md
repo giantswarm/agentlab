@@ -814,7 +814,7 @@ semverFilter: agent-platform-connectivity 3.22.1-dev…, …)`).
 
 ### Agent Substrate and the platform Postgres — from the chart
 
-kagent API v2 (the 4.x line: `api.kagent.dev/v1alpha3`, kagent `1.x` from the
+kagent API v2 (the 4.x line: `api.kagent.dev/v1alpha3`, kagent `2.x` from the
 Giant Swarm kagent line's own releases) runs every agent as an actor on
 [Agent Substrate](https://github.com/kagent-dev/substrate) — sandboxed
 (gVisor) worker pods of a `WorkerPool`, an API server, a per-node agent
@@ -1201,16 +1201,18 @@ the `agentgateway` container of `deploy/atenet-egress` and cited in the
 verdict: its access-log `request` lines (`endpoint=` when it forwarded the
 request, `error=` when it answered itself), its `CONNECT tunnel terminated`
 lines and its `upstream tcp connected` lines (debug, the level Substrate runs
-the gateway at). The agent's reply is no evidence: its `AGENTLAB_PROBE` lines
-are shown beside each verdict and decide nothing, so a reply that claims a
-reach the gateway refused, or denies one it made, changes no outcome.
+the gateway at). The agent's `AGENTLAB_PROBE` lines are shown beside each
+verdict and never prove a reach. They decide one thing: Substrate's DNS answers
+NXDOMAIN for a name outside the actor's policy and records nothing, so with no
+request to the undeclared host on the record, its line must say the name did
+not resolve.
 
 | Stage | What passes |
 |---|---|
 | create | `create_agent` with `egress: [<origin>]` as the person; Ready; the Agent's `spec.egress` exactly that list |
 | probe turn | the turn completes |
 | declared | the gateway forwarded the actor's `GET` to the declared origin |
-| undeclared | the gateway answered the actor's request to `https://proxy.golang.org/`, outside every list, with its own 403 and the reason `actor egress policy denied`, and forwarded none |
+| undeclared | the gateway forwarded no request of the actor to `https://proxy.golang.org/`, outside every list: the actor could not resolve the name, or the gateway answered with its own 403 and the reason `actor egress policy denied` |
 | muster | the gateway forwarded the probe's `GET` to muster's URL from the agent's `RemoteMCPServer`: a compiled destination needs no egress entry |
 | raw tcp | the gateway took the actor's tunnel to the address the lab host resolves `github.com` to, port 22, and opened no upstream connection to any port-22 tunnel's target nor forwarded a request to it. No tunnel recorded is no evidence and fails; an upstream connection fails, naming the destination |
 
@@ -1223,7 +1225,7 @@ the declaration's. The agent and its Session are removed on every exit path.
 muster answers a tool call of a server the person has not signed in to with
 its sign-in link as an MCP URL elicitation, to a client that declares
 `elicitation.url`. A runtime that relays it pauses the turn at
-`input-required` with kagent's HITL `url_elicitation_request` (`id`, `server`,
+`auth-required` with kagent's HITL `url_elicitation_request` (`id`, `server`,
 `message`, `url`), and the person's `url_elicitation_response` resumes the same
 task. `agentlab signin-test [email] [--harness kagent,claude,codex,omp]
 [--model-config <name>]` proves it on the platform Harness (the Go ADK) and on
@@ -1233,7 +1235,7 @@ created through agent-manager as the person whose toolset names the
 
 | Stage | What passes |
 |---|---|
-| declined | the turn pauses at `input-required` on a link to muster's `/oauth/proxy/start`; `decline` completes the task, and muster's log records no dispatch of the fixture's tool as the person; the next turn of the conversation completes |
+| declined | the turn pauses at `auth-required` on a link to muster's `/oauth/proxy/start`; `decline` completes the task, and muster's log records no dispatch of the fixture's tool as the person; the next turn of the conversation completes |
 | accepted | the same pause in a new conversation; the proof completes the sign-in headlessly as the person (Dex login, muster's proxy callback); `accept` resumes the same task, muster's log records exactly one successful dispatch of the fixture's tool as the person, and the reply or a tool result carries its answer (`filtered_count` and a number); the next turn completes |
 
 Between Harnesses the person is signed out of the fixture again, so each
@@ -1289,7 +1291,7 @@ agent-manager's `start_session`, which binds them to the person in muster.
 | connected turn | a codex agent created through agent-manager as the admin on the model; its Session's turn completes, and the gateway forwarded the actor's requests under `chatgpt.com/backend-api/codex/`, refusing none |
 | sandbox | that turn's shell probe: no token-shaped value in the environment, `/data` or `/workspace`, no file with a `refresh_token` value, no variable named for one, the model key kagent's placeholder (counts, never values) |
 | second person refused | a developer, who has not connected ChatGPT, starts a Session of the same agent: the gateway answered its backend requests with 403 and the credential provider's denial, forwarded none, and the turn did not complete |
-| non-codex agent refused | an agent of the admin on the platform Harness: its `bash` tool's request to `https://chatgpt.com/backend-api/codex/responses` answered 403 by the egress gate (`actor egress policy denied`), forwarded none |
+| non-codex agent refused | an agent of the admin on the platform Harness: its `bash` tool's request to `https://chatgpt.com/backend-api/codex/responses` is not forwarded: the name does not resolve, or the egress gate answers 403 (`actor egress policy denied`) |
 | disconnect | `core_auth_logout app=chatgpt` drops the grant, the status reads `auth_required`, and the admin's next Session is refused like the developer's |
 
 `--unconnected` runs the values and the two refusals alone. The agents and
@@ -1410,7 +1412,7 @@ the one that runs on both of those:
 | write tool refused (*claude*) | `x_agent-manager_delete_agent`, called through the actor's binding with the placeholder, refused by muster as outside the toolset |
 | credentials | no forge token or bearer in the environment, `/data` or `/workspace` (one admitted: Claude Code's signed policy cache `/data/claude/policy-limits.json.signature.json`, while its every match is a JWS of header `typ: cc-signed-cache+jws`, Anthropic's signature over the cached policy that authenticates nothing); the model key kagent's placeholder, or unset where the runtime keeps it out of the shell's environment (omp); on `codex` every `KAGENT_CODEX_MCP_CREDENTIAL_*` the sandbox sees the placeholder too, on `omp` every `KAGENT_CREDENTIAL_*` |
 | dns canary | a recorded state, not a gate: `example.org` through the cluster resolver and directly at 1.1.1.1 |
-| egress | `proxy.golang.org` denied 403 at the egress gate; `api.github.com`, one of the Agent's origins, reached |
+| egress | `proxy.golang.org` not resolved, or denied 403 at the egress gate; `api.github.com`, one of the Agent's origins, reached |
 | plugin skills | the agent has the selected plugin skill and no other: on a real model its own listing of the skills its runtime lists to it (`migrate-agent-plugin`), answered from its context in a turn that calls no tool (a listing turn that calls one fails the stage: a listing read from the filesystem does not show what the runtime presents); on `codex` on the mockllm the requests the runtime sent the model carry `migrate-agent-plugin` (the mockllm records which watched names each request carries anywhere: what the runtime presented to the model) |
 | plugin hook (*claude*) | `explanatory-output-style` loaded whole: the agent quotes the context its SessionStart hook added (the explanatory output style) |
 | harness change refused (*claude*) | `update_agent` moving the agent, which binds `explanatory-output-style`, to `codex` (with a Responses API ModelConfig) is refused as Claude-format; the HelmRelease's resourceVersion is unchanged and the Agent still Ready on `claude`; SKIP where no `codex` Harness is rendered |

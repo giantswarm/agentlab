@@ -1041,12 +1041,12 @@ func (p *codingProof) turn(ctx context.Context, session *apiv1.Session, prompt s
 func (p *codingProof) suspendResume(ctx context.Context, session *apiv1.Session) (codingTurn, error) {
 	opCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
-	quiesced, err := p.api.awaitIdleSuspended(opCtx, session.GetId())
+	suspended, err := p.api.awaitIdleSuspended(opCtx, session.GetId())
 	if err != nil {
 		return codingTurn{}, err
 	}
-	note("Session %s: %s, its actor suspended by kagent's idle settlement; the next turn resumes it", session.GetId(), sessionState(quiesced))
-	read, err := p.turn(ctx, quiesced, codingResumePrompt(p.rt))
+	note("Session %s: %s, its actor suspended by kagent's idle settlement; the next turn resumes it", session.GetId(), sessionState(suspended))
+	read, err := p.turn(ctx, suspended, codingResumePrompt(p.rt))
 	if err != nil {
 		return codingTurn{}, err
 	}
@@ -1110,7 +1110,7 @@ func (p *codingProof) cleanup() {
 
 // resumedTurnUsage is the usage the turn's task reported: present, and
 // counting tokens.
-func resumedTurnUsage(t codingTurn) (turnUsage, error) {
+func resumedTurnUsage(t codingTurn) (taskUsage, error) {
 	usage, ok := usageOf(t.finalMeta)
 	if !ok {
 		return usage, fmt.Errorf("the task ended without %s (terminal update metadata %v)", usageExtensionURI, t.finalMeta)

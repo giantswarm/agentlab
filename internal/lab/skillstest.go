@@ -950,9 +950,11 @@ func skillsLineFacts(cfg *config.Config, api *kagentAPI) lineFacts {
 		facts.controllerImage = unreadable(err)
 	}
 	if h, err := readKagentObject(harnessResource, kagentHarness); err == nil {
-		facts.harnessImage, _, _ = unstructured.NestedString(h.Object, "spec", "workload", "image")
 		facts.workerPool, _, _ = unstructured.NestedString(h.Object, "spec", "substrate", "workerPoolRef", nameKey)
 		facts.propagatesToken = harnessEnvTrue(h, propagateIdentityEnv)
+	}
+	if image, err := harnessRuntimeImage(); err == nil {
+		facts.harnessImage = image
 	} else {
 		facts.harnessImage = unreadable(err)
 	}

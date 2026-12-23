@@ -98,7 +98,7 @@ func proveWorkspacesActorMount(ctx context.Context, driver string, timeout time.
 	if err := waitActorTemplateGolden(ctx, api, timeout); err != nil {
 		return false, err
 	}
-	note("ActorTemplate %s/%s with the existing volumes %s (read-write at %s) and %s (read-only at %s), golden snapshot built; on the worker pool %s with the snapshot storage %s of the Harness %s", kagentNamespace, workspacesActorTemplate, workspacesActorSessionVolume, workspacesTestMountPath, workspacesActorMirrorsVolume, workspacesActorMirrorsPath, rt.workerPool, rt.snapshotLocation, rt.harness)
+	note("ActorTemplate %s/%s with the existing volumes %s (read-write at %s) and %s (read-only at %s), golden snapshot built; on the worker pool %s of the Harness %s", kagentNamespace, workspacesActorTemplate, workspacesActorSessionVolume, workspacesTestMountPath, workspacesActorMirrorsVolume, workspacesActorMirrorsPath, rt.workerPool, rt.harness)
 
 	pv, err := workspacesClaimVolume(ctx, driver)
 	if err != nil {
@@ -185,7 +185,7 @@ func existingVolumesUnsupported(err error) (string, bool) {
 // and snapshot storage of the platform's Harness, the way kagent places an
 // Agent's actors.
 type workspacesActorRuntime struct {
-	harness, workerPool, snapshotLocation string
+	harness, workerPool string
 }
 
 // The labels kagent selects a Harness's workers by: its WorkerPool's name
@@ -196,7 +196,7 @@ const (
 )
 
 // readWorkspacesActorRuntime reads the platform Harness's Substrate
-// placement: spec.substrate.workerPoolRef.name and snapshotPolicy.location.
+// placement: spec.substrate.workerPoolRef.name.
 func readWorkspacesActorRuntime(ctx context.Context) (workspacesActorRuntime, error) {
 	rt := workspacesActorRuntime{harness: kagentNamespace + "/" + platformHarness}
 	gvr, err := gvrFor(harnessResource)
@@ -208,9 +208,8 @@ func readWorkspacesActorRuntime(ctx context.Context) (workspacesActorRuntime, er
 		return rt, fmt.Errorf("reading the Harness %s: %w", rt.harness, err)
 	}
 	rt.workerPool, _, _ = unstructured.NestedString(harness.Object, "spec", "substrate", "workerPoolRef", "name")
-	rt.snapshotLocation, _, _ = unstructured.NestedString(harness.Object, "spec", "substrate", "snapshotPolicy", "location")
-	if rt.workerPool == "" || rt.snapshotLocation == "" {
-		return rt, fmt.Errorf("the Harness %s names no Substrate worker pool or snapshot location (spec.substrate)", rt.harness)
+	if rt.workerPool == "" {
+		return rt, fmt.Errorf("the Harness %s names no Substrate worker pool (spec.substrate.workerPoolRef)", rt.harness)
 	}
 	return rt, nil
 }
@@ -224,25 +223,28 @@ func (rt workspacesActorRuntime) workerSelector() *ateapi.Selector {
 	}}
 }
 
-// snapshotConfig stores the snapshots in the runtime's snapshot storage, at
-// MEMORY: a VOLUMES snapshot is of durable-dir volumes, which the proofs'
-// actors have none of.
-func (rt workspacesActorRuntime) snapshotConfig() *ateapi.SnapshotConfig {
-	return &ateapi.SnapshotConfig{
-		StorageLocation:   rt.snapshotLocation,
-		PreferredFidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY,
-	}
+// actorSnapshotConfig keeps the snapshots at ate-api-server's own snapshot
+// location, at MEMORY: a VOLUMES snapshot is of durable-dir volumes, which the
+// proofs' actors have none of.
+func actorSnapshotConfig() *ateapi.SnapshotConfig {
+	return &ateapi.SnapshotConfig{PreferredFidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY}
+}
+
+// actorResources are the limits of the proofs' actors, which run a shell
+// script; Substrate requires both.
+func actorResources() *ateapi.ResourceRequirements {
+	return &ateapi.ResourceRequirements{Limits: &ateapi.Resources{CpuMillicores: 500, MemoryBytes: 256 << 20}}
 }
 
 // workspacesActorTemplateFrom is the proof's template: on the runtime's
-// worker pool (the Harness's, in the kagent namespace), with its snapshot
-// storage, one container on the lab's alpine (by digest) running
+// worker pool (the Harness's, in the kagent namespace), one container on the lab's alpine (by digest) running
 // workspacesActorScript, and the two existing volumes.
 func workspacesActorTemplateFrom(rt workspacesActorRuntime) *ateapi.ActorTemplate {
 	return &ateapi.ActorTemplate{
 		Metadata:       &ateapi.ResourceMetadata{Atespace: kagentNamespace, Name: workspacesActorTemplate},
 		WorkerSelector: rt.workerSelector(),
-		SnapshotConfig: rt.snapshotConfig(),
+		SnapshotConfig: actorSnapshotConfig(),
+		Resources:      actorResources(),
 		Containers: []*ateapi.Container{{
 			Name:    "session",
 			Image:   workspacesActorImage,

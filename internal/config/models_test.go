@@ -113,6 +113,21 @@ func TestExtraModelSecretWiring(t *testing.T) {
 	}
 }
 
+// TestConfigValidateChatGPTCodexBackend: a model on the ChatGPT Codex backend
+// speaks the Responses API only.
+func TestConfigValidateChatGPTCodexBackend(t *testing.T) {
+	cfg := Default()
+	if _, err := cfg.EnsureHashes(); err != nil {
+		t.Fatal(err)
+	}
+	for format, valid := range map[string]bool{"": false, APIFormatResponses: true} {
+		cfg.Platform.ExtraModels = []ExtraModel{{Name: "codex", Provider: ProviderOpenAI, Model: "some-model", BaseURL: ChatGPTCodexBaseURL, APIFormat: format}}
+		if err := cfg.Validate(); (err == nil) != valid {
+			t.Errorf("apiFormat %q: %v, want valid %v", format, err, valid)
+		}
+	}
+}
+
 func TestConfigValidateExtraModels(t *testing.T) {
 	cfg := Default()
 	cfg.Platform.ExtraModels = []ExtraModel{

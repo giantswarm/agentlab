@@ -168,7 +168,7 @@ func TestEveryPage(t *testing.T) {
 		next  string
 	}{"": {[]int{1, 2}, "p1"}, "p1": {[]int{3}, "p2"}, "p2": {[]int{4}, ""}}
 	var asked []*apiv1.PageRequest
-	all, err := everyPage(func(page *apiv1.PageRequest) ([]int, *apiv1.PageResponse, error) {
+	all, err := collectPages(func(page *apiv1.PageRequest) ([]int, *apiv1.PageResponse, error) {
 		asked = append(asked, page)
 		p := pages[page.GetPageToken()]
 		return p.items, &apiv1.PageResponse{NextPageToken: p.next}, nil
@@ -178,11 +178,11 @@ func TestEveryPage(t *testing.T) {
 	require.Len(t, asked, 3)
 	require.Equal(t, int32(listPageLimit), asked[0].GetLimit())
 
-	_, err = everyPage(func(page *apiv1.PageRequest) ([]int, *apiv1.PageResponse, error) {
+	_, err = collectPages(func(page *apiv1.PageRequest) ([]int, *apiv1.PageResponse, error) {
 		return nil, &apiv1.PageResponse{NextPageToken: "same"}, nil
 	})
 	require.ErrorContains(t, err, "with itself")
 	failure := errors.New("unavailable")
-	_, err = everyPage(func(*apiv1.PageRequest) ([]int, *apiv1.PageResponse, error) { return nil, nil, failure })
+	_, err = collectPages(func(*apiv1.PageRequest) ([]int, *apiv1.PageResponse, error) { return nil, nil, failure })
 	require.ErrorIs(t, err, failure)
 }

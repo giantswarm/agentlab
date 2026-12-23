@@ -67,9 +67,10 @@ const (
 )
 
 // mockLLMURL is the base URL the ModelConfig names: the Service, the
-// Responses API under /v1.
+// Responses API under /v1. The name is fully qualified: an actor's DNS
+// resolves no search domain.
 func mockLLMURL() string {
-	return fmt.Sprintf("http://%s.%s.svc/v1", mockLLMService, platformNamespace)
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local/v1", mockLLMService, platformNamespace)
 }
 
 // mockLLMTurn is one turn of the script: the prompt it answers (a substring

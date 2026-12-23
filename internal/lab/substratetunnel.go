@@ -358,13 +358,13 @@ func (r *substrateTunnelRun) startActor(ctx context.Context, api *ateAPI) error 
 }
 
 // substrateTunnelTemplateFrom is the proof's template: on the runtime's worker
-// pool, with its snapshot storage, one container running
-// substrateTunnelActorScript.
+// pool, one container running substrateTunnelActorScript.
 func substrateTunnelTemplateFrom(rt workspacesActorRuntime) *ateapi.ActorTemplate {
 	return &ateapi.ActorTemplate{
 		Metadata:       &ateapi.ResourceMetadata{Atespace: kagentNamespace, Name: substrateTunnelTemplate},
 		WorkerSelector: rt.workerSelector(),
-		SnapshotConfig: rt.snapshotConfig(),
+		SnapshotConfig: actorSnapshotConfig(),
+		Resources:      actorResources(),
 		Containers: []*ateapi.Container{{
 			Name:    "http1",
 			Image:   workspacesActorImage,

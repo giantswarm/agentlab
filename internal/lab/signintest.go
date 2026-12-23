@@ -20,7 +20,7 @@ import (
 // The sign-in proof (docs/platform.md "The sign-in proof"): an agent that
 // calls a tool of a server the person has not signed in to gets muster's
 // sign-in link as an MCP URL elicitation, its runtime pauses the turn at
-// input-required with the link (kagent's url_elicitation_request), and the
+// auth-required with the link (kagent's url_elicitation_request), and the
 // person's answer resumes the same task: accept once signed in runs the call,
 // decline ends it without the call, and the conversation goes on either way.
 // The server is the OAuth fixture (oauthfixture.go), whose sign-in the proof
@@ -190,7 +190,7 @@ func (p *signInProof) prove(harness string) error {
 		}
 	}
 
-	step("Declined: the turn pauses at input-required on muster's sign-in link; decline ends it without the call, and the conversation goes on")
+	step("Declined: the turn pauses at auth-required on muster's sign-in link; decline ends it without the call, and the conversation goes on")
 	session, paused, err := p.pausedOnSignIn(name)
 	if err != nil {
 		return err
@@ -211,7 +211,7 @@ func (p *signInProof) prove(harness string) error {
 	if err := p.followUp(session); err != nil {
 		return fmt.Errorf("after decline: %w", err)
 	}
-	p.pass("%s — declined: paused at input-required on %s's link (%s), the decline completed the task without the call, the next turn completed", harness, paused.signIn.Server, linkPath(paused.signIn.URL))
+	p.pass("%s — declined: paused at auth-required on %s's link (%s), the decline completed the task without the call, the next turn completed", harness, paused.signIn.Server, linkPath(paused.signIn.URL))
 
 	step("Accepted: the same pause, the sign-in completed as %s, accept runs the call once", p.user.Email)
 	session, paused, err = p.pausedOnSignIn(name)
@@ -256,7 +256,7 @@ func (p *signInProof) prove(harness string) error {
 
 // pausedOnSignIn starts a conversation of agent the way Slack and the
 // portal do (startBoundSession) and asks for the fixture's tool: the turn
-// must pause at input-required on muster's sign-in link.
+// must pause at auth-required on muster's sign-in link.
 func (p *signInProof) pausedOnSignIn(agent string) (*apiv1.Session, *turn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.opts.Timeout)
 	defer cancel()
@@ -268,8 +268,8 @@ func (p *signInProof) pausedOnSignIn(agent string) (*apiv1.Session, *turn, error
 	if err != nil {
 		return nil, nil, err
 	}
-	if !waitsForPerson(t.state()) || t.signIn == nil {
-		return nil, nil, fmt.Errorf("the turn ended %s (%s), not paused on a url_elicitation_request: %s", stateName(t.state()), t.statesString(), excerpt(t.text(), 300))
+	if t.state() != a2a.TaskStateAuthRequired || t.signIn == nil {
+		return nil, nil, fmt.Errorf("the turn ended %s (%s), not paused at auth-required on a url_elicitation_request: %s", stateName(t.state()), t.statesString(), excerpt(t.text(), 300))
 	}
 	if path := linkPath(t.signIn.URL); !strings.HasSuffix(path, oauthProxyStartPath) {
 		return nil, nil, fmt.Errorf("the sign-in link is %s, not muster's %s", path, oauthProxyStartPath)

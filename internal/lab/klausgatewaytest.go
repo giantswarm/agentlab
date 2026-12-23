@@ -177,7 +177,6 @@ const (
 
 // Muster's audit and protocol records the attribution reads.
 const (
-	musterTokenAccepted = "forwarded_id_token_accepted"
 	// musterActorBearerAccepted is muster's audit record of a call that
 	// carried the Session's actor JWT, served as the person the actor is
 	// bound to: kagent lists muster on a Session agent-manager's
@@ -490,7 +489,7 @@ func KlausGatewayTest(cfg *config.Config, email string, opts KlausGatewayTestOpt
 	if err := assertMusterAttribution(user.Email, identity.subject, toolTurnStart); err != nil {
 		return err
 	}
-	note("muster's audit log: %s email=%s or %s for subject %.8s…; tools/call requests under that subject", musterTokenAccepted, user.Email, musterActorBearerAccepted, identity.subject)
+	note("muster's audit log: %s email=%s or %s for subject %.8s…; tools/call requests under that subject", musterTokenAcceptedLog, user.Email, musterActorBearerAccepted, identity.subject)
 
 	step("3b. Deny in a second thread: the tool call never reaches muster and the task ends")
 	denied := &slackThread{user: people.person}
@@ -2252,7 +2251,7 @@ func assertMusterAttribution(email, subject string, since time.Time) error {
 		return accepted > 0 && calls > 0
 	})
 	if accepted == 0 {
-		return fmt.Errorf("muster's log since %s carries no %s record for %s and no %s record for subject %.8s…: the agent's tool calls rode neither the person's forwarded id_token nor an actor bound to the person", since.UTC().Format(time.RFC3339), musterTokenAccepted, email, musterActorBearerAccepted, subject)
+		return fmt.Errorf("muster's log since %s carries no %s record for %s and no %s record for subject %.8s…: the agent's tool calls rode neither the person's forwarded id_token nor an actor bound to the person", since.UTC().Format(time.RFC3339), musterTokenAcceptedLog, email, musterActorBearerAccepted, subject)
 	}
 	if calls == 0 {
 		return fmt.Errorf("muster's log since %s carries %d accepted credential record(s) for %s but no tools/call request under subject %.8s…: %s", since.UTC().Format(time.RFC3339), accepted, email, subject, strings.Join(lines, " | "))
@@ -2284,7 +2283,7 @@ func musterAttribution(logs, email, subject string, since time.Time) (accepted, 
 			continue
 		}
 		switch {
-		case strings.Contains(line, musterTokenAccepted) && strings.Contains(line, `"email":"`+email+`"`):
+		case loggedAcceptedToken(line, email):
 			accepted++
 		case strings.Contains(line, musterActorBearerAccepted):
 			if logged := strings.TrimSuffix(auditField(line, "subject"), "..."); logged != "" && strings.HasPrefix(subject, logged) {

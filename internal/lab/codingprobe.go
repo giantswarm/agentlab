@@ -262,8 +262,8 @@ func (p codingProbe) dnsCanary([]string) (string, error) {
 // origin of the list reached.
 func (p codingProbe) egress(origins []string) (string, error) {
 	outsideRC, outsideMsg := readRC(p["egress-outside"])
-	if outsideRC == "" || outsideRC == "0" || !strings.Contains(outsideMsg, "403") {
-		return "", fmt.Errorf("%s from the sandbox: %q, wanted the egress gate's 403", codingTestOutsideHost, p["egress-outside"])
+	if outsideRC == "" || outsideRC == "0" || !strings.Contains(outsideMsg, "403") && !nameUnresolved(outsideMsg) {
+		return "", fmt.Errorf("%s from the sandbox: %q, wanted the name unresolved or the egress gate's 403", codingTestOutsideHost, p["egress-outside"])
 	}
 	if !slices.Contains(origins, "https://api.github.com") {
 		return fmt.Sprintf("%s denied (%s); no api.github.com origin on the Agent to reach", codingTestOutsideHost, outsideMsg), nil

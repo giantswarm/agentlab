@@ -383,7 +383,7 @@ func (helmReleaseWriter) createAgent(spec agentSpec) (*agentWritten, error) {
 			return nil, fmt.Errorf("agent %s: skill %s names no commit; the chart takes pinned skills only (agent-manager resolves a ref)", spec.Name, skill.Name)
 		}
 	}
-	audience, err := agentManagerMusterResourceIdentifier()
+	audience, err := musterActorAudience()
 	if err != nil {
 		return nil, err
 	}

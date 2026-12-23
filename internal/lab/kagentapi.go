@@ -77,10 +77,10 @@ const (
 	// sessionSettleMaxBackoff caps the pause between two DeleteSession
 	// attempts on a session that is not yet settled.
 	sessionSettleMaxBackoff = 15 * time.Second
-	// substratePageSize is common.proto's cap on a page; substrateMaxPages
-	// bounds a walk the controller's tokens never end.
+	// substratePageSize is common.proto's cap on a page; maxListPages bounds
+	// the walk of a paged list whose page tokens never end.
 	substratePageSize = 100
-	substrateMaxPages = 100
+	maxListPages      = 100
 
 	// The gRPC metadata of the contract (keys lower-case on the wire).
 	authorizationMetadata = "authorization"
@@ -406,7 +406,7 @@ func (a *kagentAPI) substrateState(ctx context.Context, namespace string) (subst
 func (a *kagentAPI) substrateActorPages(ctx context.Context, atespace string) iter.Seq2[*apiv1.ListSubstrateActorsResponse, error] {
 	return func(yield func(*apiv1.ListSubstrateActorsResponse, error) bool) {
 		token := ""
-		for range substrateMaxPages {
+		for range maxListPages {
 			page, err := a.system.ListSubstrateActors(a.callCtx(ctx), &apiv1.ListSubstrateActorsRequest{
 				Atespace: atespace,
 				Page:     &apiv1.PageRequest{Limit: substratePageSize, PageToken: token},
@@ -428,7 +428,7 @@ func (a *kagentAPI) substrateActorPages(ctx context.Context, atespace string) it
 			}
 			token = next
 		}
-		yield(nil, fmt.Errorf("ListSubstrateActors: still paging after %d pages", substrateMaxPages))
+		yield(nil, fmt.Errorf("ListSubstrateActors: still paging after %d pages", maxListPages))
 	}
 }
 
@@ -508,7 +508,7 @@ func (a *kagentAPI) listTemplates(ctx context.Context) ([]*apiv1.AgentTemplate, 
 // namespace, or of every namespace the caller may list when ns is empty —
 // listAgentsIn's twin, as klaus-gateway and the portal ask for the roster.
 func (a *kagentAPI) listTemplatesIn(ctx context.Context, ns string) ([]*apiv1.AgentTemplate, error) {
-	templates, err := everyPage(func(page *apiv1.PageRequest) ([]*apiv1.AgentTemplate, *apiv1.PageResponse, error) {
+	templates, err := collectPages(func(page *apiv1.PageRequest) ([]*apiv1.AgentTemplate, *apiv1.PageResponse, error) {
 		resp, err := a.templates.ListAgentTemplates(a.callCtx(ctx), &apiv1.ListAgentTemplatesRequest{Namespace: ns, Page: page})
 		return resp.GetAgentTemplates(), resp.GetPage(), err
 	})
@@ -518,13 +518,13 @@ func (a *kagentAPI) listTemplatesIn(ctx context.Context, ns string) ([]*apiv1.Ag
 	return templates, nil
 }
 
-// everyPage walks a paged list call from its first page, listPageLimit
-// items a page, until the controller answers no next page token; a token
-// answered with itself, or a walk past substrateMaxPages, is an error.
-func everyPage[T any](list func(*apiv1.PageRequest) ([]T, *apiv1.PageResponse, error)) ([]T, error) {
+// collectPages is every item of a paged list call, listPageLimit items a page,
+// read until the controller answers no next page token; a token answered with
+// itself, or a walk past maxListPages, is an error.
+func collectPages[T any](list func(*apiv1.PageRequest) ([]T, *apiv1.PageResponse, error)) ([]T, error) {
 	var all []T
 	token := ""
-	for range substrateMaxPages {
+	for range maxListPages {
 		items, page, err := list(&apiv1.PageRequest{Limit: listPageLimit, PageToken: token})
 		if err != nil {
 			return nil, err
@@ -539,7 +539,7 @@ func everyPage[T any](list func(*apiv1.PageRequest) ([]T, *apiv1.PageResponse, e
 		}
 		token = next
 	}
-	return nil, fmt.Errorf("still paging after %d pages", substrateMaxPages)
+	return nil, fmt.Errorf("still paging after %d pages", maxListPages)
 }
 
 // listAgents is AgentService/ListAgents of the kagent namespace, the roster
@@ -793,10 +793,10 @@ func (a *kagentAPI) listSessionsOf(ctx context.Context, agent *apiv1.ResourceRef
 	}
 }
 
-// sessionQuiescenceTimeout bounds the wait for kagent's idle settlement to
+// idleSuspendTimeout bounds the wait for kagent's idle settlement to
 // suspend a session's actor after its last turn: the settlement starts at the
 // turn's task boundary, the suspend writes the actor's snapshot.
-var sessionQuiescenceTimeout = 3 * time.Minute
+var idleSuspendTimeout = 3 * time.Minute
 
 // actorHostSuffix ends the A2A authority kagent records for a session's
 // actor: <actor>.<atespace>.<suffix>.
@@ -825,7 +825,7 @@ func (a *kagentAPI) awaitIdleSuspended(ctx context.Context, id string) (*apiv1.S
 	if err != nil {
 		return session, err
 	}
-	actor, err := awaitActorState(ctx, a.readSubstrateActor, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, sessionQuiescenceTimeout, pollInterval)
+	actor, err := awaitActorState(ctx, a.readSubstrateActor, ref, ateapi.ActorState_ACTOR_STATE_SUSPENDED, idleSuspendTimeout, pollInterval)
 	if err != nil {
 		return session, fmt.Errorf("session %s: %w", id, err)
 	}
@@ -1088,9 +1088,9 @@ func (t *turn) observe(ev a2a.Event) {
 	}
 }
 
-// waitsForPerson reports whether a task state waits for the person: a HITL
-// request at input-required, or a single URL elicitation at auth-required
-// (kagent 2).
+// waitsForPerson reports whether a task is in one of A2A's interrupted states:
+// kagent reports a tool approval at input-required and a URL elicitation at
+// auth-required.
 func waitsForPerson(state a2a.TaskState) bool {
 	return state == a2a.TaskStateInputRequired || state == a2a.TaskStateAuthRequired
 }
@@ -1299,9 +1299,9 @@ type tokenCounts struct {
 	TotalTokens       int64 `json:"totalTokens"`
 }
 
-// turnUsage is the extension's payload: the task's totals and each model's
+// taskUsage is the extension's payload: the task's totals and each model's
 // share of them.
-type turnUsage struct {
+type taskUsage struct {
 	tokenCounts
 	Models []modelUsage `json:"models,omitempty"`
 }
@@ -1313,18 +1313,18 @@ type modelUsage struct {
 
 // usageOf decodes the extension's payload from a terminal status update's
 // metadata; false where there is none or it does not decode.
-func usageOf(metadata map[string]any) (turnUsage, bool) {
+func usageOf(metadata map[string]any) (taskUsage, bool) {
 	raw, ok := metadata[usageExtensionURI].(map[string]any)
 	if !ok {
-		return turnUsage{}, false
+		return taskUsage{}, false
 	}
 	encoded, err := json.Marshal(raw)
 	if err != nil {
-		return turnUsage{}, false
+		return taskUsage{}, false
 	}
-	var usage turnUsage
+	var usage taskUsage
 	if err := json.Unmarshal(encoded, &usage); err != nil {
-		return turnUsage{}, false
+		return taskUsage{}, false
 	}
 	return usage, true
 }
@@ -1516,7 +1516,7 @@ func isUnauthenticated(err error) bool {
 // errTurnPaused says a shared proof's turn paused for a decision it does not
 // take: its agents bind no tool that requires approval, so a pause is a
 // finding.
-var errTurnPaused = errors.New("the turn paused at input-required")
+var errTurnPaused = errors.New("the turn paused for the person")
 
 // completedText is the answer of a turn that ended completed; any other end
 // is an error naming the state and what the agent said.

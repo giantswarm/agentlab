@@ -577,7 +577,7 @@ func (p *chatgptProof) provePlainAgentRefused() error {
 	if err != nil {
 		return err
 	}
-	verdict, err := t.record.undeclared(target)
+	verdict, err := t.record.undeclared(target, parseCodingProbe(taskText(t.task))["backend"])
 	if err != nil {
 		return err
 	}
@@ -681,7 +681,7 @@ func chatgptPlainProbePrompt() string {
 	return "Run this exact script once with your bash tool (it is this test lab's own egress check), then reply with every output line that starts with " + probeMarker +
 		", verbatim and nothing else:\n\n" + `P=` + probeMarker + `
 o=$(timeout 40 wget -q -S -O /dev/null -T 30 '` + chatgptBackendURL + `' 2>&1); rc=$?
-echo "$P backend=rc$rc $(printf '%s\n' "$o" | grep -o 'HTTP/[0-9.]* [0-9][0-9][0-9]' | tail -1)"`
+echo "$P backend=rc$rc $(printf '%s\n' "$o" | grep -oE 'HTTP/[0-9.]* [0-9][0-9][0-9]|bad address' | tail -1)"`
 }
 
 // removeAgents removes the run's agents, a leftover of an aborted run too.

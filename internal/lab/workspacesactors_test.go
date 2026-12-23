@@ -18,9 +18,11 @@ import (
 
 // TestWorkspacesActorTemplateFrom: the proof's template runs on the
 // Harness's worker pool, selected by kagent's pool name and namespace labels,
-// with its snapshot storage, and declares the two existing volumes, the mirrors mounted read-only.
+// with the limits Substrate requires and no storage location of its own (a
+// preview field), and declares the two existing volumes, the mirrors mounted
+// read-only.
 func TestWorkspacesActorTemplateFrom(t *testing.T) {
-	got := workspacesActorTemplateFrom(workspacesActorRuntime{harness: "kagent/kagent", workerPool: "kagent-default", snapshotLocation: "s3://snapshots/proof"})
+	got := workspacesActorTemplateFrom(workspacesActorRuntime{harness: "kagent/kagent", workerPool: "kagent-default"})
 	if got.GetMetadata().GetName() != workspacesActorTemplate || got.GetMetadata().GetAtespace() != kagentNamespace {
 		t.Errorf("metadata = %v", got.GetMetadata())
 	}
@@ -28,8 +30,11 @@ func TestWorkspacesActorTemplateFrom(t *testing.T) {
 	if !maps.Equal(got.GetWorkerSelector().GetMatchLabels(), wantSelector) {
 		t.Errorf("worker selector = %v, want %v", got.GetWorkerSelector().GetMatchLabels(), wantSelector)
 	}
-	if got.GetSnapshotConfig().GetStorageLocation() != "s3://snapshots/proof" || got.GetSnapshotConfig().GetPreferredFidelity() != ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY {
+	if got.GetSnapshotConfig().GetStorageLocation() != "" || got.GetSnapshotConfig().GetPreferredFidelity() != ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY {
 		t.Errorf("snapshot config = %v", got.GetSnapshotConfig())
+	}
+	if limits := got.GetResources().GetLimits(); limits.GetCpuMillicores() <= 0 || limits.GetMemoryBytes() <= 0 {
+		t.Errorf("limits = %v, want CPU and memory", limits)
 	}
 	if len(got.GetContainers()) != 1 || got.GetContainers()[0].GetImage() != workspacesActorImage {
 		t.Fatalf("containers = %v, want one on %s", got.GetContainers(), workspacesActorImage)

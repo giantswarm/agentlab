@@ -316,7 +316,7 @@ func (r *substrateStepRun) seed(email string) error {
 		return fmt.Errorf("turn 3: the agent did not answer the codeword %s of turn 1 before the step: %s", r.codeword, excerpt(reply, 200))
 	}
 
-	quiesced, err := r.api.awaitIdleSuspended(ctx, r.session)
+	suspended, err := r.api.awaitIdleSuspended(ctx, r.session)
 	if err != nil {
 		return err
 	}
@@ -329,7 +329,7 @@ func (r *substrateStepRun) seed(email string) error {
 		return err
 	}
 	r.pass("on %s: three turns (codeword %s, %s holding %q on the durable volume, the codeword answered back), Session %s %s with its actor suspended by kagent's idle settlement, the template's %s",
-		r.before.version, r.codeword, substrateStepFile, r.marker, r.session, sessionState(quiesced), t.golden)
+		r.before.version, r.codeword, substrateStepFile, r.marker, r.session, sessionState(suspended), t.golden)
 	return nil
 }
 
@@ -601,7 +601,7 @@ func agentAteActors(ctx context.Context, api *ateAPI, agent string) ([]*ateapi.A
 	prefix := actorTemplatePrefix(agent)
 	var actors []*ateapi.Actor
 	token := ""
-	for range substrateMaxPages {
+	for range maxListPages {
 		resp, err := api.ListActors(ctx, &ateapi.ListActorsRequest{Atespace: kagentNamespace, Options: &ateapi.ListOptions{PageToken: token}})
 		if err != nil {
 			return actors, fmt.Errorf("ListActors: %w", err)
@@ -615,7 +615,7 @@ func agentAteActors(ctx context.Context, api *ateAPI, agent string) ([]*ateapi.A
 			return actors, nil
 		}
 	}
-	return actors, fmt.Errorf("ListActors: still paging after %d pages", substrateMaxPages)
+	return actors, fmt.Errorf("ListActors: still paging after %d pages", maxListPages)
 }
 
 // agentAteTemplates is every ActorTemplate in ate-api of the agent, all
@@ -630,7 +630,7 @@ func agentAteTemplates(ctx context.Context, api *ateAPI, agent string) ([]*ateap
 func ateTemplates(ctx context.Context, api *ateAPI, keep func(name string) bool) ([]*ateapi.ActorTemplate, error) {
 	var templates []*ateapi.ActorTemplate
 	token := ""
-	for range substrateMaxPages {
+	for range maxListPages {
 		resp, err := api.ListActorTemplates(ctx, &ateapi.ListActorTemplatesRequest{Atespace: kagentNamespace, Options: &ateapi.ListOptions{PageToken: token}})
 		if err != nil {
 			return templates, fmt.Errorf("ListActorTemplates: %w", err)
@@ -644,7 +644,7 @@ func ateTemplates(ctx context.Context, api *ateAPI, keep func(name string) bool)
 			return templates, nil
 		}
 	}
-	return templates, fmt.Errorf("ListActorTemplates: still paging after %d pages", substrateMaxPages)
+	return templates, fmt.Errorf("ListActorTemplates: still paging after %d pages", maxListPages)
 }
 
 // substrateStepCleanup removes the proof's agent through kagent, then

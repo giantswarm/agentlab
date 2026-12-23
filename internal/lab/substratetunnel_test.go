@@ -60,12 +60,15 @@ func TestSubstrateTunnelActorScript(t *testing.T) {
 }
 
 func TestSubstrateTunnelTemplateFrom(t *testing.T) {
-	tmpl := substrateTunnelTemplateFrom(workspacesActorRuntime{workerPool: "pool", snapshotLocation: "loc"})
+	tmpl := substrateTunnelTemplateFrom(workspacesActorRuntime{workerPool: "pool"})
 	if got := tmpl.GetWorkerSelector().GetMatchLabels()[workspacesKagentWorkerPoolNameLabel]; got != "pool" {
 		t.Errorf("worker selector = %q, want pool", got)
 	}
-	if got := tmpl.GetSnapshotConfig().GetStorageLocation(); got != "loc" {
-		t.Errorf("snapshot location = %q, want loc", got)
+	if got := tmpl.GetSnapshotConfig().GetStorageLocation(); got != "" {
+		t.Errorf("snapshot location = %q, want ate-api-server's own", got)
+	}
+	if limits := tmpl.GetResources().GetLimits(); limits.GetCpuMillicores() <= 0 || limits.GetMemoryBytes() <= 0 {
+		t.Errorf("limits = %v, want CPU and memory", limits)
 	}
 	c := tmpl.GetContainers()
 	if len(c) != 1 || c[0].GetImage() != workspacesActorImage || !strings.Contains(c[0].GetImage(), "@sha256:") {
