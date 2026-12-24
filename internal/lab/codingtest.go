@@ -1000,7 +1000,7 @@ type codingTurn struct {
 	reply string
 	probe codingProbe
 	tools []harnessToolResult
-	// finalMeta is the metadata of the update that ended the turn's task.
+	// finalMeta is the metadata the task ended with.
 	finalMeta map[string]any
 }
 
