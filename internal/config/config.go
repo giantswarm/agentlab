@@ -875,9 +875,9 @@ type Workspaces struct {
 	GitHub WorkspaceGitHub `yaml:"github,omitempty"`
 	// GitLab is the GitLab behind the provider instance gitlab.
 	GitLab WorkspaceGitLab `yaml:"gitlab,omitempty"`
-	// SessionsCleanupAfter is how long a Session's directory outlives its
-	// last turn, a Go duration the workspace-manager takes as its
-	// sessions.cleanupAfter; empty keeps the chart's 30 days. A short window
+	// SessionsCleanupAfter is how long the directory of a Session kagent does
+	// not know stays, from the sync that first found it, a Go duration the
+	// workspace-manager takes as its sessions.cleanupAfter; empty keeps the chart's 30 days. A short window
 	// is a proof's: `workspaces-test --part sessions` waits it out once.
 	SessionsCleanupAfter string `yaml:"sessionsCleanupAfter,omitempty"`
 	// SyncRefreshAfter is the refresh threshold, a Go duration the
