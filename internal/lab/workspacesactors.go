@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/wait"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
 )
 
 // The actor-level half of the workspaces proof: Substrate mounts a directory
@@ -25,8 +25,7 @@ import (
 // at the working directory, the mirrors read-only beside it — and each actor
 // supplies both from the claim's one PersistentVolume, at its own session
 // directory and at the mirrors. An actor talks back through the volume: a
-// report of what it sees, then a heartbeat whose boot id and count tell a
-// resume from a reboot.
+// report of what it sees.
 
 const (
 	// workspacesActorTemplate is the proof's ActorTemplate in the atespace.
@@ -44,9 +43,8 @@ const (
 	// workspacesActorRefused names the actor the bad references are tried on.
 	workspacesActorRefused = workspacesActorPrefix + "refused"
 	// workspacesActorReport is the actor's report in its session directory,
-	// written once at boot; workspacesActorBeat its heartbeat after.
+	// written once at boot.
 	workspacesActorReport = "actor-report"
-	workspacesActorBeat   = "actor-beat"
 )
 
 // workspacesActorSessions are the sessions an actor runs for: the ones the
@@ -60,8 +58,7 @@ var workspacesActorSessions = []string{"a", "b"}
 // is the skip; references with an unknown driver or a missing handle refused
 // at create; two actors on the claim's volume at their own session
 // directories, each seeing only its own session read-write and the mirrors
-// read-only; a pause and resume keeping the process and the content; both
-// deleted, the volume and its files left. False is the skip.
+// read-only; both deleted, the volume and its files left. False is the skip.
 func proveWorkspacesActorMount(ctx context.Context, driver string, timeout time.Duration) (bool, error) {
 	version, verr := helmReleaseVersion(substrateNamespace, substrateRelease)
 	if verr != nil || version == "" {
@@ -101,7 +98,7 @@ func proveWorkspacesActorMount(ctx context.Context, driver string, timeout time.
 	if err := waitActorTemplateGolden(ctx, api, timeout); err != nil {
 		return false, err
 	}
-	note("ActorTemplate %s/%s with the existing volumes %s (read-write at %s) and %s (read-only at %s), golden snapshot built; on the worker pool %s with the snapshot storage %s of the Harness %s", kagentNamespace, workspacesActorTemplate, workspacesActorSessionVolume, workspacesTestMountPath, workspacesActorMirrorsVolume, workspacesActorMirrorsPath, rt.workerPool, rt.snapshotLocation, rt.harness)
+	note("ActorTemplate %s/%s with the existing volumes %s (read-write at %s) and %s (read-only at %s), golden snapshot built; on the worker pool %s of the Harness %s", kagentNamespace, workspacesActorTemplate, workspacesActorSessionVolume, workspacesTestMountPath, workspacesActorMirrorsVolume, workspacesActorMirrorsPath, rt.workerPool, rt.harness)
 
 	pv, err := workspacesClaimVolume(ctx, driver)
 	if err != nil {
@@ -124,10 +121,6 @@ func proveWorkspacesActorMount(ctx context.Context, driver string, timeout time.
 		return false, fmt.Errorf("the actors' reports: %w\n%s", err, out)
 	}
 	note("%s", indent(strings.TrimSpace(out), "  "))
-
-	if err := proveWorkspacesActorPauseResume(ctx, api, "a", timeout); err != nil {
-		return false, err
-	}
 
 	for _, s := range workspacesActorSessions {
 		if err := deleteWorkspacesActor(ctx, api, workspacesActorPrefix+s, timeout); err != nil {
@@ -192,19 +185,18 @@ func existingVolumesUnsupported(err error) (string, bool) {
 // and snapshot storage of the platform's Harness, the way kagent places an
 // Agent's actors.
 type workspacesActorRuntime struct {
-	harness, workerPool, snapshotLocation string
+	harness, workerPool string
 }
 
-// workspacesKagentWorkerPoolLabel is the label kagent selects a Harness's
-// workers by: the WorkerPool's name.
-const workspacesKagentWorkerPoolLabel = "kagent.dev/worker-pool"
-
-// workspacesSandboxConfig is the gVisor SandboxConfig the substrate chart
-// ships and kagent's actors run in.
-const workspacesSandboxConfig = "gvisor-default"
+// The labels kagent selects a Harness's workers by: its WorkerPool's name
+// and namespace, which kagent's chart puts on the pool's workers.
+const (
+	workspacesKagentWorkerPoolNameLabel      = "kagent.dev/worker-pool-name"
+	workspacesKagentWorkerPoolNamespaceLabel = "kagent.dev/worker-pool-namespace"
+)
 
 // readWorkspacesActorRuntime reads the platform Harness's Substrate
-// placement: spec.substrate.workerPoolRef.name and snapshotPolicy.location.
+// placement: spec.substrate.workerPoolRef.name.
 func readWorkspacesActorRuntime(ctx context.Context) (workspacesActorRuntime, error) {
 	rt := workspacesActorRuntime{harness: kagentNamespace + "/" + platformHarness}
 	gvr, err := gvrFor(harnessResource)
@@ -216,29 +208,43 @@ func readWorkspacesActorRuntime(ctx context.Context) (workspacesActorRuntime, er
 		return rt, fmt.Errorf("reading the Harness %s: %w", rt.harness, err)
 	}
 	rt.workerPool, _, _ = unstructured.NestedString(harness.Object, "spec", "substrate", "workerPoolRef", "name")
-	rt.snapshotLocation, _, _ = unstructured.NestedString(harness.Object, "spec", "substrate", "snapshotPolicy", "location")
-	if rt.workerPool == "" || rt.snapshotLocation == "" {
-		return rt, fmt.Errorf("the Harness %s names no Substrate worker pool or snapshot location (spec.substrate)", rt.harness)
+	if rt.workerPool == "" {
+		return rt, fmt.Errorf("the Harness %s names no Substrate worker pool (spec.substrate.workerPoolRef)", rt.harness)
 	}
 	return rt, nil
 }
 
+// workerSelector selects the workers of the runtime's pool the way kagent
+// places an Agent's actors.
+func (rt workspacesActorRuntime) workerSelector() *ateapi.Selector {
+	return &ateapi.Selector{MatchLabels: map[string]string{
+		workspacesKagentWorkerPoolNameLabel:      rt.workerPool,
+		workspacesKagentWorkerPoolNamespaceLabel: kagentNamespace,
+	}}
+}
+
+// actorSnapshotConfig keeps the snapshots at ate-api-server's own snapshot
+// location, at MEMORY: a VOLUMES snapshot is of durable-dir volumes, which the
+// proofs' actors have none of.
+func actorSnapshotConfig() *ateapi.SnapshotConfig {
+	return &ateapi.SnapshotConfig{PreferredFidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY}
+}
+
+// actorResources are the limits of the proofs' actors, which run a shell
+// script; Substrate requires both.
+func actorResources() *ateapi.ResourceRequirements {
+	return &ateapi.ResourceRequirements{Limits: &ateapi.Resources{CpuMillicores: 500, MemoryBytes: 256 << 20}}
+}
+
 // workspacesActorTemplateFrom is the proof's template: on the runtime's
-// worker pool, in the chart's gVisor sandbox, with its snapshot storage, one
-// container on the lab's alpine (by digest) running workspacesActorScript, and the two
-// existing volumes.
+// worker pool (the Harness's, in the kagent namespace), one container on the lab's alpine (by digest) running
+// workspacesActorScript, and the two existing volumes.
 func workspacesActorTemplateFrom(rt workspacesActorRuntime) *ateapi.ActorTemplate {
 	return &ateapi.ActorTemplate{
 		Metadata:       &ateapi.ResourceMetadata{Atespace: kagentNamespace, Name: workspacesActorTemplate},
-		WorkerSelector: &ateapi.Selector{MatchLabels: map[string]string{workspacesKagentWorkerPoolLabel: rt.workerPool}},
-		SandboxConfig:  &ateapi.SandboxConfig{SandboxClass: ateapi.SandboxClass_SANDBOX_CLASS_GVISOR, ConfigName: workspacesSandboxConfig},
-		// FULL on both: a DATA snapshot is of durable-dir volumes, which the
-		// proof's actors have none of — their state is on the existing volume.
-		SnapshotConfig: &ateapi.SnapshotConfig{
-			StorageLocation: rt.snapshotLocation,
-			OnPause:         ateapi.SnapshotContentScope_SNAPSHOT_CONTENT_SCOPE_FULL,
-			OnCommit:        ateapi.SnapshotContentScope_SNAPSHOT_CONTENT_SCOPE_FULL,
-		},
+		WorkerSelector: rt.workerSelector(),
+		SnapshotConfig: actorSnapshotConfig(),
+		Resources:      actorResources(),
 		Containers: []*ateapi.Container{{
 			Name:    "session",
 			Image:   workspacesActorImage,
@@ -267,9 +273,8 @@ func workspacesActorVolumes(v workspaceVolume, session string) []*ateapi.Existin
 
 // workspacesActorScript is an actor's work: what it sees of its session and
 // of the mirrors, a write into the mirrors refused, a file of its own, all in
-// a report renamed into place at the end; then a heartbeat every second with
-// its boot id, its count and what it reads, which a resume continues and a
-// reboot restarts. The session's name is its directory's marker. The
+// a report renamed into place at the end; then it idles until deleted. The
+// session's name is its directory's marker. The
 // template's golden actor runs it too, without either volume or its mounts
 // (Substrate supplies an existing volume only to an actor that names it): it
 // idles, since a golden actor whose container exits crashes the template.
@@ -288,14 +293,7 @@ say "sees on /workspace: $(ls /workspace | grep -v '^` + workspacesActorReport +
 if touch /mirrors/actor-$s 2>/tmp/err; then say "FAIL: the mirrors mount took a write"; else say "mirrors read-only: $(cat /tmp/err)"; fi
 echo "actor $s" > /workspace/actor.txt && say "wrote actor.txt into its session directory" || say "FAIL: no write into its session directory"
 mv "$r" /workspace/` + workspacesActorReport + `
-boot=$(cat /proc/sys/kernel/random/uuid)
-n=0
-while :; do
-  n=$((n+1))
-  echo "boot $boot beat $n: $(cat /workspace/actor.txt), mirrors $(cat /mirrors/` + workspacesTestRepo + `/HEAD)" > /workspace/` + workspacesActorBeat + `.tmp
-  mv /workspace/` + workspacesActorBeat + `.tmp /workspace/` + workspacesActorBeat + `
-  sleep 1
-done
+while :; do sleep 1; done
 `
 
 // workspacesActorReportsScript waits for both actors' reports on the whole
@@ -408,71 +406,10 @@ func waitWorkspacesActorState(ctx context.Context, api *ateAPI, name string, wan
 	return nil
 }
 
-// proveWorkspacesActorPauseResume pauses the session's actor and resumes
-// it: its heartbeat carries on with the same boot id past the count before
-// the pause, still reading its own file and the mirrors.
-func proveWorkspacesActorPauseResume(ctx context.Context, api *ateAPI, session string, timeout time.Duration) error {
-	name := workspacesActorPrefix + session
-	beat := workspacesTestSessions + "/" + session + "/" + workspacesActorBeat
-	before, err := runPod(ctx, workspacesTestNamespace, workspacesTestPod("beat-before", "cat /workspace/"+beat, []corev1.VolumeMount{{Name: workspacesTestVolume, MountPath: workspacesTestMountPath, ReadOnly: true}}, true), timeout)
-	if err != nil {
-		return fmt.Errorf("reading %s before the pause: %w\n%s", name, err, before)
-	}
-	boot, count, err := parseWorkspacesBeat(before)
-	if err != nil {
-		return err
-	}
-	if _, err := api.PauseActor(ctx, &ateapi.PauseActorRequest{Actor: &ateapi.ObjectRef{Atespace: kagentNamespace, Name: name}}); err != nil {
-		return fmt.Errorf("PauseActor %s: %w", name, err)
-	}
-	if err := waitWorkspacesActorState(ctx, api, name, ateapi.ActorState_ACTOR_STATE_PAUSED, timeout); err != nil {
-		return err
-	}
-	if err := resumeWorkspacesActor(ctx, api, name, timeout); err != nil {
-		return err
-	}
-	script := workspacesBeatAfterScript(beat, boot, count, timeout)
-	after, err := runPod(ctx, workspacesTestNamespace, workspacesTestPod("beat-after", script, []corev1.VolumeMount{{Name: workspacesTestVolume, MountPath: workspacesTestMountPath, ReadOnly: true}}, true), timeout+time.Minute)
-	if err != nil {
-		return fmt.Errorf("actor %s after the resume: %w\n%s", name, err, after)
-	}
-	note("actor %s paused and resumed: before %q, after %q — the same boot, its file and the mirrors still read", name, strings.TrimSpace(before), strings.TrimSpace(after))
-	return nil
-}
-
-// workspacesBeatAfterScript waits for the heartbeat at beat to go past
-// count with the same boot id, and fails on another boot id: a reboot.
-func workspacesBeatAfterScript(beat, boot string, count int, timeout time.Duration) string {
-	return fmt.Sprintf(`i=0; while :; do
-  l=$(cat /workspace/%[1]s)
-  set -- $l
-  if [ "$2" = %[2]q ] && [ "${4%%:}" -gt %[3]d ]; then echo "$l"; exit 0; fi
-  [ "$2" != %[2]q ] && { echo "rebooted, not resumed: $l"; exit 1; }
-  i=$((i+1)); [ $i -gt %[4]d ] && { echo "no beat past %[3]d in %[4]ds: $l"; exit 1; }
-  sleep 1
-done`, beat, boot, count, int(timeout.Seconds()))
-}
-
-// parseWorkspacesBeat reads "boot <id> beat <n>: …".
-func parseWorkspacesBeat(line string) (string, int, error) {
-	var boot string
-	var n int
-	if _, err := fmt.Sscanf(strings.TrimSpace(line), "boot %s beat %d:", &boot, &n); err != nil {
-		return "", 0, fmt.Errorf("the actor's heartbeat %q: %w", strings.TrimSpace(line), err)
-	}
-	return boot, n, nil
-}
-
-// deleteWorkspacesActor suspends an actor (a running one is not deletable;
-// the suspend unmounts its volumes), deletes it and waits for it to go.
+// deleteWorkspacesActor deletes an actor (Substrate terminates a running
+// one's workload and detaches its volumes first) and waits for it to go.
 func deleteWorkspacesActor(ctx context.Context, api *ateAPI, name string, timeout time.Duration) error {
 	ref := &ateapi.ObjectRef{Atespace: kagentNamespace, Name: name}
-	if _, err := api.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref}); err != nil {
-		return fmt.Errorf("SuspendActor %s: %w", name, err)
-	}
-	if err := waitWorkspacesActorState(ctx, api, name, ateapi.ActorState_ACTOR_STATE_SUSPENDED, timeout); err != nil {
-		return err
-	}
 	if _, err := api.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref}); err != nil {
 		return fmt.Errorf("DeleteActor %s: %w", name, err)
 	}
@@ -496,8 +433,6 @@ func removeWorkspacesActors(ctx context.Context, api *ateAPI, timeout time.Durat
 		if _, err := api.GetActor(ctx, &ateapi.GetActorRequest{Actor: ref}); status.Code(err) == codes.NotFound {
 			continue
 		}
-		_, _ = api.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref})
-		_ = waitWorkspacesActorState(ctx, api, name, ateapi.ActorState_ACTOR_STATE_SUSPENDED, timeout)
 		_, _ = api.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref})
 		_ = waitWorkspacesActorGone(ctx, api, name, timeout)
 	}

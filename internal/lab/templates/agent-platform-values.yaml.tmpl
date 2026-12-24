@@ -454,6 +454,11 @@ mcp-kubernetes:
   # singleton mcp-kubernetes, and their mcp-kubernetes chart refuses the key.
   mcpServer:
     managementCluster: {{ .ClusterName }}
+    # muster calls the server on its public endpoint, so it discovers the
+    # resource and the authorization server from the server's own metadata,
+    # the sign-in carries that https resource, and the person's grant reaches
+    # their agents' Sessions too. A chart without mcpServer.url ignores it.
+    url: {{ .GatewayURL "mcp-kubernetes" }}/mcp
 {{- end }}
   # The chart's own Cilium policy defaults on and the meta chart does not
   # derive it from the cluster shape; no Cilium in kind.
@@ -757,10 +762,15 @@ substrate:
   # router's budget (ateletImageCacheArgs, substrate.go; docs/platform.md
   # "Platform gotchas"). platform-test asserts the flags on the DaemonSet.
   # The egress gateway terminates the actors' TLS and dials the upstream
-  # itself, with its image's public roots: the lab CA, which signs the models
-  # Gateway's certificate, is added to them, so an agent's turn on a served
-  # model answers (serving-test) instead of a 503 UnknownIssuer.
+  # itself, so an agent's turn on a served model answers (serving-test)
+  # instead of a 503 UnknownIssuer only when the gateway trusts the lab CA,
+  # which signs the models Gateway's certificate. Substrate 2.0 trusts the
+  # ConfigMap agentlab applies (upstreamCABundle: the host's public roots and
+  # the lab CA, in place of the image's roots); Substrate 1.x adds the CA to
+  # its public roots (upstreamTrust). Each line ignores the other's key.
   atenetEgress:
+    upstreamCABundle:
+      configMap: egress-upstream-ca-bundle
     upstreamTrust:
       caBundle: |
 {{ .LabCA | indent 8 }}
@@ -1770,11 +1780,10 @@ workspace-manager:
   oauth:
     baseURL: {{ .WorkspaceManagerBaseURL }}
 {{- with .Platform.Workspaces.SessionsCleanupAfter }}
-  # How long a Session's directory outlives its last turn
-  # (platform.workspaces.sessionsCleanupAfter). Unset, the chart's 30
-  # days.
+  # How long the directory of a Session kagent does not know stays
+  # (platform.workspaces.sessionsCleanupAfter). Unset, the chart's default.
   sessions:
-    cleanupAfter: {{ . }}
+    unknownTtl: {{ . }}
 {{- end }}
 {{- with .Platform.Workspaces.SyncRefreshAfter }}
   # The refresh threshold (platform.workspaces.syncRefreshAfter): a Session

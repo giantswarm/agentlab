@@ -1266,6 +1266,28 @@ func podsCmd() *cobra.Command {
 	return cmd
 }
 
+// checkTurnTarget refuses a turn command that names no single target: the
+// roster (--list), a new Session of an Agent (--template, optionally
+// --namespace and --harness) or a kept Session (--session, which already
+// names its Agent), each but the roster with one prompt.
+func checkTurnTarget(list bool, namespace, template, harness, session string, prompts int) error {
+	switch {
+	case namespace != "" && (list || session != ""):
+		return fmt.Errorf("--namespace picks the Agent a new Session is created of: it goes with --template, not with --list or --session")
+	case list && (template != "" || session != "" || prompts == 1):
+		return fmt.Errorf("--list takes no template, no session and no prompt")
+	case session != "" && (template != "" || harness != ""):
+		return fmt.Errorf("--session continues a Session of its own Agent: it takes no --template and no --harness")
+	case list:
+		return nil
+	case session == "" && (template == "" || prompts != 1):
+		return fmt.Errorf("give --list, --template <name> and one prompt, --session <id> and one prompt, or --session <id> --delete")
+	case prompts != 1:
+		return fmt.Errorf("--session <id> needs one prompt (or --delete)")
+	}
+	return nil
+}
+
 // turnCmd is `agentlab turn`: one conversation with an agent as a lab user
 // through the edge, or the roster that user sees.
 func turnCmd() *cobra.Command {
@@ -1273,7 +1295,7 @@ func turnCmd() *cobra.Command {
 	var shareTTL time.Duration
 	var list, keep, suspend, del bool
 	cmd := &cobra.Command{
-		Use:   "turn (--list | --template <name> [--namespace <ns>] <prompt> | --session <id> --delete)",
+		Use:   "turn (--list | --template <name> [--namespace <ns>] <prompt> | --session <id> <prompt> | --session <id> --suspend | --session <id> --delete)",
 		Short: "One turn with an agent as a lab user through the edge, the roster that user sees in every namespace (--list), or the delete of a kept Session (--delete)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1296,14 +1318,14 @@ func turnCmd() *cobra.Command {
 				}
 				return lab.DeleteSession(cfg, user, session)
 			}
-			if namespace != "" && (list || session != "") {
-				return fmt.Errorf("--namespace picks the Agent a new Session is created of: it goes with --template, not with --list or --session")
+			if suspend && session != "" && len(args) == 0 {
+				if list || namespace != "" || template != "" || harness != "" || keep || shareWith != "" || shareTTL != 0 || decide != "" || reason != "" || events != "" {
+					return fmt.Errorf("--suspend without a prompt takes only --session and --user")
+				}
+				return lab.ObserveSuspension(cmd.Context(), cfg, user, session)
 			}
-			switch {
-			case list && (template != "" || len(args) == 1):
-				return fmt.Errorf("--list takes no template and no prompt")
-			case !list && (template == "" || len(args) != 1):
-				return fmt.Errorf("give --list, --template <name> and one prompt, or --session <id> --delete")
+			if err := checkTurnTarget(list, namespace, template, harness, session, len(args)); err != nil {
+				return err
 			}
 			prompt := ""
 			if len(args) == 1 {
@@ -1333,7 +1355,7 @@ func turnCmd() *cobra.Command {
 	_ = cmd.Flags().MarkDeprecated("instance", "use --session")
 	cmd.Flags().BoolVar(&keep, "keep", false, "leave the Session in place after the turn, for a later --session turn")
 	cmd.Flags().BoolVar(&del, "delete", false, "with --session: delete that Session (one kept by --keep) as the --user, its creator, instead of a turn")
-	cmd.Flags().BoolVar(&suspend, "suspend", false, "with --session: suspend the session to the snapshot store before the turn, so the turn restores it")
+	cmd.Flags().BoolVar(&suspend, "suspend", false, "with --session: report the actor once kagent's inventory shows SUSPENDED; with a prompt, then run a turn to restore it")
 	cmd.Flags().StringVar(&decide, "decide", "", "answer every tool approval the turn pauses for: approve or reject (default: print the paused state and stop)")
 	cmd.Flags().StringVar(&shareWith, "share-with", "", "with --session: the --user shares the session read-write with this lab user, the turn runs as that user with the share token, and the share is revoked afterwards")
 	cmd.Flags().DurationVar(&shareTTL, "share-ttl", 0, "with --share-with: how long the share's token grants access (default: until it is revoked)")
@@ -1759,7 +1781,7 @@ func configureCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&workspaces, "workspaces", false, "workspace storage: a read-write-many StorageClass that serves git — an in-cluster NFS server, the NFS CSI driver behind an mTLS proxy only Agent Substrate's API server may reach, and the StorageClass "+lab.WorkspacesStorageClass+"; with --agents=false the storage and the workspace-manager run without Agent Substrate, the shape a later --agents switches on in place; --workspaces=false turns it off")
 	cmd.Flags().BoolVar(&coding, "coding", false, "coding agents: the chart's kagent.harnesses renders the coding Harnesses (claude, Claude Code run headless, unless --coding-harnesses names others), which `agentlab coding-test` proves (needs agents); --coding=false turns it off")
 	cmd.Flags().BoolVar(&organizations, "organizations", false, "Agent Platform organizations (on by default): the chart's agentPlatformOrganizations.enabled installs agent-platform-operator and the organizations' roles and admission policies, `up` keeps one default organization, and the people of `agentlab organizations-test` are added (alice and bob, one per organization); needs agents and agent-platform "+config.OrganizationsChartFloor.String()+" or newer; --organizations=false turns it off")
-	cmd.Flags().BoolVar(&chatgptSubscription, "chatgpt-subscription", false, "a person's own ChatGPT subscription as a codex model: the ModelConfig "+config.ChatGPTSubscriptionModelConfig+" (chatgptOAuth, no apiKeySecret), beside which the chart wires muster's provider App chatgpt (OpenAI's device-code sign-in) and kagent's provider chatgpt, muster's token encryption on, which `agentlab chatgpt-test` proves (needs the codex coding Harness and --workspaces); --chatgpt-subscription=false turns it off")
+	cmd.Flags().BoolVar(&chatgptSubscription, "chatgpt-subscription", false, "a person's own ChatGPT subscription as a codex model: the ModelConfig "+config.ChatGPTSubscriptionModelConfig+" (a keyless OpenAI model on the ChatGPT Codex backend), beside which the chart wires muster's provider App chatgpt (OpenAI's device-code sign-in) and kagent's provider chatgpt, muster's token encryption on, which `agentlab chatgpt-test` proves (needs the codex coding Harness and --workspaces); --chatgpt-subscription=false turns it off")
 	cmd.Flags().StringVar(&chatgptSubscriptionModel, "chatgpt-subscription-model", "", "the ChatGPT Codex backend's model of --chatgpt-subscription (default "+config.DefaultChatGPTSubscriptionModel+"); \"\" returns to the default")
 	cmd.Flags().StringSliceVar(&codingHarnesses, "coding-harnesses", nil, fmt.Sprintf("the coding Harnesses rendered with --coding, by runtime (%s; each named after its runtime; default claude alone); codex needs a kagent line whose chart takes runtime codex, omp one whose chart takes runtime byo and an image from --coding-images; \"\" returns to claude alone", strings.Join(config.CodingRuntimes, ", ")))
 	cmd.Flags().BoolVar(&codexHostModel, "codex-host-model", false, fmt.Sprintf("add the extraModels entry %s for the codex Harness: the first of %s the host's Ollama has, on its Responses API (coding-test --harness codex --model-config %s); each needs more memory than a lab proof's host model gets, so configure adds none without this flag", lab.CodexHostModelName, lab.CodexHostModelIDs(), lab.CodexHostModelName))
@@ -1768,7 +1790,7 @@ func configureCmd() *cobra.Command {
 	cmd.Flags().StringVar(&workspacesGrantProvider, "workspaces-grant-provider", "", "the provider instance whose App muster pins the workspace-manager to, the one App a person grants (platform.workspaces.grantProvider): one of --workspaces-provider, such as gitlab for 'workspaces-test --part gitlab', or "+config.WorkspaceGrantProviderApps+" to pin none: muster keeps one provider App per instance side by side, each granted once (core_auth_login app=<instance>; two or more instances); \"\" returns to the first instance")
 	cmd.Flags().BoolVar(&workspacesCSICompanion, "workspaces-csi-companion", false, "with workspaces on, the connectivity chart's CSI companion is Substrate's workspace driver: its efs preset running the lab's NFS plugin, the lab's NFS driver serving the volumes under the preset's driver name — the lab path for proving a companion chart change (docs/workspaces.md); --workspaces-csi-companion=false returns to the lab's own registration")
 	cmd.Flags().StringVar(&workspacesStorage, "workspaces-storage", "", "what backs the workspaces' volumes: nfs (an NFS server in the cluster and csi-driver-nfs; needs a rootful engine on Linux), hostpath (csi-driver-host-path: a directory of the single node per volume, bind-mounted; runs under rootless Podman), moosefs (a MooseFS master and chunkserver in the cluster and moosefs-csi, mounted through FUSE; runs under rootless Podman, on every node), or \"\" for moosefs under rootless Podman on Linux and nfs elsewhere (docs/workspaces.md)")
-	cmd.Flags().StringVar(&workspacesCleanupAfter, "workspaces-cleanup-after", "", "how long a Session's directory on a workspace volume outlives its last turn, a Go duration (the workspace-manager's sessions.cleanupAfter); \"\" returns to the chart's 30 days")
+	cmd.Flags().StringVar(&workspacesCleanupAfter, "workspaces-cleanup-after", "", "how long the directory of a Session kagent does not know stays on a workspace volume, from the sync that first found it, a Go duration (the workspace-manager's sessions.unknownTtl); \"\" returns to the chart's 14 days")
 	cmd.Flags().StringVar(&workspacesRefreshAfter, "workspaces-refresh-after", "", "the refresh threshold, a Go duration (the workspace-manager's sync.refreshAfter): a Session started on a workspace whose last sync is older requests a sync; \"\" returns to the manager's 1h")
 	cmd.Flags().StringVar(&workspacesGitHubAppID, "workspaces-github-app-id", "", "the App id of the workspaces GitHub App (public; its private key and client secret go into the Secret agent-platform/"+config.WorkspaceGitHubSecretName+")")
 	cmd.Flags().StringVar(&workspacesGitHubClientID, "workspaces-github-client-id", "", "the client id of the workspaces GitHub App (public)")
@@ -2172,7 +2194,7 @@ func codingTestCmd() *cobra.Command {
 	var opts lab.CodingTestOptions
 	cmd := &cobra.Command{
 		Use:   "coding-test [email]",
-		Short: "Headless coding agents proof (platform.coding) on one coding Harness (--harness, default claude): the Harness Ready from the platform values (claude: no limits on it) -> validate_agent accepting a toolset with a muster write tool and refusing an origin outside the Harness's list -> Agent Plugins at write time: the upstream example package accepted on every Harness, a public Claude-format plugin refused on codex by validate_agent and create_agent (on kagent skipped until agent-manager checks plugins there) -> a coding agent created through agent-manager as [email] (default the admin) with the example package's skill selected (claude: the Claude-format plugin beside it), Ready on the Harness (codex: its MCP binding's credential from a Secret) -> one turn probing its sandbox: on claude, Claude Code as uid 65532 cannot read the root harness's environment or memory, the direct muster binding uses a placeholder credential, muster refuses a write tool outside the toolset through it (--muster-tools gives the agent a tool selection on muster, as platform agents have); everywhere no forge token or bearer in the environment, /data or /workspace, the model key and MCP credentials placeholders, a DNS canary recorded, a host outside the Agent's origins denied at the egress gate -> the agent has the selected plugin skills and no other (claude: the Claude-format plugin's hook ran, a move to codex through update_agent refused, nothing written) -> an MCP call through the agent's binding listing the agent -> a heartbeat one turn starts in the sandbox not running in the gap without a turn and running again in the next -> on claude a repository's instruction files written, the next turn records what Claude Code loaded -> suspend and resume keeping the file and the conversation -> the resumed turn's usage on its task status -> a share of the Session refused -> update_agent_access emptying the example package's selection: a new Session's agent without its skill. On codex the model is the in-cluster mockllm (ModelConfig " + lab.MockLLMModelConfig + "), a mock Responses API scripted for these turns, which needs no OpenAI or Bedrock account; --model-config runs a real one",
+		Short: "Headless coding agents proof (platform.coding) on one coding Harness (--harness, default claude): the Harness Ready from the platform values (claude: no limits on it) -> validate_agent accepting a toolset with a muster write tool and refusing an origin outside the Harness's list -> Agent Plugins at write time: the upstream example package accepted on every Harness, a public Claude-format plugin refused on codex by validate_agent and create_agent (on kagent skipped until agent-manager checks plugins there) -> a coding agent created through agent-manager as [email] (default the admin) with the example package's skill selected (claude: the Claude-format plugin beside it), Ready on the Harness (codex: its MCP binding's credential from a Secret) -> one turn probing its sandbox: on claude, Claude Code as uid 65532 cannot read the root harness's environment or memory, the direct muster binding uses a placeholder credential, muster refuses a write tool outside the toolset through it (--muster-tools gives the agent a tool selection on muster, as platform agents have); everywhere no forge token or bearer in the environment, /data or /workspace, the model key and MCP credentials placeholders, a DNS canary recorded, a host outside the Agent's origins denied at the egress gate -> the agent has the selected plugin skills and no other (claude: the Claude-format plugin's hook ran, a move to codex through update_agent refused, nothing written) -> an MCP call through the agent's binding listing the agent -> a heartbeat one turn starts in the sandbox not running in the gap without a turn and running again in the next -> on claude a repository's instruction files written, the next turn records what Claude Code loaded -> the actor idle-suspended by kagent and resumed by the next turn, keeping the file and the conversation -> the resumed task's usage (kagent's usage extension) -> a share of the Session refused -> update_agent_access emptying the example package's selection: a new Session's agent without its skill. On codex the model is the in-cluster mockllm (ModelConfig " + lab.MockLLMModelConfig + "), a mock Responses API scripted for these turns, which needs no OpenAI or Bedrock account; --model-config runs a real one",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadProofLab()
@@ -2196,7 +2218,7 @@ func codingTestCmd() *cobra.Command {
 	cmd.Flags().StringSliceVar(&opts.MusterTools, "muster-tools", nil, "the agent's tool selection on its muster binding (the Generic chart's muster.tools), as a platform agent binds muster: tool names, or meta for muster's "+strconv.Itoa(len(lab.MusterMetaTools))+" meta-tools (default none: muster bound whole)")
 	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part instead of the proof: "+lab.CodingPartDevctl+" (platform.devctl: a claude agent opens a pull request on --repository as the person, waits for its CI with one x_devctl_pr_wait call, merges it with x_devctl_pr_merge and waits for its release with x_devctl_release_wait, beside it one pr_wait with a progressToken; with --harness codex or omp the proof opens the pull request from this host as the person and a codex (the mockllm unless --model-config) or omp agent waits for its CI with one x_devctl_pr_wait call through Substrate's egress gateway, devctl's server logging the call as the person and no muster or GitHub token in the sandbox; real GitHub and CircleCI, the person's grant of the workspaces' github instance App); "+lab.CodingPartToolchains+" (on --harness, as [email]: start_session with --toolchains mounts exactly those, pinned by digest, and one turn finds each one's tool under /opt/kagent/tools/<name> on its PATH answering its version, with go a fixture module built offline; needs agent-manager's toolchains.repository and a kagent controller that mounts session tool images and admits it); browser (claude with node and github, the playwright-browser skill, protocol refusals and the actor memory bound); browser-attachment (a screenshot attached to a proof PR as the person); "+lab.CodingPartReference+" (the reference coding scenario on the github instance's proof repository as the admin: a claude agent writes, tests and builds a hello-world program and opens a draft pull request, a kagent agent reviews it with one comment review; GitHub refuses the reviewer's approval, the pull request still awaits a human review, a reviewer Session without a grant is refused)")
 	cmd.Flags().StringSliceVar(&opts.Toolchains, "toolchains", nil, "toolchains for --part toolchains (default "+strings.Join(lab.DefaultCodingToolchains, ",")+") or --part browser|browser-attachment (default node,github), name[@version] each; browser proves the Playwright CLI, muster and wrapper refusals, and the actor memory bound; browser-attachment proves a screenshot upload as the person on the configured GitHub workspace proof repository")
-	cmd.Flags().StringVar(&opts.OtherVersion, "other-version", "", "the toolchains part's name@version of one of --toolchains at another version (go@0.1.0): a second Session of the agent starts with it and mounts that digest, the first Session's actor keeping its own, and the first Session is suspended and resumed with its digests, then suspended again, the agent given a new revision (update_agent) and resumed on a new prepared revision with the same digests; each Session's actor template is read from Substrate")
+	cmd.Flags().StringVar(&opts.OtherVersion, "other-version", "", "the toolchains part's name@version of one of --toolchains at another version (go@0.1.0): a second Session of the agent starts with it and mounts that digest, the first Session's actor keeping its own, and the first Session's actor is idle-suspended and resumed by a turn with its digests, then idle-suspended again, the agent given a new revision (update_agent) and moved by a turn onto a new prepared revision with the same digests; each Session's actor template is read from Substrate")
 	cmd.Flags().StringVar(&opts.Step, "step", "", "run one stage of the proof and the stages it builds on (the agent, its Session, the turn it judges), the others listed as skipped; dashes for spaces (suspend-and-resume): "+lab.CodingStepHelp())
 	cmd.Flags().StringVar(&opts.Repository, "repository", "", "the devctl part's proof repository, owner/name (default "+lab.DefaultDevctlProofRepository+"): generated CI with a job that takes ten minutes on a pull request's head, Auto Release, the github instance's App installed")
 	return cmd
@@ -2345,12 +2367,26 @@ func agentsTestCmd() *cobra.Command {
 
 func organizationsTestCmd() *cobra.Command {
 	var opts lab.OrganizationsTestOptions
+	var precheckAgent, precheckSession string
 	cmd := &cobra.Command{
 		Use:     "organizations-test",
 		Aliases: []string{"tenants-test"},
 		Short:   "Headless Agent Platform organizations proof (platform.organizations): two Organizations with the Agent Platform enabled, one member each (alice and bob, bound by group as editors): each creates and runs an agent in their own organization and every surface (the Kubernetes API, the kagent API through the edge, Slack; the Dev Portal proven by the browser suite's organizations.spec.ts) lists the same agents -> the negative cross-organization tests, each naming its surface and boundary: Kubernetes (agents, sessions, connectors, models, Secrets, HelmReleases), the kagent API and A2A, muster's listing, the other organization's model, in-cluster endpoints on 443 through the egress gateway -> the management-cluster profile: the object-count ResourceQuota, a Kyverno PolicyException for agents-* that does not lift the sandbox admission policies, cleanup of an Orphaned organization with a member-owned running session, snapshot-prefix isolation and both proof organizations deleted at completion",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if opts.Part == "precheck" {
+				cfg, err := loadConfig()
+				if err != nil {
+					return err
+				}
+				if err := lab.RefuseUndrivenLab(cfg); err != nil {
+					return err
+				}
+				return lab.OrganizationsPrecheck(cmd.Context(), cfg, precheckAgent, precheckSession)
+			}
+			if precheckAgent != "" || precheckSession != "" {
+				return fmt.Errorf("--agent and --session require --part precheck")
+			}
 			cfg, err := loadProofLab()
 			if err != nil {
 				return err
@@ -2358,10 +2394,12 @@ func organizationsTestCmd() *cobra.Command {
 			return lab.OrganizationsTest(cfg, opts)
 		},
 	}
+	cmd.Flags().StringVar(&precheckAgent, "agent", "", "with --part precheck: the first member's existing private Agent as namespace/name")
+	cmd.Flags().StringVar(&precheckSession, "session", "", "with --part precheck: an existing Session of that Agent, owned by the first member")
 	cmd.Flags().StringVar(&opts.GatewayImage, "gateway-image", "", "the klaus-gateway image the Slack steps run on the host network (on macOS the kind network, HACKS.md U35; default: the release the lab's meta chart runs as its klaus-gateway component); the steps need one with giantswarm/klaus-gateway#486, 4.10.0 or later")
 	cmd.Flags().StringVar(&opts.GatewayBinary, "gateway-binary", "", "a local klaus-gateway build to run instead of the image")
 	cmd.Flags().BoolVar(&opts.SkipSlack, "skip-slack", false, "leave out the Slack surface (klaus-gateway on the host): its lines read SKIP")
-	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part: cleanup (erasure is an alias) or credentials (an organization admin's model without a key through muster, what each MCP client generation is answered, the save through agent-manager's credential API as a pull request opened as the person with the Secret SOPS-encrypted, Flux applying and decrypting it, the organization's erasure, and a tenant MCP server's sign-in attributed to its key; each missing prerequisite a SKIP naming its fix) or admins (an organization's admins are its spec.admins: create_organization writes them and no RoleBinding, agent-platform-operator binds them to agent-platform:admin and follows a change or an empty list through update_organization; nobody else binds agent-platform:admin, add_organization_member refuses the admin role, a person without create on Organizations is refused create_organization, nothing written, and nobody switches an organization's Agent Platform off) or public (each organization's public namespace: both namespaces labelled and the operator's everyone binding; a member of agentlab-a, who is no member of agentlab-b, lists agentlab-b's public agent with list_agents and public: true, starts a Session on it with organization and public: true, sees its public MCP server through muster, and an agent of agentlab-a whose toolset names that server calls it as the member; an editor of agentlab-b cannot publish; an empty public namespace is named nowhere; where the organizations run in mode commit into a proof repository, a public write is refused while agentlab-b's content path has no kustomization file, the part adds that kustomization.yaml through a pull request it merges, and the write lands under <content path>/public; with klaus-gateway the member's Slack start of the public agent; the move (move_agent, agent-manager "+lab.OrganizationPublicMoveFloor+" or later, else a SKIP): agentlab-b's admin moves a private agent to the public namespace, whose dry run names the admin's own Session and counts or states others', the member starts a Session on it, the admin moves it back and the member is refused, and an editor's move is refused by the API server with nothing deleted; needs agent-platform-operator "+lab.OrganizationPublicOperatorFloor+" and agent-manager "+lab.OrganizationPublicManagerFloor+" or later, and klaus-gateway "+lab.OrganizationPublicGatewayFloor+" or later for Slack); without --part the run is the organizations proof itself (the members' agents, every surface, the cross-organization tests and the management-cluster profile, the cleanup check included) and runs none of the parts")
+	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part: precheck (read an existing private Agent and Session as the two members) or cleanup (erasure is an alias) or credentials (an organization admin's model without a key through muster, what each MCP client generation is answered, the save through agent-manager's credential API as a pull request opened as the person with the Secret SOPS-encrypted, Flux applying and decrypting it, the organization's erasure, and a tenant MCP server's sign-in attributed to its key; each missing prerequisite a SKIP naming its fix) or admins (an organization's admins are its spec.admins: create_organization writes them and no RoleBinding, agent-platform-operator binds them to agent-platform:admin and follows a change or an empty list through update_organization; nobody else binds agent-platform:admin, add_organization_member refuses the admin role, a person without create on Organizations is refused create_organization, nothing written, and nobody switches an organization's Agent Platform off) or public (each organization's public namespace: both namespaces labelled and the operator's everyone binding; a member of agentlab-a, who is no member of agentlab-b, lists agentlab-b's public agent with list_agents and public: true, starts a Session on it with organization and public: true, sees its public MCP server through muster, and an agent of agentlab-a whose toolset names that server calls it as the member; an editor of agentlab-b cannot publish; an empty public namespace is named nowhere; where the organizations run in mode commit into a proof repository, a public write is refused while agentlab-b's content path has no kustomization file, the part adds that kustomization.yaml through a pull request it merges, and the write lands under <content path>/public; with klaus-gateway the member's Slack start of the public agent; the move (move_agent, agent-manager "+lab.OrganizationPublicMoveFloor+" or later, else a SKIP): agentlab-b's admin moves a private agent to the public namespace, whose dry run names the admin's own Session and counts or states others', the member starts a Session on it, the admin moves it back and the member is refused, and an editor's move is refused by the API server with nothing deleted; needs agent-platform-operator "+lab.OrganizationPublicOperatorFloor+" and agent-manager "+lab.OrganizationPublicManagerFloor+" or later, and klaus-gateway "+lab.OrganizationPublicGatewayFloor+" or later for Slack); without --part the run is the organizations proof itself (the members' agents, every surface, the cross-organization tests and the management-cluster profile, the cleanup check included) and runs none of the parts")
 	cmd.Flags().StringVar(&opts.MCPFixtureBinary, "mcp-fixture-binary", "", "the static Linux agentlab the public part's MCP server fixture container runs on the kind network (default: this binary; on macOS build one with `GOOS=linux CGO_ENABLED=0 go build`)")
 	return cmd
 }
@@ -2454,7 +2492,7 @@ func signInTestCmd() *cobra.Command {
 	var opts lab.SignInTestOptions
 	cmd := &cobra.Command{
 		Use:   "signin-test [email]",
-		Short: "Headless sign-in proof: an agent calling a tool of a server the person has not signed in to pauses at input-required on muster's sign-in link (an MCP URL elicitation); a decline ends the call, an accept after the sign-in runs it, the conversation goes on either way — on the platform Harness and the claude, codex and omp coding Harnesses",
+		Short: "Headless sign-in proof: an agent calling a tool of a server the person has not signed in to pauses at auth-required on muster's sign-in link (an MCP URL elicitation); a decline ends the call, an accept after the sign-in runs it, the conversation goes on either way — on the platform Harness and the claude, codex and omp coding Harnesses",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadProofLab()
@@ -2538,7 +2576,7 @@ func substrateStepTestCmd() *cobra.Command {
 	var opts lab.SubstrateStepOptions
 	cmd := &cobra.Command{
 		Use:   "substrate-step-test [email]",
-		Short: "Headless Substrate step proof: an agent on the chart's Substrate with a conversation of three turns and a known file on its durable volume, suspended -> the substrate components pinned to --to and the platform upgraded in place under it -> the conversation resumes with its earlier turns and the file, and a new conversation starts from a golden in the snapshot layout the new release writes (taken again on a layout change, kept otherwise); by default under a drain (the WorkerPool's worker pods deleted every 8s for a minute from the candidate's ate-api-server Ready, the resume issued during it once the release before's ate-api-server pods are gone and its ResumeActor read in the candidate's RPC log, every golden of the lab in that layout with no terminal error); the Substrate versions before and after and PASS or FAIL with the cause per step, then the lab back on the chart's Substrate",
+		Short: "Headless Substrate step proof: an agent on the chart's Substrate with a conversation of three turns and a known file on its durable volume, its actor idle-suspended by kagent -> the substrate components pinned to --to and the platform upgraded in place under it -> a turn resumes the conversation with its earlier turns and the file, and a new conversation starts from a golden (kept across the step or taken again); by default under a drain (the WorkerPool's worker pods deleted every 8s for a minute from the candidate's ate-api-server Ready, the resuming turn sent during it once the release before's ate-api-server pods are gone and its ResumeActor read in the candidate's RPC log, every golden of the lab back with no terminal error); the Substrate versions before and after and PASS or FAIL with the cause per step, then the lab back on the chart's Substrate",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadProofLab()
@@ -2556,9 +2594,9 @@ func substrateStepTestCmd() *cobra.Command {
 	cmd.Flags().StringToStringVar(&opts.DevImages, "step-dev-image", nil, "a platform.devImages entry for the step alone, <target>=<image> (repeatable), e.g. "+config.DevImageSubstrateAPI+"=<a local build of a change no release carries yet>")
 	cmd.Flags().StringVar(&opts.ModelConfig, "model-config", "", "the kagent ModelConfig the agent runs on (default: the kagent namespace's default, as agent-manager reports it)")
 	cmd.Flags().DurationVar(&opts.ReadyTimeout, "ready-timeout", lab.SubstrateStepReadyTimeout, "how long the agent's golden boot before the step may take")
-	cmd.Flags().DurationVar(&opts.RetakeTimeout, "retake-timeout", lab.SubstrateStepRetakeTimeout, "how long the goldens may take to be in the snapshot layout the new release writes (the re-take on a layout change) before the retake and new conversation steps fail")
+	cmd.Flags().DurationVar(&opts.RetakeTimeout, "retake-timeout", lab.SubstrateStepRetakeTimeout, "how long the goldens may take to be back, kept or taken again, before the retake and new conversation steps fail")
 	cmd.Flags().BoolVar(&opts.Stay, "stay", false, "leave the lab on the --to release instead of returning it to the chart's Substrate")
-	cmd.Flags().BoolVar(&opts.NoDrain, "no-drain", false, "skip the drain case: by default every worker pod of the WorkerPool is deleted every 8s for a minute from the candidate's ate-api-server Ready, the suspended conversation is resumed during that drain once the release before's ate-api-server pods are gone (its ResumeActor must show in the candidate's RPC log while the drain runs), and every golden of the lab must be in the snapshot layout the candidate writes (taken again on a layout change, kept otherwise) with no terminal error")
+	cmd.Flags().BoolVar(&opts.NoDrain, "no-drain", false, "skip the drain case: by default every worker pod of the WorkerPool is deleted every 8s for a minute from the candidate's ate-api-server Ready, the turn that resumes the suspended conversation is sent during that drain once the release before's ate-api-server pods are gone (its ResumeActor must show in the candidate's RPC log while the drain runs), and every golden of the lab must be back, kept or taken again, with no terminal error")
 	_ = cmd.MarkFlagRequired("to")
 	return cmd
 }
@@ -2589,7 +2627,7 @@ func kagentStepTestCmd() *cobra.Command {
 	var opts lab.KagentStepOptions
 	cmd := &cobra.Command{
 		Use:   "kagent-step-test [email]",
-		Short: "Headless kagent step proof: an agent on the kagent release the lab runs with a conversation of two turns (a codeword, a file on its durable volume), suspended -> the kagent and kagent-crds components pinned to --to, the meta chart moved to the candidate --chart, or both, and the platform upgraded in place under it -> the conversation resumes, a turn on it answers the codeword of its first turn and reads the file back unchanged, it suspends and resumes again, and the conversation and the agent delete; the kagent line before and after and PASS per step, or FAIL naming the step, the resume, the turn, the suspend or the delete with the cause, then the lab back on its own configuration",
+		Short: "Headless kagent step proof: an agent on the kagent release the lab runs with a conversation of two turns (a codeword, a file on its durable volume), its actor idle-suspended by kagent -> the kagent and kagent-crds components pinned to --to, the meta chart moved to the candidate --chart, or both, and the platform upgraded in place under it -> a turn resumes the conversation, answers the codeword of its first turn and reads the file back unchanged, its actor idle-suspends again and a turn restores it, and the conversation and the agent delete; the kagent line before and after and PASS per step, or FAIL naming the step, the resume, the turn, the suspend or the delete with the cause, then the lab back on its own configuration",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadProofLab()
@@ -2661,7 +2699,7 @@ func klausGatewayTestCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.ModelConfig, "model-config", "", "the kagent ModelConfig the fixture runs on (default: the kagent namespace's default, as agent-manager reports it)")
 	cmd.Flags().DurationVar(&opts.ReadyTimeout, "ready-timeout", 0, "how long the fixture's golden boot may take to reach Ready on the Harness (default 10m)")
 	cmd.Flags().StringVar(&opts.RunDir, "run-dir", "", "directory for the gateway's stores, keys and log, kept afterwards (default: a temporary directory, removed)")
-	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part instead of the proof: "+lab.KlausGatewayPartSignIn+" (an agent whose toolset is the OAuth fixture pauses at input-required on muster's sign-in link; on Slack Not now, a typed `no` and `stop` decline it without the call, each conversation going on; the portal's answer first makes Slack's late Not now send nothing; Slack first, the agent asking again in the same task, makes the portal's late answer a 409; the click on Sign in resumes the task with accept and the sign-in from the link, unchanged, completes on muster's page only once the task has left input-required and its retry has waited --hold in muster's sign-in wait, so the call runs once in the same task; needs backstage) or "+lab.KlausGatewayPartRefresh+" (the component signs the person in for real through muster and Dex, runs at two replicas sharing the Secret link store, and both refresh the person's expired link at the same instant for several rounds: every pod still answers the person signed in, the refresh token rotates each round and muster records no refresh token reuse; needs platform.klausGateway)")
+	cmd.Flags().StringVar(&opts.Part, "part", "", "run one part instead of the proof: "+lab.KlausGatewayPartSignIn+" (an agent whose toolset is the OAuth fixture pauses at auth-required on muster's sign-in link; on Slack Not now, a typed `no` and `stop` decline it without the call, each conversation going on; the portal's answer first makes Slack's late Not now send nothing; Slack first, the agent asking again in the same task, makes the portal's late answer a 409; the click on Sign in resumes the task with accept and the sign-in from the link, unchanged, completes on muster's page only once the task has left input-required and its retry has waited --hold in muster's sign-in wait, so the call runs once in the same task; needs backstage) or "+lab.KlausGatewayPartRefresh+" (the component signs the person in for real through muster and Dex, runs at two replicas sharing the Secret link store, and both refresh the person's expired link at the same instant for several rounds: every pod still answers the person signed in, the refresh token rotates each round and muster records no refresh token reuse; needs platform.klausGateway)")
 	cmd.Flags().DurationVar(&opts.Hold, "hold", 0, "with --part "+lab.KlausGatewayPartSignIn+": how long the Accepted stage keeps the runtime's retry parked in muster's sign-in wait before it completes the sign-in; longer than the Harness's MCP call timeout (30s by default on claude) proves the retry survives it (default 10s, at most 4m)")
 	cmd.Flags().BoolVar(&opts.RefusalOnly, "refusal-only", false, "run the component's egress refusal notice steps alone: the fake Slack, an agent that fetches an undeclared host, one direct message to its creator naming the host as plain text, then again with the Session deleted before the component's first read (needs platform.klausGateway)")
 	return cmd

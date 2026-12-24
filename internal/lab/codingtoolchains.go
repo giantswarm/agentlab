@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // `agentlab coding-test --part toolchains [--harness claude|codex]
@@ -257,7 +257,7 @@ func (p *codingProof) startToolchainSession(entries, names []string) (string, []
 
 // toolchainCheck is one turn of the Session running the toolchain check,
 // judged.
-func (p *codingProof) toolchainCheck(ctx context.Context, session *apiv1alpha1.Session, names []string) error {
+func (p *codingProof) toolchainCheck(ctx context.Context, session *apiv1.Session, names []string) error {
 	turn, err := p.turn(ctx, session, toolchainsCheckPrompt(p.rt))
 	if err != nil {
 		return err
@@ -273,7 +273,7 @@ func (p *codingProof) toolchainCheck(ctx context.Context, session *apiv1alpha1.S
 // otherVersionAndResume starts a second Session with one toolchain at
 // another version, which mounts that version's digest, then suspends and
 // resumes the first, which keeps its revision and digests.
-func (p *codingProof) otherVersionAndResume(ctx context.Context, ate *ateAPI, first *apiv1alpha1.Session, names []string, started []startedToolchain) error {
+func (p *codingProof) otherVersionAndResume(ctx context.Context, ate *ateAPI, first *apiv1.Session, names []string, started []startedToolchain) error {
 	entries, err := otherVersionToolchains(p.toolchains, p.otherVersion)
 	if err != nil {
 		return err
@@ -307,39 +307,40 @@ func (p *codingProof) otherVersionAndResume(ctx context.Context, ate *ateAPI, fi
 		return err
 	}
 
-	p.stages.begin("toolchains: resume", "The first Session suspended and resumed: its prepared revision and digests kept, a turn's check passes")
-	suspended, err := p.api.suspendSession(opCtx, first.GetId())
+	p.stages.begin("toolchains: resume", "The first Session's actor suspended by kagent's idle settlement and resumed by a turn whose check passes: its prepared revision and digests kept")
+	suspended, err := p.api.awaitIdleSuspended(opCtx, first.GetId())
 	if err != nil {
 		return err
 	}
-	resumed, err := p.api.resumeSession(opCtx, first.GetId())
+	note("Session %s: %s, its actor suspended by kagent's idle settlement; the next turn resumes it", first.GetId(), sessionState(suspended))
+	if err := p.toolchainCheck(ctx, suspended, names); err != nil {
+		return err
+	}
+	resumed, err := p.api.getSession(opCtx, first.GetId())
 	if err != nil {
 		return err
 	}
-	note("Session %s: %s, then %s", first.GetId(), sessionState(suspended), sessionState(resumed))
 	if resumed.GetPreparedRevision() != first.GetPreparedRevision() {
 		return fmt.Errorf("the resumed Session %s runs the prepared revision %s, it started on %s (%s)", first.GetId(), resumed.GetPreparedRevision(), first.GetPreparedRevision(), p.line)
 	}
 	if err := p.actorMounts(ctx, ate, first.GetId(), started); err != nil {
 		return fmt.Errorf("after the resume: %w", err)
 	}
-	if err := p.toolchainCheck(ctx, resumed, names); err != nil {
-		return err
-	}
 
-	p.stages.begin("toolchains: new revision", "The first Session suspended, %supdate_agent giving %s a new revision, the Session resumed: on a new prepared revision with its digests kept, a turn's check passes", agentManagerToolPrefix, codingTestAgent)
+	p.stages.begin("toolchains: new revision", "The first Session's actor idle-suspended, %supdate_agent giving %s a new revision, a turn resuming the Session: on a new prepared revision with its digests kept, a turn's check passes", agentManagerToolPrefix, codingTestAgent)
 	return p.newRevisionKeepsToolchains(ctx, ate, resumed, names, started)
 }
 
-// toolsetMovePause is the wait between two resumes of a Session whose toolset
+// toolsetMovePause is the wait between two turns on a Session whose toolset
 // revision of the agent's new revision is still being prepared.
 const toolsetMovePause = 15 * time.Second
 
 // newRevisionKeepsToolchains moves the proof's agent to a new revision while
-// the Session is suspended: its resume moves it to the toolset revision of the
-// agent's new revision, prepared for the Session's own tool images, so it runs
-// a new prepared revision and mounts the same digests.
-func (p *codingProof) newRevisionKeepsToolchains(ctx context.Context, ate *ateAPI, session *apiv1alpha1.Session, names []string, started []startedToolchain) error {
+// the Session's actor is idle-suspended: a turn on it, or kagent's sweep of
+// idle sessions, moves it to the toolset revision of the agent's new
+// revision, prepared for the Session's own tool images, so it runs a new
+// prepared revision and mounts the same digests.
+func (p *codingProof) newRevisionKeepsToolchains(ctx context.Context, ate *ateAPI, session *apiv1.Session, names []string, started []startedToolchain) error {
 	r, err := readAgentReadinessOn(codingTestAgent, p.rt.name)
 	if err != nil {
 		return err
@@ -350,7 +351,7 @@ func (p *codingProof) newRevisionKeepsToolchains(ctx context.Context, ate *ateAP
 	old := r.agent.Status.LatestSuccessfulRevision
 	opCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
-	if _, err := p.api.suspendSession(opCtx, session.GetId()); err != nil {
+	if _, err := p.api.awaitIdleSuspended(opCtx, session.GetId()); err != nil {
 		return err
 	}
 	updated, err := agentManagerUpdate(p.muster, map[string]any{nameKey: codingTestAgent, systemMessageKey: codingTestSystemPrompt + "\n\nThis agent was given a new revision by the proof."})
@@ -361,23 +362,30 @@ func (p *codingProof) newRevisionKeepsToolchains(ctx context.Context, ate *ateAP
 	if err := p.waitReadyOnNewRevision(old); err != nil {
 		return err
 	}
-	// The first resume starts the preparation of the toolset revision and
+	// The first turn starts the preparation of the toolset revision and
 	// keeps the Session where it is until that revision's golden snapshot is
-	// ready; a resume after it moves the Session.
+	// ready; a turn on the idle-suspended Session after it moves the Session.
 	moveStarted := time.Now()
-	var resumed *apiv1alpha1.Session
+	var resumed *apiv1.Session
 	for attempt := 1; ; attempt++ {
-		if resumed, err = p.api.resumeSession(opCtx, session.GetId()); err != nil {
+		current, err := p.api.getSession(opCtx, session.GetId())
+		if err != nil {
+			return err
+		}
+		if err := p.toolchainCheck(ctx, current, names); err != nil {
+			return err
+		}
+		if resumed, err = p.api.getSession(opCtx, session.GetId()); err != nil {
 			return err
 		}
 		if resumed.GetPreparedRevision() != session.GetPreparedRevision() {
 			break
 		}
 		if time.Since(moveStarted)+toolsetMovePause > p.timeout {
-			return fmt.Errorf("the resumed Session %s still runs the prepared revision %s of the agent's revision before %.12s after %d resumes in %s: it did not move to the new one (%s)", session.GetId(), session.GetPreparedRevision(), old, attempt, time.Since(moveStarted).Round(time.Second), p.line)
+			return fmt.Errorf("the Session %s still runs the prepared revision %s of the agent's revision before %.12s after %d turns in %s: it did not move to the new one (%s)", session.GetId(), session.GetPreparedRevision(), old, attempt, time.Since(moveStarted).Round(time.Second), p.line)
 		}
 		time.Sleep(toolsetMovePause)
-		if _, err := p.api.suspendSession(opCtx, session.GetId()); err != nil {
+		if _, err := p.api.awaitIdleSuspended(opCtx, session.GetId()); err != nil {
 			return err
 		}
 	}

@@ -1,9 +1,9 @@
-# The kagent API v2 service protos the lab generates its client stubs from.
-# The files under kagent/ and ateapi.proto (Agent Substrate's API, which
-# system.proto imports) are verbatim copies from giantswarm/kagent-upstream
-# at KAGENT_PROTO_COMMIT in ../../Makefile.custom.mk;
-# `make generate-kagent` refreshes both. agentlab/ is the lab's own: the
-# kagent 1.0 line's GetSubstrateStatus messages, which 1.1 no longer ships.
+# The kagent API service protos the lab generates its client stubs from.
+# The files under kagent/ are verbatim copies from giantswarm/kagent-upstream
+# at KAGENT_PROTO_TAG, and api/ateapi/v1/ateapi.proto (Agent Substrate's
+# API, which system.proto imports) from giantswarm/substrate at
+# SUBSTRATE_PROTO_TAG, both in ../../Makefile.custom.mk;
+# `make generate-kagent` refreshes both.
 version: v2
 modules:
   - path: .
@@ -13,8 +13,7 @@ lint:
   use:
     - STANDARD
   ignore:
-    - agentlab
-    - ateapi.proto
+    - api
 breaking:
   use:
     - FILE

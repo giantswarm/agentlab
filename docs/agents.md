@@ -1053,7 +1053,7 @@ gateway calls muster, and a Go program on macOS verifies against the system
 trust store, not the `SSL_CERT_FILE` the lab gives it. Use `--gateway-image`
 there. Successful runs delete both proof organizations and remove the installation inventory fixture and its temporary operator setting. Failed cleanup retains the organizations, the session, the fixture Kustomization `agentlab-organizations-inventory` and the operator's setting for diagnosis and reports the failing step. The next run (the full proof or `--part cleanup`) removes them first and says so: the proof organizations that carry the proof's ownership label (one `AgentPlatformOrphaned` with `MissingFromGit` through the same delete pull request annotation), the fixture Kustomization with its Role and RoleBinding, and the operator's flag. It refuses, naming the object, one of those names without the proof's ownership label. Other failures remove the transient agents, Sessions, PolicyException and quota ServiceAccounts.
 
-After the erase, the reads through kagent and Substrate that prove the end state (`GetSession` and `ResumeSession` on the member's session, `ListActors` in the organization's namespace) try a transport error (gRPC `Unavailable`: the kagent controller restarting, a reset connection) again, with a note that names the read and its error. The session's reads try for up to three minutes; `ListActors` within the one minute the actors have to go. Every other answer is judged at once, and a transport error past the bound fails the check with that error and the bound.
+After the erase, the reads through kagent and Substrate that prove the end state (`GetSession` on the member's session, `ListActors` in the organization's namespace) try a transport error (gRPC `Unavailable`: the kagent controller restarting, a reset connection) again, with a note that names the read and its error. The session's reads try for up to three minutes; `ListActors` within the one minute the actors have to go. Every other answer is judged at once, and a transport error past the bound fails the check with that error and the bound.
 
 The proof leaves out muster's per-organization sign-in: a server of an
 organization namespace that signs in needs muster to read its client Secret
@@ -1081,7 +1081,7 @@ kubectl -n kagent port-forward svc/kagent-ui 8081:8080
 ```
 
 The topology is the installation's (the 4.x line, kagent API v2): the
-controller serves gRPC only (`kagent.api.v1alpha1` for the control plane,
+controller serves gRPC only (`kagent.api.v1` for the control plane,
 `lf.a2a.v1` for the turns) as a `GRPCRoute` on the edge with the chart's JWT
 `Strict` policy in front — every bearer verified against the lab Dex,
 `x-user-id` set from the verified email claim — and the controller runs the
@@ -1123,7 +1123,7 @@ golden boot then reads as a 403 from github.com.
 
 ## Turns through the edge: native gRPC, as the surfaces drive them
 
-The controller serves gRPC only (`kagent.api.v1alpha1` for the control
+The controller serves gRPC only (`kagent.api.v1` for the control
 plane, `lf.a2a.v1` for the turns) behind the connectivity chart's
 `GRPCRoute` `kagent-controller` on the edge — native gRPC over HTTP/2, the
 services matched by name — with the `AgentgatewayPolicy`
@@ -1185,7 +1185,7 @@ nothing applied by hand:
 
 | File | What |
 |---|---|
-| `model-config.yaml` | Its model, a ModelConfig object: `openai-chatgpt-codex` in `kagent` (`openAI.credentialType: chatgptOAuth`, `openAI.apiFormat: responses`, the login Secret `kagent-chatgpt-login`). An installation declares it next to its agents; on the lab the `platform.extraModels` entry `chatgpt-login` with `credentialType: chatgptOAuth` is the same model, whose ModelConfig agentlab renders itself ([Extra model configs](models.md#extra-model-configs-self-hosted-openrouter-gemini-openai)) |
+| `model-config.yaml` | Its model, a ModelConfig object: `openai-chatgpt-codex` in `kagent` (`openAI.baseUrl` the ChatGPT Codex backend, `openAI.apiFormat: responses`, no `apiKeySecret`). An installation declares it next to its agents; on the lab the `platform.extraModels` entry `chatgpt-login` with `baseUrl: https://chatgpt.com/backend-api/codex` is the same model, whose ModelConfig agentlab renders itself ([Extra model configs](models.md#extra-model-configs-self-hosted-openrouter-gemini-openai)) |
 | `agent.json` | agent-manager's `create_agent` input: `codex-coder` on the Harness `codex` and that ModelConfig, the toolset `preset:read-only`, a system message for branch-per-change work in `/workspace` |
 | `workspace.json` | workspace-manager's `create_workspace` input: the workspace `giantswarm`, one source on the provider instance `github`, owner `giantswarm`, the public repositories by name. `organization` and the provider instance are the lab's (`lab`, `github`); an installation sets its own, and adds the private repositories it is meant to see with `update_workspace` |
 

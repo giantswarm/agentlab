@@ -44,17 +44,15 @@ its own `*-test` subcommands — see [Testing](cli.md#testing) — run against a
 live lab.
 
 The kagent API v2 client stubs the proofs call (`internal/kagent/gen`,
-`kagent.api.v1alpha1`'s `AgentTemplateService`, `AgentService`,
-`SessionService`, `SystemService`) are generated with `buf` from verbatim
-copies of the
-controller's protos under `hack/kagent-proto/` (with Agent Substrate's
-`ateapi.proto`, which `system.proto` imports), pinned to a commit of the
-kagent line the platform release resolves (`KAGENT_PROTO_COMMIT` in
-`Makefile.custom.mk`). `hack/kagent-proto/agentlab/` is the lab's own: the
-kagent 1.0 line's `GetSubstrateStatus` messages, which `skills-test` falls
-back to when a controller answers `GetSubstrateSummary` Unimplemented. The
+`kagent.api.v1`'s `AgentTemplateService`, `AgentService`, `SessionService`,
+`SystemService`) are generated with `buf` from verbatim copies of the
+controller's protos under `hack/kagent-proto/`, pinned to a tag of the
+kagent line the lab drives (`KAGENT_PROTO_TAG` in
+`Makefile.custom.mk`), and Agent Substrate's ate-api client
+(`substrate.ateapi.v1`, `api/ateapi/v1/ateapi.proto`, which `system.proto`
+imports) from the Substrate line's tag `SUBSTRATE_PROTO_TAG`. The
 A2A v1 service comes from the `a2a-go/v2` module the controller itself is
-built with. To move the pin: set the commit, `make generate-kagent` (needs
+built with. To move the pin: set the tag, `make generate-kagent` (needs
 `buf`, `protoc-gen-go`, `protoc-gen-go-grpc` on the PATH), commit the protos
 and the generated code together.
 
@@ -191,7 +189,7 @@ internal/lab/                    everything operational:
   helm.go restclient.go            the embedded Helm 4 (upgrade-or-install with the kstatus wait, offline renders, probes, uninstalls); the lab kubeconfig as a client-go REST client getter
   resources.go                     docker CPU/memory: the requests table and the floors `up` enforces
   oauthfixture.go                  the Auth Required MCPServer fixture + the per-server sign-in proof
-  signintest.go                    `signin-test`: an MCP URL elicitation paused at input-required and answered, per Harness
+  signintest.go                    `signin-test`: an MCP URL elicitation paused at auth-required and answered, per Harness
   infrastructure.go servergroups.go  the lab's cluster as the infrastructure families' member (tool-group label proof); the portal's grouping arithmetic
   agent.go agenttemplate.go        an agent on the platform (the Generic chart 1.x contract: the two writers, the one readiness wait, the cleanup) and the AgentTemplate as the proofs read it
   toolsetstest*.go                 the toolset proof: muster, kagent, the portal

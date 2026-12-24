@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,6 +17,10 @@ import (
 )
 
 // The sign-in half of the toolset proof, and the portal half.
+
+// errAlreadySignedIn is signInChallengeViaPortal's answer when muster holds
+// the person's grant for the server already: there is no challenge to walk.
+var errAlreadySignedIn = errors.New("already signed in")
 
 // signInChallengeViaPortal asks the portal's muster backend for the per-server
 // sign-in challenge (POST /api/muster/auth/login — what the Sign in button of
@@ -36,6 +41,9 @@ func signInChallengeViaPortal(ps *portalSession, server string) (string, error) 
 	}
 	if err := json.Unmarshal(raw, &login); err != nil {
 		return "", fmt.Errorf("parsing /auth/login answer: %w\n%.200s", err, raw)
+	}
+	if login.Status == statusConnected {
+		return "", fmt.Errorf("/auth/login for %s: %w: %.300s", server, errAlreadySignedIn, login.Message)
 	}
 	if login.Status != statusAuthRequired || login.AuthURL == "" {
 		return "", fmt.Errorf("/auth/login for %s answered status %q, not auth_required: %.300s", server, login.Status, login.Message)
@@ -105,26 +113,6 @@ func judgeSignedOutFixture(r *filterToolsResponse, env *toolEnvelope) error {
 	return nil
 }
 
-// sessionIDInChallenge decodes the muster session the challenge's state is
-// bound to (the state is base64url JSON carrying session_id, the `ext-…`
-// identifier muster derives from a forwarded bearer's principal).
-func sessionIDInChallenge(challengeURL string) string {
-	u, err := url.Parse(challengeURL)
-	if err != nil {
-		return ""
-	}
-	state := u.Query().Get("state")
-	raw, err := base64URLDecode(state)
-	if err != nil {
-		return ""
-	}
-	var payload struct {
-		SessionID string `json:"session_id"`
-	}
-	_ = json.Unmarshal(raw, &payload)
-	return payload.SessionID
-}
-
 // proveSignInScopedToolset settles ground-truth v3's G6: a sign-in the human
 // completes in the portal is what makes that server's tools available to an
 // agent request carrying the person's forwarded token — because muster keys
@@ -145,8 +133,9 @@ func sessionIDInChallenge(challengeURL string) string {
 //     started, reports none: its Session is a muster session of its own
 //     (proveSubjectSignInReachesAgent proves the subject-scoped path that
 //     does reach it);
-//   - the same person under a fresh id_token of the same client resolves them
-//     too (the session is the principal's, so a refreshed token keeps it);
+//   - the same person under a fresh id_token of the portal's client resolves
+//     them too (the session is the principal's, iss/sub/azp, so a refreshed
+//     token keeps it);
 //     a second user, and the same person through another client, resolve
 //     nothing (grantScope: session);
 //   - after core_auth_logout, the person's fresh id_token resolves nothing.
@@ -189,8 +178,6 @@ func proveSignInScopedToolset(cfg *config.Config, user, other *config.User, tool
 	if err != nil {
 		return nil, err
 	}
-	portalSessionID := sessionIDInChallenge(challenge)
-	note("challenge bound to muster session %s (the portal's forwarded token)", portalSessionID)
 	if err := completeSignIn(challenge, user); err != nil {
 		return nil, err
 	}
@@ -236,25 +223,21 @@ func proveSignInScopedToolset(cfg *config.Config, user, other *config.User, tool
 	if err != nil {
 		return nil, err
 	}
-	if agentChallenge.IsError || agentChallenge.StructuredContent["authUrl"] != nil {
-		// core_auth_login of a server the session is signed in to answers
-		// no challenge: the two MCP sessions are one muster session.
-		if authURL, _ := agentChallenge.StructuredContent["authUrl"].(string); authURL != "" {
-			if agentSID := sessionIDInChallenge(authURL); agentSID != portalSessionID {
-				return nil, fmt.Errorf("the agent-shaped session is muster session %s, the portal's was %s — the same token gave two sessions", agentSID, portalSessionID)
-			}
-		}
+	// core_auth_login of a server the session is signed in to answers no
+	// challenge: the two MCP sessions are one muster session.
+	if authURL, _ := agentChallenge.StructuredContent["authUrl"].(string); authURL != "" {
+		return nil, fmt.Errorf("core_auth_login on the agent-shaped session asked for a sign-in to %s again (%s): the same token gave a muster session other than the portal's", oauthFixtureServer, authURL)
 	}
 	fixtureText, err := agentSession.callServerTool("x_"+oauthFixtureServer+"_list_core_tools", nil)
 	if err != nil {
 		return nil, fmt.Errorf("calling the fixture through the agent-shaped session after the portal's sign-in: %w", err)
 	}
 	note("%d tools (%s…); x_%s_list_core_tools answered (%s)", len(names), names[0], oauthFixtureServer, excerpt(fixtureText, 60))
-	verdicts = append(verdicts, fmt.Sprintf("PASS: G6 — the sign-in completed through the portal (POST /api/muster/auth/login, muster session %s) makes %s resolve to the fixture's %d tools for an agent-shaped request on the same forwarded id_token, callable through it", portalSessionID, toolsetFixtureSelector, len(names)))
+	verdicts = append(verdicts, fmt.Sprintf("PASS: G6 — the sign-in completed through the portal (POST /api/muster/auth/login) makes %s resolve to the fixture's %d tools for an agent-shaped request on the same forwarded id_token, callable through it", toolsetFixtureSelector, len(names)))
 
 	step("The session is the principal's: %s under a fresh id_token of the same client has the fixture's tools; %s and %s through another client have none", user.Email, other.Email, user.Email)
-	freshToken, err := passwordGrant(cfg, config.AgentPlatformClientID, config.AgentPlatformClientSecret,
-		user.Email, user.Password, musterLoginScopes)
+	portal := portalClientOf(cfg)
+	freshToken, err := passwordGrant(cfg, portal.id, portal.secret, user.Email, user.Password, portal.scope)
 	if err != nil {
 		return nil, err
 	}
@@ -263,9 +246,9 @@ func proveSignInScopedToolset(cfg *config.Config, user, other *config.User, tool
 		return nil, err
 	}
 	if len(freshNames) != len(names) {
-		return nil, fmt.Errorf("%s under a fresh id_token of client %s resolves %s to %d tools, the signed-in token to %d — muster keys a forwarded bearer's session by its principal, so a fresh token of the same person and client shares it", user.Email, config.AgentPlatformClientID, toolsetFixtureSelector, len(freshNames), len(names))
+		return nil, fmt.Errorf("%s under a fresh id_token of the portal's client %s resolves %s to %d tools, the signed-in token to %d — muster keys a forwarded bearer's session by its principal, so a fresh token of the same person and client shares it", user.Email, portal.id, toolsetFixtureSelector, len(freshNames), len(names))
 	}
-	note("%s (fresh id_token, client %s): %d tools", user.Email, config.AgentPlatformClientID, len(freshNames))
+	note("%s (fresh id_token, client %s): %d tools", user.Email, portal.id, len(freshNames))
 	otherClientToken, err := passwordGrant(cfg, config.KubernetesClientID, config.KubernetesClientSecret,
 		user.Email, user.Password, "openid email groups profile")
 	if err != nil {
@@ -277,7 +260,7 @@ func proveSignInScopedToolset(cfg *config.Config, user, other *config.User, tool
 	if err := expectNoFixtureTools(cfg, oauthFixtureServer, otherClientToken, user.Email+" (client "+config.KubernetesClientID+")", "toolsets-test-g6-client"); err != nil {
 		return nil, err
 	}
-	verdicts = append(verdicts, fmt.Sprintf("PASS: G6 boundary — the grant is the principal's session (grantScope: session): %s under a fresh id_token of client %s resolves %s to the same %d tools, %s and %s through client %s resolve none (toolset_unmatched names the selector)", user.Email, config.AgentPlatformClientID, toolsetFixtureSelector, len(freshNames), other.Email, user.Email, config.KubernetesClientID))
+	verdicts = append(verdicts, fmt.Sprintf("PASS: G6 boundary — the grant is the principal's session (grantScope: session): %s under a fresh id_token of the portal's client %s resolves %s to the same %d tools, %s and %s through client %s resolve none (toolset_unmatched names the selector)", user.Email, portal.id, toolsetFixtureSelector, len(freshNames), other.Email, user.Email, config.KubernetesClientID))
 
 	if opts.SkipChat {
 		note("skipping the model turns (--skip-chat): the real agent's view of the fixture was not exercised")
@@ -664,4 +647,22 @@ func deploymentImage(ns, name string) string {
 	}
 	image, _, _ := unstructured.NestedString(first, "image")
 	return image
+}
+
+// oidcClient is a Dex client the lab can run a password grant on, with the
+// scope that gives its token the audiences muster accepts.
+type oidcClient struct {
+	id, secret, scope string
+}
+
+// portalClientOf is the client whose id_token the portal forwards to muster:
+// its own client from the dedicated-portal-client chart on, agent-platform
+// before. muster's principal carries azp, so only a token of this client
+// shares the portal's muster session.
+func portalClientOf(cfg *config.Config) oidcClient {
+	if cfg.DedicatedPortalClientChart() {
+		return oidcClient{config.BackstageClientID, config.BackstageClientSecret,
+			musterLoginScopes + " " + crossClientScopePrefix + config.AgentPlatformClientID}
+	}
+	return oidcClient{config.AgentPlatformClientID, config.AgentPlatformClientSecret, musterLoginScopes}
 }

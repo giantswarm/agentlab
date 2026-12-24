@@ -13,7 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
 )
 
 // Agent Substrate's control API (ate-api-server) as a client outside the

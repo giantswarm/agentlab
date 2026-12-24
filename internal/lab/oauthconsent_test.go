@@ -56,7 +56,7 @@ func TestConsentWalkDoesNotSubmitCredentialsToAnotherProvider(t *testing.T) {
 	flow := newConsentProofFlow(browser, &consentMetadata{Issuer: testConsentIssuer}, testConsentIssuer)
 	flow.providerOrigin = "https://dex.example"
 	flow.upstream = foreign.URL + "/auth/local"
-	_, err = flow.authenticate(t.Context(), &config.User{Email: "person@example.com", Password: "fixture"})
+	_, err = flow.authenticate(t.Context(), &config.User{Email: "person@example.com", Password: fixtureName})
 	require.ErrorContains(t, err, "configured identity provider")
 	require.Zero(t, requests)
 }

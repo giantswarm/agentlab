@@ -26,6 +26,9 @@ const (
 	// statusAuthRequired is muster's status of an answer that waits for a
 	// sign-in (auth_required), in a tool result and in /auth/login's answer.
 	statusAuthRequired = "auth_required"
+	// statusConnected is /auth/login's answer for a server the person
+	// already holds a grant for.
+	statusConnected = "connected"
 	// argumentsKey is the tool arguments of a tools/call and of call_tool.
 	argumentsKey    = "arguments"
 	resourceTypeKey = "resourceType"

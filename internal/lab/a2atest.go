@@ -23,7 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // The A2A proof: turns over native gRPC through the edge, as the surfaces
@@ -288,7 +288,7 @@ func A2ATest(cfg *config.Config, email string, opts A2ATestOptions) error {
 	if err := assertMusterAttribution(user.Email, subject, hitlStarted); err != nil {
 		return err
 	}
-	note("muster: the tool calls as %s (%s or %s), tools/call by the token's subject", user.Email, musterTokenAccepted, musterActorBearerAccepted)
+	note("muster: the tool calls as %s (%s or %s), tools/call by the token's subject", user.Email, musterTokenAcceptedLog, musterActorBearerAccepted)
 
 	step("HITL: a rejected tool_approval_request ends the task without the tool call")
 	// On a fresh instance: the first one's conversation already holds the
@@ -349,7 +349,7 @@ func A2ATest(cfg *config.Config, email string, opts A2ATestOptions) error {
 	}
 	var mine []string
 	for _, session := range left {
-		if session.GetAgent().GetName() == a2aTestAgent {
+		if session.GetAgent().GetRef().GetName() == a2aTestAgent {
 			mine = append(mine, session.GetId())
 		}
 	}
@@ -402,7 +402,7 @@ func readControllerRoute() (*controllerRoute, error) {
 		}
 	}
 	slices.Sort(r.services)
-	for _, want := range []string{a2aService, "kagent.api.v1alpha1.SessionService", "kagent.api.v1alpha1.AgentService", "kagent.api.v1alpha1.AgentTemplateService", "kagent.api.v1alpha1.SystemService"} {
+	for _, want := range []string{a2aService, "kagent.api.v1.SessionService", "kagent.api.v1.AgentService", "kagent.api.v1.AgentTemplateService", "kagent.api.v1.SystemService"} {
 		if !slices.Contains(r.services, want) {
 			return nil, fmt.Errorf("GRPCRoute %s does not match service %s (it matches %v)", kagentControllerRoute, want, r.services)
 		}
@@ -519,7 +519,7 @@ func proveEdgeRefusesWithoutToken(cfg *config.Config) error {
 }
 
 // apiSystemService is the kagent service the raw probes post to.
-const apiSystemService = "kagent.api.v1alpha1.SystemService"
+const apiSystemService = "kagent.api.v1.SystemService"
 
 // grpcContentType frames a request as gRPC on the wire.
 const grpcContentType = "application/grpc"
@@ -576,7 +576,7 @@ func edgePostWithoutToken(cfg *config.Config, contentType string, body []byte) (
 }
 
 // findListing is the roster entry of one Agent among the listed ones.
-func findListing(agents []*apiv1alpha1.Agent, templates []*apiv1alpha1.AgentTemplate, name string) (agentListing, error) {
+func findListing(agents []*apiv1.Agent, templates []*apiv1.AgentTemplate, name string) (agentListing, error) {
 	var names []string
 	byRef := templatesByRef(templates)
 	for _, agent := range agents {
@@ -596,7 +596,7 @@ type timedTurn struct {
 }
 
 // turnOn drives one turn on the session, bounded by kagentTurnTimeout.
-func (a *kagentAPI) turnOn(session *apiv1alpha1.Session, msg *a2a.Message) (*timedTurn, error) {
+func (a *kagentAPI) turnOn(session *apiv1.Session, msg *a2a.Message) (*timedTurn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
 	defer cancel()
 	started := time.Now()
@@ -608,7 +608,7 @@ func (a *kagentAPI) turnOn(session *apiv1alpha1.Session, msg *a2a.Message) (*tim
 }
 
 // completedTurnOnce drives one turn that must end completed.
-func (a *kagentAPI) completedTurnOnce(session *apiv1alpha1.Session, prompt string) (*timedTurn, error) {
+func (a *kagentAPI) completedTurnOnce(session *apiv1.Session, prompt string) (*timedTurn, error) {
 	t, err := a.turnOn(session, userMessage(prompt))
 	if err != nil {
 		return nil, err
@@ -624,7 +624,7 @@ func (a *kagentAPI) completedTurnOnce(session *apiv1alpha1.Session, prompt strin
 // call), bounded by hitlDecisionTimeout rather than a count; a decision the
 // task answers with the same request again did not resume it. Returns the
 // settled turn and the tools decided on, in order.
-func (a *kagentAPI) decideUntilSettled(session *apiv1alpha1.Session, paused *timedTurn, approve bool, reason string) (*turn, []string, error) {
+func (a *kagentAPI) decideUntilSettled(session *apiv1.Session, paused *timedTurn, approve bool, reason string) (*turn, []string, error) {
 	current := paused.turn
 	var decided []string
 	deadline := time.Now().Add(hitlDecisionTimeout)
@@ -683,7 +683,7 @@ type streamed struct {
 // (on its first artifact, or cancelAfterWorking after the working state),
 // drains the stream to its end and reads the task back: CancelTask's answer
 // and GetTask must both say canceled.
-func (a *kagentAPI) cancelRunningTurn(session *apiv1alpha1.Session, prompt string) (*canceledTurn, error) {
+func (a *kagentAPI) cancelRunningTurn(session *apiv1.Session, prompt string) (*canceledTurn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
 	defer cancel()
 	events := make(chan streamed)
@@ -825,7 +825,7 @@ type sessionDeleted struct {
 func deleteThroughManager(ctx context.Context, ms *musterSession, id string) (*sessionDeleted, error) {
 	var env *toolEnvelope
 	if err := untilSettled(ctx, "delete_session", id, sessionSettleTimeout, func(err error) bool {
-		return strings.Contains(err.Error(), notYetSettledMessage)
+		return unsettledAnswer(err.Error())
 	}, func() (err error) {
 		if env, err = ms.callToolEnvelope(agentManagerToolPrefix+"delete_session", map[string]any{deleteSessionIDArg: id}); err != nil {
 			return err
@@ -891,7 +891,7 @@ type musterCalls struct {
 }
 
 // musterCallsSince reads muster's log lines since the instant: muster's
-// security audit `forwarded_id_token_accepted` carries the person's email,
+// security audit `forwarded_id_token_accepted` carries the person's email_hash,
 // its `tools/call request` the Dex subject (muster prints a prefix of it).
 func musterCallsSince(since time.Time, email, subject string) (musterCalls, error) {
 	logs, err := musterLogSince(since)
@@ -985,19 +985,13 @@ func musterCallsIn(logs string, since time.Time, email, subject string) musterCa
 			Msg     string    `json:"msg"`
 			Tool    string    `json:"tool"`
 			Subject string    `json:"subject"`
-			Audit   struct {
-				EventType string `json:"event_type"`
-				Details   struct {
-					Email string `json:"email"`
-				} `json:"details"`
-			} `json:"audit"`
 		}
 		start := strings.IndexByte(line, '{')
 		if start < 0 || json.Unmarshal([]byte(line[start:]), &entry) != nil || entry.Time.Before(since) {
 			continue
 		}
 		switch {
-		case entry.Msg == "security_audit" && entry.Audit.EventType == "forwarded_id_token_accepted" && entry.Audit.Details.Email == email:
+		case loggedAcceptedToken(line, email):
 			calls.accepted++
 		case entry.Msg == "tools/call request" && entry.Tool == "call_tool" && subjectMatches(entry.Subject, subject):
 			calls.calls++

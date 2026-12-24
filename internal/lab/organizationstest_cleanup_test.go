@@ -65,7 +65,7 @@ func TestDeleteIntentRefusal(t *testing.T) {
 }
 
 // TestRequireSessionErasedRetriesTransportErrorsOnly: the cleanup proof's
-// reads of the erased session try a transport error (Unavailable, the
+// read of the erased session tries a transport error (Unavailable, the
 // controller restarting) again within endStateReadTimeout, and judge every
 // other answer at once: NotFound and PermissionDenied pass, a session still
 // there or another error fails. Past the bound the proof fails with the
@@ -78,23 +78,21 @@ func TestRequireSessionErasedRetriesTransportErrorsOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		live          bool
-		get, resume   []error
+		get           []error
 		wantCalls     []string
 		wantErr       string
 		wantErrorCode codes.Code
 	}{
-		{name: "a restart before each read is waited out", get: []error{reset, reset}, resume: []error{reset},
-			wantCalls: []string{getSessionMethod, getSessionMethod, getSessionMethod, resumeSessionMethod, resumeSessionMethod}},
+		{name: "a restart before the read is waited out", get: []error{reset, reset},
+			wantCalls: []string{getSessionMethod, getSessionMethod, getSessionMethod}},
+		{name: "NotFound on the read passes at once",
+			wantCalls: []string{getSessionMethod}},
 		{name: "PermissionDenied on the read passes at once", get: []error{status.Error(codes.PermissionDenied, "no")},
-			wantCalls: []string{getSessionMethod, resumeSessionMethod}},
+			wantCalls: []string{getSessionMethod}},
 		{name: "a session still there fails at once", live: true,
 			wantCalls: []string{getSessionMethod}, wantErr: "retains session"},
 		{name: "an unknown read error fails at once", get: []error{status.Error(codes.Internal, "boom")},
 			wantCalls: []string{getSessionMethod}, wantErr: "boom", wantErrorCode: codes.Internal},
-		{name: "an unknown resume error fails at once", resume: []error{status.Error(codes.Internal, "boom")},
-			wantCalls: []string{getSessionMethod, resumeSessionMethod}, wantErr: "not proven unrunnable", wantErrorCode: codes.Internal},
-		{name: "a resume tried again that meets runtime work fails", resume: []error{reset, status.Error(codes.FailedPrecondition, notYetSettledMessage)},
-			wantCalls: []string{getSessionMethod, resumeSessionMethod, resumeSessionMethod}, wantErr: "found its runtime work running", wantErrorCode: codes.FailedPrecondition},
 		{name: "a transport error past the bound fails with it", get: slices.Repeat([]error{reset}, 1000),
 			wantErr: "no final answer within 500ms", wantErrorCode: codes.Unavailable},
 	} {
@@ -103,7 +101,7 @@ func TestRequireSessionErasedRetriesTransportErrorsOnly(t *testing.T) {
 			if tc.live {
 				f.sessions[fakeSessionID] = fakeSession(fakeSessionID, fakeToken, a2aTestAgent)
 			}
-			f.answers = map[string][]error{getSessionMethod: tc.get, resumeSessionMethod: tc.resume}
+			f.answers = map[string][]error{getSessionMethod: tc.get}
 			api := f.serve(t, fakeToken)
 			started := time.Now()
 			err := requireSessionErased(t.Context(), api, fakeSessionID)

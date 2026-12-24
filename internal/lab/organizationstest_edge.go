@@ -1,7 +1,6 @@
 package lab
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,7 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -41,68 +40,13 @@ const (
 	// groups in, as the API server reads it (--oidc-groups-claim).
 	tenantsTestGroupsClaim = "groups"
 	// edgeUpdateConflictWait bounds the member's update retries while the
-	// controller's cached read of a new Agent is stale (HACKS.md U37).
+	// controller's cached read of a new Agent is stale.
 	edgeUpdateConflictWait = 30 * time.Second
 	// organizationsTestEdgeChange is the change label's value.
 	organizationsTestEdgeChange = "changed"
 	// agentKind is the kind of a kagent Agent.
 	agentKind = "Agent"
 )
-
-// The kagent controller's ConfigMap keys of its authorizer.
-const (
-	authorizationModeKey           = "KAGENT_AUTHORIZATION_MODE"
-	authorizationUsernamePrefixKey = "KAGENT_AUTHORIZATION_USERNAME_PREFIX"
-	authorizationGroupsClaimKey    = "KAGENT_AUTHORIZATION_GROUPS_CLAIM"
-	authorizationGroupsPrefixKey   = "KAGENT_AUTHORIZATION_GROUPS_PREFIX"
-)
-
-// controllerAuthorization is the kagent controller's authorizer as its
-// ConfigMap configures it.
-type controllerAuthorization struct {
-	mode, usernamePrefix, groupsClaim, groupsPrefix string
-}
-
-// controllerAuthorizationFrom reads the KAGENT_AUTHORIZATION_* keys; a key
-// that is not there is the controller's default (noop, no claim, no prefix).
-func controllerAuthorizationFrom(data map[string]string) controllerAuthorization {
-	return controllerAuthorization{
-		mode:           data[authorizationModeKey],
-		usernamePrefix: data[authorizationUsernamePrefixKey],
-		groupsClaim:    data[authorizationGroupsClaimKey],
-		groupsPrefix:   data[authorizationGroupsPrefixKey],
-	}
-}
-
-// problem words what keeps the authorizer from judging the lab's people as
-// the API server does, "" when nothing does: the kubernetes mode, the groups
-// read from the lab's claim, and the lab API server's oidc: prefixes.
-func (a controllerAuthorization) problem() string {
-	switch {
-	case a.mode != authorizationModeKubernetes:
-		return fmt.Sprintf("the kagent controller runs authorization mode %q, not %s: every signed-in person sees and runs every organization's agents. It needs kagent 1.19 or later with kagent.controller.authorization.mode kubernetes — agent-platform 4.151 or later (`agentlab configure --chart-version <version>`, then `agentlab platform`)",
-			cmp.Or(a.mode, "noop"), authorizationModeKubernetes)
-	case a.groupsClaim != tenantsTestGroupsClaim:
-		return fmt.Sprintf("the kagent controller reads the groups from claim %q, not %q: a member bound by group is refused (kagent.controller.authorization.groupsClaim)", a.groupsClaim, tenantsTestGroupsClaim)
-	case a.usernamePrefix != apiserverUserPrefix || a.groupsPrefix != apiserverUserPrefix:
-		return fmt.Sprintf("the kagent controller reviews users with prefix %q and groups with %q, the lab's API server binds both with %q: `agentlab platform` with this agentlab renders kagent.controller.authorization.usernamePrefix and groupsPrefix",
-			a.usernamePrefix, a.groupsPrefix, apiserverUserPrefix)
-	}
-	return ""
-}
-
-// readControllerAuthorization reads the authorizer's settings off the kagent
-// controller's ConfigMap.
-func readControllerAuthorization() (controllerAuthorization, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
-	defer cancel()
-	cm, err := getObject(ctx, gvrConfigMaps, kagentNamespace, kagentControllerConfigMap)
-	if err != nil {
-		return controllerAuthorization{}, fmt.Errorf("the kagent controller's ConfigMap %s/%s: %w", kagentNamespace, kagentControllerConfigMap, err)
-	}
-	data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
-	return controllerAuthorizationFrom(data), nil
-}
 
 // isPermissionDenied reports whether the controller refused a call for want
 // of RBAC: PermissionDenied on a kagent service call, the A2A error the SDK
@@ -136,7 +80,7 @@ func (s refSet) String() string {
 }
 
 // refsOf is the set of the listed agents.
-func refsOf(agents []*apiv1alpha1.Agent) refSet {
+func refsOf(agents []*apiv1.Agent) refSet {
 	set := refSet{}
 	for _, a := range agents {
 		set[agentTenant(a.GetRef())] = true
@@ -195,21 +139,24 @@ func agentsIn(namespaces ...string) (refSet, error) {
 // listAgentsIn is AgentService/ListAgents of one namespace, or of every
 // namespace the caller may list when ns is empty — the roster call of
 // klaus-gateway and the portal across tenants.
-func (a *kagentAPI) listAgentsIn(ctx context.Context, ns string) ([]*apiv1alpha1.Agent, error) {
-	resp, err := a.agents.ListAgents(a.callCtx(ctx), &apiv1alpha1.ListAgentsRequest{Namespace: ns})
+func (a *kagentAPI) listAgentsIn(ctx context.Context, ns string) ([]*apiv1.Agent, error) {
+	agents, err := collectPages(func(page *apiv1.PageRequest) ([]*apiv1.Agent, *apiv1.PageResponse, error) {
+		resp, err := a.agents.ListAgents(a.callCtx(ctx), &apiv1.ListAgentsRequest{Namespace: ns, Page: page})
+		return resp.GetAgents(), resp.GetPage(), err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("ListAgents: %w", err)
 	}
-	return resp.GetAgents(), nil
+	return agents, nil
 }
 
 // agentResourceOf is an Agent as the controller's write calls take it.
-func agentResourceOf(obj map[string]any) (*apiv1alpha1.StructuredObject, error) {
+func agentResourceOf(obj map[string]any) (*apiv1.StructuredObject, error) {
 	value, err := structpb.NewStruct(obj)
 	if err != nil {
 		return nil, err
 	}
-	return &apiv1alpha1.StructuredObject{ApiVersion: kagentAPIVersion, Kind: agentKind, Value: value}, nil
+	return &apiv1.StructuredObject{ApiVersion: kagentAPIVersion, Kind: agentKind, Value: value}, nil
 }
 
 // edgeAgent is the Agent the editor writes: the template of the
@@ -224,7 +171,7 @@ func edgeAgent(ns, template string, labels map[string]string) map[string]any {
 	if len(labels) > 0 {
 		u.SetLabels(labels)
 	}
-	_ = unstructured.SetNestedField(u.Object, template, crSpec, "templateRef", nameKey)
+	_ = unstructured.SetNestedField(u.Object, template, crSpec, agentTemplateKey, templateRefKey, nameKey)
 	_ = unstructured.SetNestedField(u.Object, klausGatewayNoHarness, crSpec, "harnessRef", nameKey)
 	return u.Object
 }
@@ -236,7 +183,7 @@ func (a *kagentAPI) createAgent(ctx context.Context, obj map[string]any) error {
 		return err
 	}
 	ref := refOfObject(obj)
-	_, err = a.agents.CreateAgent(a.callCtx(ctx), &apiv1alpha1.CreateAgentRequest{Ref: ref, Resource: res})
+	_, err = a.agents.CreateAgent(a.callCtx(ctx), &apiv1.CreateAgentRequest{Ref: ref, Resource: res})
 	return err
 }
 
@@ -245,27 +192,27 @@ func (a *kagentAPI) updateAgent(ctx context.Context, obj map[string]any) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.agents.UpdateAgent(a.callCtx(ctx), &apiv1alpha1.UpdateAgentRequest{Ref: refOfObject(obj), Resource: res})
+	_, err = a.agents.UpdateAgent(a.callCtx(ctx), &apiv1.UpdateAgentRequest{Ref: refOfObject(obj), Resource: res})
 	return err
 }
 
-func (a *kagentAPI) deleteAgent(ctx context.Context, ref *apiv1alpha1.ResourceReference) error {
-	_, err := a.agents.DeleteAgent(a.callCtx(ctx), &apiv1alpha1.DeleteAgentRequest{Ref: ref})
+func (a *kagentAPI) deleteAgent(ctx context.Context, ref *apiv1.ResourceReference) error {
+	_, err := a.agents.DeleteAgent(a.callCtx(ctx), &apiv1.DeleteAgentRequest{Ref: ref})
 	return err
 }
 
 // refOfObject is an object's namespace and name.
-func refOfObject(obj map[string]any) *apiv1alpha1.ResourceReference {
+func refOfObject(obj map[string]any) *apiv1.ResourceReference {
 	u := unstructured.Unstructured{Object: obj}
-	return &apiv1alpha1.ResourceReference{Namespace: u.GetNamespace(), Name: u.GetName()}
+	return &apiv1.ResourceReference{Namespace: u.GetNamespace(), Name: u.GetName()}
 }
 
 // allCreatorsSessions is ListSessions with all_creators narrowed to an
 // Agent: every creator's conversations of it, which only a holder of a
 // cluster-wide list on sessions may read.
-func (a *kagentAPI) allCreatorsSessions(ctx context.Context, agent *apiv1alpha1.ResourceReference) ([]*apiv1alpha1.Session, error) {
-	resp, err := a.sessions.ListSessions(a.callCtx(ctx), &apiv1alpha1.ListSessionsRequest{
-		Page: &apiv1alpha1.PageRequest{Limit: listPageLimit}, Agent: agent, AllCreators: true,
+func (a *kagentAPI) allCreatorsSessions(ctx context.Context, agent *apiv1.ResourceReference) ([]*apiv1.Session, error) {
+	resp, err := a.sessions.ListSessions(a.callCtx(ctx), &apiv1.ListSessionsRequest{
+		Page: &apiv1.PageRequest{Limit: listPageLimit}, Agent: agent, AllCreators: true,
 	})
 	if err != nil {
 		return nil, err
@@ -276,7 +223,7 @@ func (a *kagentAPI) allCreatorsSessions(ctx context.Context, agent *apiv1alpha1.
 // firstMessageTo sends a first A2A message to an Agent with no Session — a
 // conversation the controller starts for the caller — and returns the
 // stream's first error.
-func (a *kagentAPI) firstMessageTo(ctx context.Context, agent *apiv1alpha1.ResourceReference, prompt string) error {
+func (a *kagentAPI) firstMessageTo(ctx context.Context, agent *apiv1.ResourceReference, prompt string) error {
 	for _, err := range a.a2a.SendStreamingMessage(a.a2aCtx(ctx), &a2a.SendMessageRequest{Tenant: agentTenant(agent), Message: userMessage(prompt)}) {
 		if err != nil {
 			return err
@@ -341,8 +288,8 @@ func (e *organizationsEdge) run() ([]organizationVerdict, [2]refSet, error) {
 	a, b := e.namespaces[0], e.namespaces[1]
 	alice, bob := e.members[0], e.members[1]
 	aliceAPI := e.apis[0]
-	agentA := &apiv1alpha1.ResourceReference{Namespace: a, Name: organizationsTestAgent}
-	agentB := &apiv1alpha1.ResourceReference{Namespace: b, Name: organizationsTestAgent}
+	agentA := &apiv1.ResourceReference{Namespace: a, Name: organizationsTestAgent}
+	agentB := &apiv1.ResourceReference{Namespace: b, Name: organizationsTestAgent}
 
 	step("[%s] ListAgents across namespaces as each member: their own organization's agent, nothing of the other's (the platform tenant in %s not judged)", surfaceKagent, kagentNamespace)
 	for i, api := range e.apis {
@@ -371,7 +318,7 @@ func (e *organizationsEdge) run() ([]organizationVerdict, [2]refSet, error) {
 		return nil, rosters, fmt.Errorf("ListSessions all_creators on %s as the admin (cluster-admin): %w", agentTenant(agentB), err)
 	}
 	since := time.Now()
-	_, err = aliceAPI.sessions.CreateSession(aliceAPI.callCtx(ctx), &apiv1alpha1.CreateSessionRequest{Agent: agentB, RequestId: uuid.NewString()})
+	_, err = aliceAPI.sessions.CreateSession(aliceAPI.callCtx(ctx), &apiv1.CreateSessionRequest{Agent: agentB, RequestId: uuid.NewString()})
 	if err := wantDenied(fmt.Sprintf("%s's CreateSession on %s", alice.Email, agentTenant(agentB)), err); err != nil {
 		return nil, rosters, fmt.Errorf("FAIL [%s] %w", surfaceKagent, err)
 	}
@@ -406,12 +353,11 @@ func (e *organizationsEdge) run() ([]organizationVerdict, [2]refSet, error) {
 	}
 	// The controller writes the update over its cached read of the Agent,
 	// which a create a moment ago leaves stale: the API server's conflict
-	// comes back as Internal (kagent's kubecrud Update), so a few tries
-	// (HACKS.md U37).
+	// comes back as Aborted, which asks the client to reload and retry.
 	var updateErr error
 	waitFor(int(edgeUpdateConflictWait/pollInterval), pollInterval, func() bool {
 		updateErr = aliceAPI.updateAgent(ctx, edgeAgent(a, organizationsTestAgent, map[string]string{organizationsTestEdgeLabel: organizationsTestEdgeChange}))
-		return updateErr == nil || status.Code(updateErr) != codes.Internal
+		return updateErr == nil || status.Code(updateErr) != codes.Aborted
 	})
 	if updateErr != nil {
 		return nil, rosters, fmt.Errorf("the twin: %s's UpdateAgent %s/%s: %w", alice.Email, a, organizationsTestEdgeAgent, updateErr)
@@ -423,7 +369,7 @@ func (e *organizationsEdge) run() ([]organizationVerdict, [2]refSet, error) {
 	if changed != organizationsTestEdgeChange {
 		return nil, rosters, fmt.Errorf("the twin: the update was accepted but Agent %s/%s carries %s=%q", a, organizationsTestEdgeAgent, organizationsTestEdgeLabel, changed)
 	}
-	if err := aliceAPI.deleteAgent(ctx, &apiv1alpha1.ResourceReference{Namespace: a, Name: organizationsTestEdgeAgent}); err != nil {
+	if err := aliceAPI.deleteAgent(ctx, &apiv1.ResourceReference{Namespace: a, Name: organizationsTestEdgeAgent}); err != nil {
 		return nil, rosters, fmt.Errorf("the twin: %s's DeleteAgent %s/%s: %w", alice.Email, a, organizationsTestEdgeAgent, err)
 	}
 	other, err := getAgentObject(b, organizationsTestAgent)
@@ -478,7 +424,7 @@ func deniedWrites(email string, writes []agentWrite) error {
 
 // unchangedAgent checks a refused update and delete left the Agent as it
 // was: there, without the change label.
-func unchangedAgent(ref *apiv1alpha1.ResourceReference) error {
+func unchangedAgent(ref *apiv1.ResourceReference) error {
 	obj, err := getAgentObject(ref.GetNamespace(), ref.GetName())
 	if err != nil {
 		return fmt.Errorf("%s after the refused delete: %w", agentTenant(ref), err)

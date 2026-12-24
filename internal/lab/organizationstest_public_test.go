@@ -254,7 +254,7 @@ func TestMusterWindow(t *testing.T) {
 	)
 	since := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	accepted := func(stamp string) string {
-		return `{"time":"` + stamp + `","level":"INFO","msg":"security_audit","audit":{"event_type":"` + musterTokenAccepted + `","details":{"email":"` + alice + `"}}}`
+		return `{"time":"` + stamp + `","level":"INFO","msg":"security_audit","audit":{"event_type":"` + musterTokenAcceptedLog + `","details":{"email":"` + alice + `"}}}`
 	}
 	actor := func(stamp, who string) string {
 		return `{"time":"` + stamp + `","level":"INFO","msg":"[AUDIT] ` + musterActorBearerAccepted + ` subject=` + who + `... target=muster","subsystem":"AUDIT"}`
@@ -301,7 +301,7 @@ func TestMusterWindow(t *testing.T) {
 // muster serves the fixture to an organization's namespaces only with its
 // host in outbound.privateHosts; the problem names the host and the fix.
 func TestMusterTenancyPrivateHostProblem(t *testing.T) {
-	listed, err := parseMusterTenancy("outbound:\n  privateHosts:\n    - " + publicMCPHost + "\n")
+	listed, err := parseMusterConfig("outbound:\n  privateHosts:\n    - " + publicMCPHost + "\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestMusterTenancyPrivateHostProblem(t *testing.T) {
 		"no outbound":  "aggregator: {}\n",
 		"another host": "outbound:\n  privateHosts:\n    - mcp.internal.example.com\n",
 	} {
-		tenancy, err := parseMusterTenancy(file)
+		tenancy, err := parseMusterConfig(file)
 		if err != nil {
 			t.Fatal(err)
 		}

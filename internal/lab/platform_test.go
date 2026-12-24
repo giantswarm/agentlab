@@ -196,7 +196,7 @@ func mcpServerObject(name, state string) *unstructured.Unstructured {
 		fieldMetadata:   map[string]any{nameKey: name, fieldNamespace: platformNamespace},
 	}}
 	if state != "" {
-		u.Object[fieldStatus] = map[string]any{"state": state}
+		u.Object[fieldStatus] = map[string]any{fieldState: state}
 	}
 	return u
 }

@@ -1531,7 +1531,7 @@ func (p *credentialsProof) fluxApplied() (string, error) {
 // the fixture's issuer (HACKS.md U53).
 func (p *credentialsProof) tenantSignInCheck() organizationCheck {
 	c := organizationCheck{surface: surfaceMuster, boundary: "a sign-in an organization namespace's MCP server needs is elicited attributed to its <namespace>/<name> key"}
-	tenancy, err := readMusterTenancy()
+	tenancy, err := readMusterConfig()
 	if err != nil {
 		c.run = func() (string, error) { return "", err }
 		return c

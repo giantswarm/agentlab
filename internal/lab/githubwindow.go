@@ -20,6 +20,10 @@ const gitHubRateLimitURL = "https://api.github.com/rate_limit"
 // not something to sleep through.
 const gitHubWindowMaxWait = 65 * time.Minute
 
+// gitHubWindowRecheck is how often the wait re-reads the window, so it ends
+// once the window has room again rather than at the reported reset.
+const gitHubWindowRecheck = time.Minute
+
 // Seams the tests replace: the endpoint, the clock, the wait and the look at
 // whether the lab's consumers carry a token of their own.
 var (
@@ -86,7 +90,8 @@ func readGitHubWindow() (gitHubWindow, error) {
 // awaitGitHubWindow prints the GitHub API window before a proof step that
 // resolves skills through GitHub (the portal's discovery, agent-manager's
 // list_skills and create_agent) and, when fewer than need requests are left,
-// waits once — bounded — until it resets rather than letting the step fail on
+// waits — bounded by the reset — re-reading the window every
+// gitHubWindowRecheck until it has room, rather than letting the step fail on
 // a truncated listing. need is what the proof spends of the window; a run
 // that starts with less would fail part-way. The consumers in the cluster
 // share this machine's egress address, so an unauthenticated read here is
@@ -113,11 +118,18 @@ func awaitGitHubWindow(what string, need int, portal bool) error {
 	if wait > gitHubWindowMaxWait {
 		wait = gitHubWindowMaxWait
 	}
-	note("the window holds fewer than the %d requests %s spends — waiting %s for it to reset at %s (one bounded wait; %s to call GitHub with a credential)", need, what, wait.Round(time.Second), w.Reset.Local().Format("15:04:05 MST"), gitHubCredentialHint)
-	gitHubSleep(wait)
-	if w, err = readGitHubWindow(); err != nil {
-		note("GitHub API window not re-read after the wait (%v); %s proceeds", err, what)
-		return nil
+	note("the window holds fewer than the %d requests %s spends — waiting up to %s for it to reset at %s, re-reading it every %s (%s to call GitHub with a credential)", need, what, wait.Round(time.Second), w.Reset.Local().Format("15:04:05 MST"), gitHubWindowRecheck, gitHubCredentialHint)
+	for waited := time.Duration(0); waited < wait; {
+		pause := min(gitHubWindowRecheck, wait-waited)
+		gitHubSleep(pause)
+		waited += pause
+		if w, err = readGitHubWindow(); err != nil {
+			note("GitHub API window not re-read during the wait (%v); %s proceeds", err, what)
+			return nil
+		}
+		if w.Remaining >= need {
+			break
+		}
 	}
 	note("%s", w)
 	if w.Remaining < need {

@@ -5,9 +5,14 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/giantswarm/agentlab/internal/config"
 )
 
 // TestMintLeafValidityWithinAppleCap pins the leaf's validity to at most
@@ -90,4 +95,24 @@ func TestLeafRemintReasonOverCap(t *testing.T) {
 	if got := leafRemintReason(cert, cert, []string{localhostName}); got != "validity exceeded Apple's 825-day cap" {
 		t.Errorf("leafRemintReason = %q, want the cap reason", got)
 	}
+}
+
+// TestEgressCABundle pins the egress gateway's bundle: the first readable
+// file of the host's public roots, then the lab CA, so upstreamCABundle,
+// which replaces the gateway's roots, keeps public origins verifying.
+func TestEgressCABundle(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, GenCerts("lab.example.test", false))
+	lab, err := os.ReadFile(caCertPath)
+	require.NoError(t, err)
+
+	roots := filepath.Join(t.TempDir(), "roots.pem")
+	require.NoError(t, os.WriteFile(roots, []byte("PUBLIC ROOTS"), 0o600))
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	bundle, err := egressCABundle(config.Default(), []string{missing, roots})
+	require.NoError(t, err)
+	require.Equal(t, "PUBLIC ROOTS\n"+string(lab), bundle)
+
+	_, err = egressCABundle(config.Default(), []string{missing})
+	require.ErrorContains(t, err, "no public roots on this host")
 }

@@ -59,7 +59,7 @@ func TestChatGPTSubscriptionValues(t *testing.T) {
 	if len(models) != 1 {
 		t.Fatalf("kagent.modelConfigs = %v, want the one entry", models)
 	}
-	want := map[string]any{nameKey: config.ChatGPTSubscriptionModelConfig, "provider": "OpenAI", modelField: config.DefaultChatGPTSubscriptionModel, credentialTypeKey: config.CredentialTypeChatGPT, "apiFormat": "responses"}
+	want := map[string]any{nameKey: config.ChatGPTSubscriptionModelConfig, "provider": "OpenAI", modelField: config.DefaultChatGPTSubscriptionModel, credentialTypeKey: "chatgptOAuth", "apiFormat": "responses"} // #nosec G101 -- the field value, no credential
 	if got, _ := models[0].(map[string]any); !maps.Equal(got, want) {
 		t.Errorf("kagent.modelConfigs[0] = %v, want %v (no apiKeySecret: the person's own login)", got, want)
 	}

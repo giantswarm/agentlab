@@ -13,11 +13,11 @@ import (
 func TestMusterCallsIn(t *testing.T) {
 	since := time.Date(2026, 9, 11, 17, 0, 0, 0, time.UTC)
 	logs := `{"time":"2026-09-11T16:59:59Z","level":"INFO","msg":"tools/call request","subject":"CiRjNGNl...","tool":"call_tool"}
-{"time":"2026-09-11T17:01:45.454362876Z","level":"INFO","msg":"security_audit","audit":{"event_type":"forwarded_id_token_accepted","details":{"email":"admin@lab.local"}}}
+{"time":"2026-09-11T17:01:45.454362876Z","level":"INFO","msg":"security event","event_type":"forwarded_id_token_accepted","details":{"email_hash":"204305da17438f85"}}
 {"time":"2026-09-11T17:01:45.454951896Z","level":"INFO","msg":"tools/call request","subsystem":"MCP-Protocol","subject":"CiRjNGNl...","tool":"call_tool"}
 {"time":"2026-09-11T17:01:45.460875333Z","level":"INFO","msg":"tool call","tool":"call_tool","outcome":"ok"}
 {"time":"2026-09-11T17:01:46Z","level":"INFO","msg":"tools/call request","subject":"CiRvdGhlcg...","tool":"call_tool"}
-{"time":"2026-09-11T17:01:47Z","level":"INFO","msg":"security_audit","audit":{"event_type":"forwarded_id_token_accepted","details":{"email":"dev@lab.local"}}}
+{"time":"2026-09-11T17:01:47Z","level":"INFO","msg":"security event","event_type":"forwarded_id_token_accepted","details":{"email_hash":"1dad10433c2ffe07"}}
 {"time":"2026-09-11T17:01:48Z","level":"INFO","msg":"tools/call request","subject":"CiRjNGNl...","tool":"list_tools"}
 garbage line
 `

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -65,9 +66,6 @@ const (
 	hitlDecisionApprove    = "approve"
 	hitlDecisionReject     = "reject"
 	musterTokenAcceptedLog = "forwarded_id_token_accepted"
-	// kagentUnsettledAnswer is in kagent's 409 to a session operation while
-	// the runtime's cleanup or lifecycle work is pending.
-	kagentUnsettledAnswer = "not yet settled"
 )
 
 // The prompts of the chat proof and their bounds.
@@ -344,7 +342,20 @@ type portalInstance struct {
 	Agent     struct {
 		Namespace string `json:"namespace"`
 		Name      string `json:"name"`
+		Ref       *struct {
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+		} `json:"ref"`
 	} `json:"agent"`
+}
+
+// agent is the agent the session is bound to: kagent 2 names it under
+// agent.ref, kagent 1.x flat on agent.
+func (i portalInstance) agent() portalAgentRef {
+	if r := i.Agent.Ref; r != nil {
+		return portalAgentRef{Namespace: r.Namespace, Name: r.Name}
+	}
+	return portalAgentRef{Namespace: i.Agent.Namespace, Name: i.Agent.Name}
 }
 
 // portalAgentRef names the agent a session or a message is for, the way the
@@ -470,10 +481,12 @@ func (ps *portalSession) deleteSession(id string) error {
 	var raw []byte
 	var err error
 	unsettled := 0
+	var unsettledText string
 	accepted := waitFor(int(portalQuiescentTimeout/pollInterval), pollInterval, func() bool {
 		status, raw, err = ps.kagentRequest(http.MethodDelete, kagentSessionsPath+"/"+id, nil)
-		if err == nil && status == http.StatusConflict && strings.Contains(string(raw), kagentUnsettledAnswer) {
+		if err == nil && status == http.StatusConflict && unsettledAnswer(string(raw)) {
 			unsettled++
+			unsettledText = string(raw)
 			return false
 		}
 		return true
@@ -488,7 +501,7 @@ func (ps *portalSession) deleteSession(id string) error {
 		return fmt.Errorf("DELETE %s/%s answered %d: %.300s", kagentSessionsPath, id, status, raw)
 	}
 	if unsettled > 0 {
-		note("DELETE %s/%s answered 409 %q %d time(s) before the session's lifecycle work settled", kagentSessionsPath, id, kagentUnsettledAnswer, unsettled)
+		note("DELETE %s/%s answered 409 %d time(s) before the session's lifecycle work settled, last: %.200s", kagentSessionsPath, id, unsettled, unsettledText)
 	}
 	var last int
 	gone := waitFor(int(portalSessionGoneTimeout/pollInterval), pollInterval, func() bool {
@@ -660,6 +673,55 @@ func loggedAcceptedToken(logs, email string) bool {
 	return false
 }
 
+// ensureMCPKubernetesSignIn is the portal's Sign in for the lab's
+// mcp-kubernetes while the person's server list shows it Auth Required: an
+// agent calls it with the person's own sign-in (grantScope subject), so
+// without one the first turn ends asking for it. The sign-in is walked
+// headlessly, as the person's browser would.
+func (ps *portalSession) ensureMCPKubernetesSignIn() error {
+	server := ps.cfg.MCPServerName()
+	status, payload, err := ps.musterGet("/servers" + installationQuery)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("muster /servers answered %d: %.200v", status, payload)
+	}
+	state := musterServerState(payload, server)
+	if state != mcpServerStateAuthRequired {
+		return nil
+	}
+	step("The portal's Sign in for %s as %s, completed headlessly: the agent's tool calls go out on the person's sign-in", server, ps.user.Email)
+	challenge, err := signInChallengeViaPortal(ps, server)
+	if errors.Is(err, errAlreadySignedIn) {
+		// The server list judges the portal's own session; the person's
+		// subject-scoped grant from an earlier sign-in serves the agent.
+		note("%s already holds a grant for %s (the server list showed %s for this session)", ps.user.Email, server, state)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := completeSignIn(challenge, ps.user); err != nil {
+		return fmt.Errorf("signing %s in to %s: %w", ps.user.Email, server, err)
+	}
+	note("%s signed in to %s through the portal", ps.user.Email, server)
+	return nil
+}
+
+// musterServerState is the state the portal's muster server list gives
+// server; "" when the list does not name it.
+func musterServerState(payload any, server string) string {
+	servers, _ := unwrapKey(payload, "mcpServers").([]any)
+	for _, s := range servers {
+		if m, ok := s.(map[string]any); ok && m[nameKey] == server {
+			state, _ := m["state"].(string)
+			return state
+		}
+	}
+	return ""
+}
+
 // codeword is the fact turn one tells and turn two must recall: a word the
 // model cannot guess, readable in the notes.
 func codeword() string {
@@ -701,6 +763,10 @@ func proveChat(primary *portalSession, others []*portalSession, agent portalAgen
 	}
 	note("installation %s reachable=%v; %s resolves to %s", platformRelease, installations.Installations[idx].Reachable, kagentMePath, email)
 
+	if err := primary.ensureMCPKubernetesSignIn(); err != nil {
+		return nil, err
+	}
+
 	word := codeword()
 	firstMessage := fmt.Sprintf("The codeword of this conversation is %s. %s", word, portalToolPrompt)
 	step("A session on %s/%s is started through %s%s with the first message, and its first turn's tool call reaches muster as %s", agent.Namespace, agent.Name, agentManagerToolPrefix, startSessionTool, email)
@@ -720,8 +786,8 @@ func proveChat(primary *portalSession, others []*portalSession, agent portalAgen
 	if instance.Creator != email {
 		return nil, fmt.Errorf("the instance's creator is %q, not the person %s", instance.Creator, email)
 	}
-	if instance.Agent.Name != agent.Name || instance.Agent.Namespace != agent.Namespace {
-		return nil, fmt.Errorf("the instance binds %s/%s, not %s/%s", instance.Agent.Namespace, instance.Agent.Name, agent.Namespace, agent.Name)
+	if bound := instance.agent(); bound != agent {
+		return nil, fmt.Errorf("the instance binds %s/%s, not %s/%s", bound.Namespace, bound.Name, agent.Namespace, agent.Name)
 	}
 	logLine, err := agentManagerStarted(sessionID, time.Since(started))
 	if err != nil {

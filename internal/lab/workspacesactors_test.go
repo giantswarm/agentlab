@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"strings"
@@ -12,25 +13,28 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
 )
 
 // TestWorkspacesActorTemplateFrom: the proof's template runs on the
-// Harness's worker pool and snapshot storage in the chart's gVisor sandbox,
-// and declares the two existing volumes, the mirrors mounted read-only.
+// Harness's worker pool, selected by kagent's pool name and namespace labels,
+// with the limits Substrate requires and no storage location of its own (a
+// preview field), and declares the two existing volumes, the mirrors mounted
+// read-only.
 func TestWorkspacesActorTemplateFrom(t *testing.T) {
-	got := workspacesActorTemplateFrom(workspacesActorRuntime{harness: "kagent/kagent", workerPool: "kagent-default", snapshotLocation: "s3://snapshots/proof"})
+	got := workspacesActorTemplateFrom(workspacesActorRuntime{harness: "kagent/kagent", workerPool: "kagent-default"})
 	if got.GetMetadata().GetName() != workspacesActorTemplate || got.GetMetadata().GetAtespace() != kagentNamespace {
 		t.Errorf("metadata = %v", got.GetMetadata())
 	}
-	if got.GetWorkerSelector().GetMatchLabels()[workspacesKagentWorkerPoolLabel] != "kagent-default" {
-		t.Errorf("worker selector = %v", got.GetWorkerSelector())
+	wantSelector := map[string]string{"kagent.dev/worker-pool-name": "kagent-default", "kagent.dev/worker-pool-namespace": kagentNamespace}
+	if !maps.Equal(got.GetWorkerSelector().GetMatchLabels(), wantSelector) {
+		t.Errorf("worker selector = %v, want %v", got.GetWorkerSelector().GetMatchLabels(), wantSelector)
 	}
-	if got.GetSandboxConfig().GetSandboxClass() != ateapi.SandboxClass_SANDBOX_CLASS_GVISOR || got.GetSandboxConfig().GetConfigName() != workspacesSandboxConfig {
-		t.Errorf("sandbox = %v", got.GetSandboxConfig())
-	}
-	if got.GetSnapshotConfig().GetStorageLocation() != "s3://snapshots/proof" {
+	if got.GetSnapshotConfig().GetStorageLocation() != "" || got.GetSnapshotConfig().GetPreferredFidelity() != ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY {
 		t.Errorf("snapshot config = %v", got.GetSnapshotConfig())
+	}
+	if limits := got.GetResources().GetLimits(); limits.GetCpuMillicores() <= 0 || limits.GetMemoryBytes() <= 0 {
+		t.Errorf("limits = %v, want CPU and memory", limits)
 	}
 	if len(got.GetContainers()) != 1 || got.GetContainers()[0].GetImage() != workspacesActorImage {
 		t.Fatalf("containers = %v, want one on %s", got.GetContainers(), workspacesActorImage)
@@ -96,16 +100,6 @@ func TestExistingVolumesUnsupported(t *testing.T) {
 	}
 }
 
-func TestParseWorkspacesBeat(t *testing.T) {
-	boot, n, err := parseWorkspacesBeat("boot 0b9f-11 beat 42: actor a, mirrors ref: refs/heads/main\n")
-	if err != nil || boot != "0b9f-11" || n != 42 {
-		t.Errorf("parseWorkspacesBeat = %q, %d, %v", boot, n, err)
-	}
-	if _, _, err := parseWorkspacesBeat("cat: can't open"); err == nil {
-		t.Error("a line without a beat parsed")
-	}
-}
-
 // TestWorkspacesActorScriptsParse: the scripts the actors and the reader
 // pods run are valid sh.
 func TestWorkspacesActorScriptsParse(t *testing.T) {
@@ -117,7 +111,6 @@ func TestWorkspacesActorScriptsParse(t *testing.T) {
 		"actor":        workspacesActorScript,
 		"reports":      workspacesActorReportsScript(time.Minute),
 		"after-actors": workspacesAfterActorsScript,
-		"beat-after":   workspacesBeatAfterScript("sessions/a/actor-beat", "0b9f-11", 42, time.Minute),
 	} {
 		if out, err := exec.Command(sh, "-n", "-c", script).CombinedOutput(); err != nil { //nolint:gosec // the proof's own scripts, parsed only
 			t.Errorf("%s script: %v\n%s", name, err, out)

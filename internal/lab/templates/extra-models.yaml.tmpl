@@ -5,8 +5,8 @@
 # platform` creates from the entry's apiKeyEnv on the host (or with a
 # placeholder for keyless endpoints: the kagent ADK runtime requires the
 # provider's env var to exist even when the endpoint never checks it).
-# A ChatGPT login (credentialType chatgptOAuth) names its Secret without a
-# key: the operator places it, agentlab only labels it for kagent's refresher.
+# A model on the ChatGPT Codex backend (an OpenAI entry whose baseUrl is that
+# backend) is keyless: no Secret, the person's own ChatGPT login serves it.
 # The managed-by label scopes pruning: entries removed from agentlab.yaml
 # are deleted on the next run; the lab's own ModelConfigs
 # (platform-models.yaml.tmpl) are never touched.
@@ -47,7 +47,7 @@ spec:
   anthropic:
     baseUrl: {{ .BaseURL }}
 {{- end }}
-{{- else if or .BaseURL .ReasoningEffort .APIFormat .CredentialType }}
+{{- else if or .BaseURL .ReasoningEffort .APIFormat }}
   openAI:
 {{- if .BaseURL }}
     baseUrl: {{ .BaseURL }}
@@ -57,9 +57,6 @@ spec:
 {{- end }}
 {{- if .APIFormat }}
     apiFormat: {{ .APIFormat }}
-{{- end }}
-{{- if .CredentialType }}
-    credentialType: {{ .CredentialType }}
 {{- end }}
 {{- end }}
 {{- end }}

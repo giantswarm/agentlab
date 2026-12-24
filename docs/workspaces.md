@@ -224,9 +224,8 @@ workspace volumes with it, and installs it under the new name.
    with a handle no PersistentVolume holds are refused at create, with
    ate-api-server's reason. Each actor reports through the volume: its own
    session's files and nothing of the other's, the mirrors readable and a
-   write into them refused, a file of its own written. Actor a is paused and
-   resumed: its heartbeat carries on with the same boot id, still reading its
-   file and the mirrors. Both actors are deleted; the PersistentVolume and
+   write into them refused, a file of its own written. Both actors are
+   deleted; the PersistentVolume and
    every file stay. A Substrate without existing volumes refuses the
    template, and the step reports the skip with that refusal. A fresh lab
    has no atespace `kagent` until kagent runs an actor there: the step
@@ -355,9 +354,11 @@ workspace's first cycle:
    directory untouched.
 7. **No workspace**: a Session started without a workspace on each Harness
    works in an empty directory with no mirrors.
-8. **Cleanup**: the Sessions suspended, the window waited out, a cycle
-   removes every directory and the Workspace reads `SessionsCleanedUp=True`;
-   one Session per Harness resumed works in a fresh directory.
+8. **Cleanup**: the Sessions suspended, the window waited out, a cycle keeps
+   every directory, as kagent still lists the Sessions, and the Workspace
+   reads `SessionsCleanedUp=True`; one Session per Harness resumed works in
+   its directory of before; the Sessions deleted, every directory goes with
+   no cycle requested.
 9. **Report**: each Session's timings (`start_session` called and answered,
    first turn sent, directory set up, first turn ended) in
    `workspaces-sessions-report.json` in the state directory, and as `timing`

@@ -1293,6 +1293,16 @@ func ensureSecretFromFiles(ns, name string, files map[string]string) error {
 	return ensureSecret(ns, name, corev1.SecretTypeOpaque, data)
 }
 
+// ensureConfigMap idempotently applies a ConfigMap with the given data.
+func ensureConfigMap(ns, name string, data map[string]string) error {
+	_, err := applyTyped(context.Background(), &corev1.ConfigMap{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+		Data:       data,
+	})
+	return err
+}
+
 // ensureTLSSecret idempotently applies a kubernetes.io/tls Secret from a
 // cert and key file — the type the Gateway API's certificateRefs require,
 // which ensureSecretFromFiles's generic secrets are not.

@@ -238,12 +238,6 @@ func passwordGrant(cfg *config.Config, clientID, clientSecret, email, password, 
 	return token, nil
 }
 
-// base64URLDecode decodes base64url with or without padding.
-func base64URLDecode(s string) ([]byte, error) {
-	s = strings.TrimRight(s, "=")
-	return base64.RawURLEncoding.DecodeString(s)
-}
-
 // decodeJWTClaims returns the (unverified) payload of a JWT as a JSON object.
 // Verification is the apiserver's and muster's job; this is display plumbing.
 func decodeJWTClaims(token string) (map[string]any, error) {

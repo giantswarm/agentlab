@@ -13,7 +13,7 @@ import (
 )
 
 // The egress proof's evidence is Substrate's egress gateway's own record of
-// the probe's actor, never the agent's reply: every connection the actor
+// the probe's actor: every connection the actor
 // opens is tunneled to the gateway, which writes
 //   - one access-log line per HTTP request (`request …`, info or error), the
 //     actor as ate.actor.name, the destination as http.host (tls.sni when TLS
@@ -137,12 +137,17 @@ func (rec egressGatewayRecord) declared(t egressProbeTarget) (string, error) {
 	return "", fmt.Errorf("%s, the Agent's declared origin, not reached from the actor, the gateway's record: %s", t.origin, got[len(got)-1])
 }
 
-// undeclared: the gateway answered the actor's request itself with its 403
-// and the policy's reason, and forwarded none.
-func (rec egressGatewayRecord) undeclared(t egressProbeTarget) (string, error) {
+// undeclared: the gateway forwarded no request of the actor to the host. It
+// answered one itself with its 403 and the policy's reason, or got none because
+// the actor could not resolve the name, as the probe's line reports. The record
+// must hold other requests of the actor, or it says nothing about this one.
+func (rec egressGatewayRecord) undeclared(t egressProbeTarget, probeLine string) (string, error) {
 	got := rec.requestsTo(t.undeclared, "")
 	if len(got) == 0 {
-		return "", rec.none(t.undeclared)
+		if len(rec.requests) == 0 || !nameUnresolved(probeLine) {
+			return "", rec.none(t.undeclared)
+		}
+		return fmt.Sprintf("%s not resolved by the actor (%s); the gateway's record: none of the actor's %d request(s) went there", t.undeclared, probeLine, len(rec.requests)), nil
 	}
 	if i := slices.IndexFunc(got, egressGatewayRequest.forwarded); i >= 0 {
 		return "", fmt.Errorf("%s, outside the Agent's egress, reached from the actor, the gateway's record: %s", t.undeclared, got[i])

@@ -15,8 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
 )
 
 // The drain case of the Substrate step proof: the roll of a multi-worker
@@ -27,11 +26,11 @@ import (
 // its workers too fast to meet that race, so the case forces it: from the
 // moment the candidate's ate-api-server pod is Ready, every worker pod of the
 // pool is deleted every substrateDrainEvery for substrateDrainFor (the way
-// the race was reproduced by hand), and the suspended conversation's resume
-// is issued while the drain runs — once the release before's ate-api-server
+// the race was reproduced by hand), and the turn that resumes the suspended
+// conversation is sent while the drain runs — once the release before's ate-api-server
 // pods are gone, so that it reaches the candidate (drainResume), which the
 // candidate's RPC log must show. The proof then requires every golden of the
-// lab in the layout the candidate writes with no terminal error, and the
+// lab back, kept or taken again, with no terminal error, and the
 // conversation resumed intact.
 
 const (
@@ -274,29 +273,30 @@ func podsWhere(pods []unstructured.Unstructured, keep func(image string) bool) [
 	return names
 }
 
-// drainResume is the suspended conversation's resume during the drain. It
-// is issued once the release before's ate-api-server pods are gone, so that
-// it reaches the candidate: the kagent controller holds one connection to the
-// ate-api Service for its lifetime, which the rollout moves only when the pod
-// behind it goes, and the candidate's first pod is Ready while the release
-// before's still serve — a resume issued then restores under the release
-// before, which the candidate's RPC log never shows. It is issued again, as a
-// client would, while kagent answers that it could not now (resumeAgain).
-// Its outcome is read by the resume step, the candidate's RPC log by the
-// restore step.
+// drainResume is the suspended conversation's resume during the drain: the
+// turn that resumes its actor. It is sent once the release before's
+// ate-api-server pods are gone, so that the resume reaches the candidate:
+// the callers hold their connections to the ate-api Service for their
+// lifetime, which the rollout moves only when the pod behind them goes, and
+// the candidate's first pod is Ready while the release before's still serve
+// — a resume issued then restores under the release before, which the
+// candidate's RPC log never shows. It is sent again, as a client would,
+// while kagent answers that it could not now (resumeAgain). Its answer is
+// judged by the resume step, the candidate's RPC log by the restore step.
 type drainResume struct {
-	done    chan struct{}
-	session *apiv1alpha1.Session
-	err     error
+	done  chan struct{}
+	reply string
+	err   error
 	// handover is when the release before's pods were gone, issuedAt the
 	// first attempt, answered the last answer; attempts counts them.
 	handover, issuedAt, answered time.Time
 	attempts                     int
 }
 
-// resumeDuringDrain issues the resume in the background once the drain has
-// begun and the release before's ate-api-server pods are gone; a drain that
-// ends with them still there is the error.
+// resumeDuringDrain sends the turn that resumes the conversation in the
+// background once the drain has begun and the release before's
+// ate-api-server pods are gone; a drain that ends with them still there is
+// the error.
 func (r *substrateStepRun) resumeDuringDrain(d *workerDrain) *drainResume {
 	res := &drainResume{done: make(chan struct{})}
 	go func() {
@@ -314,13 +314,13 @@ func (r *substrateStepRun) resumeDuringDrain(d *workerDrain) *drainResume {
 		}
 		res.handover = time.Now()
 		start, _ := d.window()
-		note("drain: no ate-api-server pod of the release before is left at +%s; resuming Session %s during the drain", res.handover.Sub(start).Round(time.Second), r.session)
+		note("drain: no ate-api-server pod of the release before is left at +%s; a turn resumes Session %s during the drain", res.handover.Sub(start).Round(time.Second), r.session)
 		for {
 			res.attempts++
 			if res.issuedAt.IsZero() {
 				res.issuedAt = time.Now()
 			}
-			res.session, res.err = r.api.resumeSession(ctx, r.session)
+			res.reply, res.err = r.resumeTurn(ctx)
 			res.answered = time.Now()
 			if res.err == nil || !resumeAgain(res.err) {
 				return
@@ -343,7 +343,7 @@ func (res *drainResume) worded(start time.Time) string {
 	if res.issuedAt.IsZero() {
 		return "the resume was not issued: " + res.err.Error()
 	}
-	outcome := "answered " + sessionState(res.session)
+	outcome := "answered"
 	if res.err != nil {
 		outcome = "ended: " + res.err.Error()
 	}
@@ -351,12 +351,11 @@ func (res *drainResume) worded(start time.Time) string {
 		res.issuedAt.Sub(start).Round(time.Second), res.handover.Sub(start).Round(time.Second), res.attempts, outcome, res.answered.Sub(start).Round(time.Second))
 }
 
-// resumeAgain reports an answer to ResumeSession a client issues the resume
-// again on: Unavailable (the controller's connection to ate-api moving with
-// the rollout, or a resume Substrate still deferred at the controller's own
-// bound) and Aborted (the operation pending from the attempt before, which
-// the next one continues). Any other — FailedPrecondition, the runtime lost —
-// is final; resumeSession has already waited out a "not yet settled".
+// resumeAgain reports an answer to the resuming turn a client sends it again
+// on: Unavailable (a connection to ate-api moving with the rollout, or a
+// resume Substrate still deferred) and Aborted (the operation pending from
+// the attempt before, which the next one continues). Any other —
+// FailedPrecondition, the runtime lost — is final.
 func resumeAgain(err error) bool {
 	switch status.Code(err) {
 	case codes.Unavailable, codes.Aborted:
@@ -489,12 +488,10 @@ func offsetWorded(d time.Duration) string {
 }
 
 // goldenSet is the golden of every ActorTemplate of the lab in ate-api, by
-// template: its tag, the snapshot layout it records (currentSnapshotLayout),
-// and the terminal error a template records; templates names every
-// ActorTemplate ate-api lists, with a golden or without.
+// template: its tag and the terminal error a template records; templates
+// names every ActorTemplate ate-api lists, with a golden or without.
 type goldenSet struct {
 	golden, failure map[string]string
-	layout          map[string]int32
 	templates       map[string]bool
 }
 
@@ -508,14 +505,13 @@ func readGoldens() (goldenSet, error) {
 	}
 	defer api.Close()
 	templates, err := ateTemplates(ctx, api, func(string) bool { return true })
-	set := goldenSet{golden: map[string]string{}, failure: map[string]string{}, layout: map[string]int32{}, templates: map[string]bool{}}
+	set := goldenSet{golden: map[string]string{}, failure: map[string]string{}, templates: map[string]bool{}}
 	for _, t := range templates {
 		name := t.GetMetadata().GetName()
 		set.templates[name] = true
 		status := t.GetStatus().GetGoldenSnapshotStatus()
 		if tag := status.GetGoldenTag(); tag.GetName() != "" {
 			set.golden[name] = tag.GetAtespace() + "/" + tag.GetName()
-			set.layout[name] = status.GetSnapshotLayout()
 		}
 		if msg := status.GetErrorMessage(); msg != "" {
 			set.failure[name] = msg
@@ -525,18 +521,17 @@ func readGoldens() (goldenSet, error) {
 }
 
 // goldensOff words what keeps the goldens after a step from passing: every
-// template that had a golden before and still exists must hold one in the
-// layout the candidate writes (goldenOff), and no template may record a
-// terminal error. A template ate-api no longer lists is a superseded
-// revision kagent deleted during the run, with nothing left to take again.
-// Empty when they pass.
-func goldensOff(before, after goldenSet, want int32) []string {
+// template that had a golden before and still exists must hold one, kept or
+// taken again, and no template may record a terminal error. A template
+// ate-api no longer lists is a superseded revision kagent deleted during the
+// run, with nothing left to take again. Empty when they pass.
+func goldensOff(before, after goldenSet) []string {
 	var off []string
 	for _, name := range slices.Sorted(maps.Keys(before.golden)) {
 		if !after.templates[name] {
 			continue
 		}
-		if o := goldenOff(before.golden[name], after.golden[name], after.layout[name], want); o != "" {
+		if o := goldenOff(before.golden[name], after.golden[name]); o != "" {
 			off = append(off, name+" "+o)
 		}
 	}
@@ -547,32 +542,24 @@ func goldensOff(before, after goldenSet, want int32) []string {
 }
 
 // goldenOff words what keeps one template's golden after a step from
-// passing, "" when it passes: the golden must be in the layout the candidate
-// writes — the one from before the step when it was in that layout already
-// (a step that keeps the layout keeps its goldens), a new one otherwise
-// (Substrate takes a golden in an older layout again).
-func goldenOff(was, now string, layout, want int32) string {
-	switch {
-	case now == "":
+// passing, "" when it passes: the template holds a golden, the one from
+// before the step or one Substrate took again.
+func goldenOff(was, now string) string {
+	if now == "" {
 		return fmt.Sprintf("has no golden (was %s)", was)
-	case layout == want:
-		return ""
-	case now == was:
-		return fmt.Sprintf("still holds %s, taken before the step in layout %d, not the layout %d the candidate writes", now, layout, want)
-	default:
-		return fmt.Sprintf("was taken again as %s in layout %d, not the layout %d the candidate writes", now, layout, want)
 	}
+	return ""
 }
 
-// awaitGoldensCurrent polls ate-api until every golden of before is in the
-// layout the candidate writes with no terminal error, or the timeout passes.
-func awaitGoldensCurrent(before goldenSet, want int32, timeout time.Duration) (goldenSet, error) {
+// awaitGoldensCurrent polls ate-api until every golden of before is back,
+// kept or taken again, with no terminal error, or the timeout passes.
+func awaitGoldensCurrent(before goldenSet, timeout time.Duration) (goldenSet, error) {
 	var after goldenSet
 	var off []string
 	var readErr error
 	done := waitFor(int(timeout/substrateStepPoll), substrateStepPoll, func() bool {
 		after, readErr = readGoldens()
-		off = goldensOff(before, after, want)
+		off = goldensOff(before, after)
 		return readErr == nil && len(off) == 0
 	})
 	if done {
@@ -581,12 +568,12 @@ func awaitGoldensCurrent(before goldenSet, want int32, timeout time.Duration) (g
 	if readErr != nil {
 		off = append(off, readErr.Error())
 	}
-	return after, fmt.Errorf("after the drain, not every golden is in the snapshot layout the candidate writes within %s: %s", timeout, strings.Join(off, "; "))
+	return after, fmt.Errorf("after the drain, not every golden is back without a terminal error within %s: %s", timeout, strings.Join(off, "; "))
 }
 
 // goldensWorded words the goldens after the step: each template's golden
-// kept in its layout, the one before and the one taken again, or the
-// template deleted during the run.
+// kept, the one before and the one taken again, or the template deleted
+// during the run.
 func goldensWorded(before, after goldenSet) string {
 	names := slices.Sorted(maps.Keys(before.golden))
 	if len(names) == 0 {
@@ -600,10 +587,10 @@ func goldensWorded(before, after goldenSet) string {
 			continue
 		}
 		if now == was {
-			pairs = append(pairs, fmt.Sprintf("%s keeps %s (layout %d)", name, now, after.layout[name]))
+			pairs = append(pairs, fmt.Sprintf("%s keeps %s", name, now))
 			continue
 		}
-		pairs = append(pairs, fmt.Sprintf("%s %s -> %s (layout %d -> %d)", name, was, now, before.layout[name], after.layout[name]))
+		pairs = append(pairs, fmt.Sprintf("%s %s -> %s", name, was, now))
 	}
 	return fmt.Sprintf("%d templates (%s)", len(names), strings.Join(pairs, "; "))
 }

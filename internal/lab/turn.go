@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -17,8 +16,34 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
+
+func dialTurnAPI(cfg *config.Config, email string) (*kagentAPI, error) {
+	user := cfg.FindUser(email)
+	if user == nil {
+		return nil, fmt.Errorf("no lab user %q in agentlab.yaml", email)
+	}
+	token, err := passwordGrant(cfg, config.AgentPlatformClientID, config.AgentPlatformClientSecret,
+		user.Email, user.Password, musterLoginScopes)
+	if err != nil {
+		return nil, err
+	}
+	return dialKagentAPI(cfg, token)
+}
+
+// ObserveSuspension waits for an existing Session's actor without starting a turn.
+func ObserveSuspension(ctx context.Context, cfg *config.Config, email, sessionID string) error {
+	api, err := dialTurnAPI(cfg, email)
+	if err != nil {
+		return err
+	}
+	defer api.close()
+	ctx, cancel := context.WithTimeout(ctx, kagentTurnTimeout)
+	defer cancel()
+	_, err = api.awaitIdleSuspended(ctx, sessionID)
+	return err
+}
 
 // Turn is `agentlab turn`: one conversation with an agent as a lab user, the
 // way the surfaces drive it — the person's Dex id_token on the kagent
@@ -33,27 +58,18 @@ import (
 // namespace otherwise, in the Agent's own namespace —
 // streams one turn, prints the answer and the terminal task state,
 // and deletes the session — unless keep is set, which leaves the session for
-// a later turn, or sessionID names one to continue — after suspending it to
-// the snapshot store first when suspend is set, so the turn proves the
-// restore. A turn that pauses for tool approval prints the request and
+// a later turn, or sessionID names one to continue — after waiting for
+// kagent's idle settlement to suspend its actor to the snapshot store when
+// suspend is set, so the turn proves the restore. A turn that pauses for tool approval prints the request and
 // stops, unless decide is "approve" or "reject": then every request is
 // answered that way until the task settles.
 func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessionID, decide, reason, eventsFile, shareWith string, shareTTL time.Duration, keep, suspend bool) error {
-	user := cfg.FindUser(email)
-	if user == nil {
-		return fmt.Errorf("no lab user %q in agentlab.yaml", email)
-	}
-	token, err := passwordGrant(cfg, config.AgentPlatformClientID, config.AgentPlatformClientSecret,
-		user.Email, user.Password, musterLoginScopes)
-	if err != nil {
-		return err
-	}
-	api, err := dialKagentAPI(cfg, token)
+	api, err := dialTurnAPI(cfg, email)
 	if err != nil {
 		return err
 	}
 	defer api.close()
-	ms, err := openMusterSession(cfg, token, "agentlab-turn")
+	ms, err := openMusterSession(cfg, api.token, "agentlab-turn")
 	if err != nil {
 		return err
 	}
@@ -69,16 +85,16 @@ func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessi
 	ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
 	defer cancel()
 
-	if template == "" {
+	if template == "" && sessionID == "" {
 		listings, err := api.rosterListings(ctx)
 		if code := status.Code(err); err != nil && code != codes.Unknown {
-			fmt.Printf("roster refused for %s: %s: %s\n", user.Email, code, status.Convert(err).Message())
+			fmt.Printf("roster refused for %s: %s: %s\n", email, code, status.Convert(err).Message())
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		fmt.Printf("roster for %s (%d agents):\n", user.Email, len(listings))
+		fmt.Printf("roster for %s (%d agents):\n", email, len(listings))
 		for _, l := range listings {
 			fmt.Println(rosterEntry(l))
 		}
@@ -86,7 +102,7 @@ func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessi
 	}
 
 	started := time.Now()
-	var session *apiv1alpha1.Session
+	var session *apiv1.Session
 	created := sessionID == ""
 	if created {
 		var agent agentListing
@@ -99,17 +115,11 @@ func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessi
 		if session, err = api.getSession(ctx, sessionID); err != nil {
 			return err
 		}
-		fmt.Printf("session: %s of Agent %s (continued)\n", sessionID, agentTenant(session.GetAgent()))
+		fmt.Printf("session: %s of Agent %s (continued)\n", sessionID, agentTenant(session.GetAgent().GetRef()))
 		if suspend {
-			suspended, err := api.suspendSession(ctx, sessionID)
-			if err != nil {
+			if session, err = api.awaitIdleSuspended(ctx, sessionID); err != nil {
 				return err
 			}
-			fmt.Printf("suspended: %s (%s)\n", sessionID, sessionState(suspended))
-			if session, err = api.resumeSession(ctx, sessionID); err != nil {
-				return err
-			}
-			fmt.Printf("resumed: %s (%s)\n", sessionID, sessionState(session))
 		}
 	}
 	turnAPI := api
@@ -125,12 +135,17 @@ func Turn(cfg *config.Config, email, namespace, template, harness, prompt, sessi
 		if rerr := endTurn(viaManager, share, sessionID, created && !keep); rerr != nil {
 			note("%v", rerr)
 		}
-		return fmt.Errorf("A2A turn on %s: %w", template, err)
+		return fmt.Errorf("A2A turn on session %s: %w", sessionID, err)
 	}
 	fmt.Printf("state: %s (%s)\nelapsed: %s\nanswer: %s\n", stateName(t.state()), t.statesString(), time.Since(started).Round(time.Millisecond), t.text())
 	if len(t.statusMeta) != 0 {
 		if raw, err := json.Marshal(t.statusMeta); err == nil {
 			fmt.Printf("status metadata: %s\n", raw)
+		}
+	}
+	if usage, ok := usageOf(t.finalMeta); ok {
+		if raw, err := json.Marshal(usage); err == nil {
+			fmt.Printf("usage: %s\n", raw)
 		}
 	}
 	if err := endTurn(viaManager, share, sessionID, !keep); err != nil {
@@ -208,7 +223,7 @@ func deleteKeptSession(api *kagentAPI, remove func(ctx context.Context, id strin
 	if _, err := api.getSession(ctx, sessionID); status.Code(err) != codes.NotFound {
 		return fmt.Errorf("session %s still answers GetSession after its delete: %v", sessionID, err)
 	}
-	fmt.Printf("deleted: %s of Agent %s (creator %s, was %s)\n", sessionID, session.GetAgent().GetName(), session.GetCreator(), sessionState(session))
+	fmt.Printf("deleted: %s of Agent %s (creator %s, was %s)\n", sessionID, session.GetAgent().GetRef().GetName(), session.GetCreator(), sessionState(session))
 	return nil
 }
 
@@ -275,7 +290,7 @@ func (a *kagentAPI) rosterListings(ctx context.Context) ([]agentListing, error) 
 // selectAgent picks among the person's roster of every namespace, through
 // agent-manager's start_session as the person ms signs in as, in that
 // Agent's own namespace.
-func startTurnSession(ctx context.Context, ms *musterSession, api *kagentAPI, namespace, template, harness string) (agentListing, *apiv1alpha1.Session, error) {
+func startTurnSession(ctx context.Context, ms *musterSession, api *kagentAPI, namespace, template, harness string) (agentListing, *apiv1.Session, error) {
 	listings, err := api.rosterListings(ctx)
 	if err != nil {
 		return agentListing{}, nil, err
@@ -363,12 +378,12 @@ func agentNames(listings []agentListing) string {
 // decidedTurn drives one turn. Paused at input-required with no decision, it
 // prints the approval request and returns the paused turn; with one, it
 // answers until the task settles, which must then be completed.
-func (a *kagentAPI) decidedTurn(session *apiv1alpha1.Session, prompt, decide, reason string) (*turn, error) {
+func (a *kagentAPI) decidedTurn(session *apiv1.Session, prompt, decide, reason string) (*turn, error) {
 	paused, err := a.turnOn(session, userMessage(prompt))
 	if err != nil {
 		return nil, err
 	}
-	if paused.state() != a2a.TaskStateInputRequired {
+	if !waitsForPerson(paused.state()) {
 		if _, err := paused.completedText(); err != nil {
 			return nil, err
 		}
@@ -409,9 +424,9 @@ func shareSession(ctx context.Context, cfg *config.Config, owner *kagentAPI, ses
 	if user == nil {
 		return nil, fmt.Errorf("no lab user %q in agentlab.yaml", email)
 	}
-	req := &apiv1alpha1.CreateSessionShareRequest{
+	req := &apiv1.CreateSessionShareRequest{
 		SessionId:  sessionID,
-		Permission: apiv1alpha1.SessionSharePermission_SESSION_SHARE_PERMISSION_READ_WRITE,
+		Permission: apiv1.SessionSharePermission_SESSION_SHARE_PERMISSION_READ_WRITE,
 	}
 	if ttl > 0 {
 		req.Ttl = durationpb.New(ttl)
@@ -453,7 +468,7 @@ func (s *sessionShare) end() {
 func (s *sessionShare) revoke() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_, err := s.owner.sessions.RevokeSessionShare(s.owner.callCtx(ctx), &apiv1alpha1.RevokeSessionShareRequest{ShareId: s.id})
+	_, err := s.owner.sessions.RevokeSessionShare(s.owner.callCtx(ctx), &apiv1.RevokeSessionShareRequest{ShareId: s.id})
 	switch status.Code(err) {
 	case codes.OK:
 		fmt.Printf("share revoked: %s\n", s.id)
