@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/giantswarm/agentlab/internal/config"
 	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
@@ -80,11 +81,9 @@ const (
 	// workspaceManagerHTTPPort is the manager's HTTP port, where it serves
 	// its key set.
 	workspaceManagerHTTPPort = 8080
-	// The kagent controller's ConfigMap and the keys its jwt admission reads.
+	// The kagent controller's ConfigMap and the key holding its settings.
 	kagentControllerConfigMap = "kagent-controller"
-	admissionJWKSURLKey       = "KAGENT_SESSION_ADMISSION_JWT_JWKS_URL"
-	admissionIssuerKey        = "KAGENT_SESSION_ADMISSION_JWT_ISSUER"
-	admissionAudienceKey      = "KAGENT_SESSION_ADMISSION_JWT_AUDIENCE"
+	kagentControllerConfigKey = "controller.yaml"
 	// kagentDefaultWorkingDirectory is where a Session without a volume works.
 	kagentDefaultWorkingDirectory = "/data/workspace"
 	// workspacesHarnessOwnClone is the directory the turn clones the mirror
@@ -560,18 +559,45 @@ func proveKagentAdmissionTrusts(ctx context.Context, rig *workspaceAdmissionValu
 	if err != nil {
 		return fmt.Errorf("reading the controller's ConfigMap %s/%s: %w", kagentNamespace, kagentControllerConfigMap, err)
 	}
-	return admissionMatches(cm.Data, rig)
+	got, err := sessionAdmissionJWT(cm.Data[kagentControllerConfigKey])
+	if err != nil {
+		return err
+	}
+	return admissionMatches(got, rig)
+}
+
+// kagentAdmissionJWT is sessions.admission.jwt of the controller's settings.
+type kagentAdmissionJWT struct {
+	JWKSURL  string `json:"jwksUrl"`
+	Issuer   string `json:"issuer"`
+	Audience string `json:"audience"`
+}
+
+// sessionAdmissionJWT reads sessions.admission.jwt from the controller's
+// controller.yaml.
+func sessionAdmissionJWT(raw string) (kagentAdmissionJWT, error) {
+	var cfg struct {
+		Sessions struct {
+			Admission struct {
+				JWT kagentAdmissionJWT `json:"jwt"`
+			} `json:"admission"`
+		} `json:"sessions"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &cfg); err != nil {
+		return kagentAdmissionJWT{}, fmt.Errorf("parsing the kagent controller's %s: %w", kagentControllerConfigKey, err)
+	}
+	return cfg.Sessions.Admission.JWT, nil
 }
 
 // admissionMatches compares the controller's admission settings with the
 // rig's, naming every one that differs.
-func admissionMatches(data map[string]string, rig *workspaceAdmissionValues) error {
+func admissionMatches(got kagentAdmissionJWT, rig *workspaceAdmissionValues) error {
 	var problems []string
-	for _, want := range []struct{ key, value string }{
-		{admissionJWKSURLKey, rig.JWKSURL}, {admissionIssuerKey, rig.Issuer}, {admissionAudienceKey, rig.Audience},
+	for _, setting := range []struct{ key, got, want string }{
+		{"jwksUrl", got.JWKSURL, rig.JWKSURL}, {"issuer", got.Issuer, rig.Issuer}, {"audience", got.Audience, rig.Audience},
 	} {
-		if got := data[want.key]; got != want.value {
-			problems = append(problems, fmt.Sprintf("%s is %q, wanted %q", want.key, got, want.value))
+		if setting.got != setting.want {
+			problems = append(problems, fmt.Sprintf("sessions.admission.jwt.%s is %q, wanted %q", setting.key, setting.got, setting.want))
 		}
 	}
 	if len(problems) > 0 {
