@@ -1696,8 +1696,11 @@ on the platform Harness's worker pool and snapshot storage, one container on
 the lab's alpine (pinned by digest, the image the workspaces proof's actors
 run) whose busybox `nc` serves `GET /readyz` over HTTP/1.1 and closes on the
 preface without an answer, its input unread. The client reaches atenet-router's
-HTTP port through a port-forward and names the actor in the `ate-target-actor`
-header. Four stages, each judged `PASS` or `FAIL`:
+HTTPS port through a port-forward and names the actor in the `ate-target-actor`
+header. The router accepts the pod identity of the kagent controller alone, so
+the proof runs a pod with nothing in it as that ServiceAccount, reads its
+certificate into memory and removes the pod; the router's own authorization is
+not touched. Five stages, each judged `PASS` or `FAIL`:
 
 1. **substrate** — the Substrate the run is on: the atelet's and
    `ate-api-server`'s images, and the image the worker pods run, where atunnel
@@ -1711,16 +1714,18 @@ header. Four stages, each judged `PASS` or `FAIL`:
    the lab returns to the chart's Substrate at the end (`--stay` leaves it).
 2. **actor** — the template's golden snapshot, the actor created and resumed.
 3. **route** — `GET /readyz` over HTTP/1.1 answers 200 through the router
-   (waited for up to `--ready-timeout`, default 5m), then over h2c: HTTP/2.0
+   (waited for up to `--ready-timeout`, default 5m), then over HTTP/2: HTTP/2.0
    200, downgraded to HTTP/1.1 at the actor.
-4. **tunnel-close** — `POST` with `content-type: application/grpc` over h2c,
+4. **client-authorization** — the same request without a certificate, and with the pod
+   identity of the namespace's `default` ServiceAccount: the router refuses the
+   connection.
+5. **tunnel-close** — `POST` with `content-type: application/grpc` over HTTP/2,
    the client's timeout `--client-timeout` (30s): it must fail loudly (HTTP
    502, or 200 with `grpc-status: 14`) within `--promptly` (5s). A call that
    ends with the client's timeout is the tunnel the actor's close did not end.
 
 The actor and its template are removed by the same run, and an earlier run's
-first. On a lab the case fails on Substrate 1.11.3 (the call waits the
-full 30s) and passes on 1.11.4, which carries the relay change.
+first.
 
 ### The devctl part
 

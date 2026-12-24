@@ -2655,7 +2655,7 @@ func substrateTunnelTestCmd() *cobra.Command {
 	var opts lab.SubstrateTunnelOptions
 	cmd := &cobra.Command{
 		Use:   "substrate-tunnel-test",
-		Short: "Headless Substrate tunnel-close proof: an HTTP/1.1-only actor (busybox nc on port 80, an ActorTemplate on the lab's alpine on the platform Harness's worker pool) reached through atenet-router's HTTP port -> HTTP/1.1 and h2c GETs answered (h2c downgraded to HTTP/1.1 at the actor) -> a gRPC call (h2c, application/grpc) fails at once, HTTP 502 or gRPC Unavailable within --promptly, not with its client's timeout: atunnel ends the CONNECT tunnel when the actor closes its connection; --substrate pins the substrate components to a release for the run and returns the lab to the chart's Substrate after",
+		Short: "Headless Substrate tunnel-close proof: an HTTP/1.1-only actor (busybox nc on port 80, an ActorTemplate on the lab's alpine on the platform Harness's worker pool) reached through atenet-router's HTTPS port with the kagent controller's pod identity -> HTTP/1.1 and HTTP/2 GETs answered (HTTP/2 downgraded to HTTP/1.1 at the actor) -> a client without a certificate and one with another pod identity refused -> a gRPC call (HTTP/2, application/grpc) fails at once, HTTP 502 or gRPC Unavailable within --promptly, not with its client's timeout: atunnel ends the CONNECT tunnel when the actor closes its connection; --substrate pins the substrate components to a release for the run and returns the lab to the chart's Substrate after",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadProofLab()
@@ -2665,7 +2665,7 @@ func substrateTunnelTestCmd() *cobra.Command {
 			return lab.SubstrateTunnelTest(cfg, opts)
 		},
 	}
-	cmd.Flags().StringVar(&opts.Substrate, "substrate", "", "pin the substrate and substrate-crds components to this exact Substrate release for the run (1.11.3, 1.11.4-rc.1), older or newer than the lab's (default: the lab's Substrate, no pin)")
+	cmd.Flags().StringVar(&opts.Substrate, "substrate", "", "pin the substrate and substrate-crds components to this exact Substrate release for the run (2.0.0, 2.0.1-rc.1; 2.0 or newer), older or newer than the lab's (default: the lab's Substrate, no pin)")
 	cmd.Flags().DurationVar(&opts.ClientTimeout, "client-timeout", lab.SubstrateTunnelClientTimeout, "the gRPC call's client timeout")
 	cmd.Flags().DurationVar(&opts.Promptly, "promptly", lab.SubstrateTunnelPromptly, "how soon the gRPC call must fail to pass: the tunnel ended with the actor's connection")
 	cmd.Flags().DurationVar(&opts.ReadyTimeout, "ready-timeout", lab.SubstrateTunnelReadyTimeout, "how long the actor's golden boot, its resume and its route through atenet-router may take")
