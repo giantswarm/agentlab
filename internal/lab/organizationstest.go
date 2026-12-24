@@ -968,6 +968,17 @@ func (p *organizationsProof) modelChecks() []organizationCheck {
 			var verdict string
 			var judgeErr error
 			waitFor(int(organizationModelResolveTimeout/pollInterval), pollInterval, func() bool {
+				// The agent chart's schema refuses a name with a namespace
+				// in it: the release fails and no Agent is written.
+				if obj, err := getObject(ctx, gvr, a, organizationsTestCrossAgent); err == nil {
+					if status, reason, message := releaseReady(obj); status == condFalseStatus && (reason == helmInstallFailed || reason == helmUpgradeFailed) {
+						if !namesModelRef(message, b) {
+							judgeErr = fmt.Errorf("the HelmRelease %s/%s on %s's model failed, but not on the model reference: %s", a, organizationsTestCrossAgent, b, message)
+						}
+						verdict = message
+						return true
+					}
+				}
 				obj, err := getObject(ctx, ag, a, organizationsTestCrossAgent)
 				if err != nil {
 					return false
