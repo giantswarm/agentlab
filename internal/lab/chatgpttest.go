@@ -654,22 +654,32 @@ echo "` + m + ` model-key=$(for k in ` + keys + `; do printenv $k; done | awk '/
 //
 // The sandbox's grep is busybox's, without --exclude, and codex's logs are
 // SQLite: every file passes printableRuns first.
+// Codex on a ChatGPT login clones its plugin marketplace, thousands of files,
+// under /data: one stream of every file (tail heads each with its name, so no
+// value runs into the next file) decides whether any holds a match, and the
+// files are read one by one only then.
 //
 // The value of chatgptBalancerCookie is cut out before a file counts: codex
 // logs the backend's response headers. The rest of the file still counts.
 // Documentation (*.md) is left out of the refresh_token search: codex's bundled
 // plugins carry OAuth examples, and a login is never kept in one.
 func chatgptTokenFilesCommand(dataRoots, refreshRoots string) string {
-	const eachFile = ` 2>/dev/null | sort -u | while IFS= read -r f; do ` + printableRuns + ` < "$f" | `
-	data := `$(timeout 60 find ` + dataRoots + ` -type f` + eachFile +
-		`sed 's/` + chatgptBalancerCookie + `=[A-Za-z0-9_.-]*//g' | grep -qE 'gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' && echo "$f"; done | `
-	refresh := `$(timeout 60 find ` + refreshRoots + ` -type f ! -name '*.md'` + eachFile +
-		`grep -qE '"refresh_token" *: *"[^"]+' && echo "$f"; done | `
+	const (
+		dataTokens   = `gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.` // #nosec G101 -- a pattern, not a credential
+		refreshToken = `"refresh_token" *: *"[^"]+`
+		dropCookie   = `sed 's/` + chatgptBalancerCookie + `=[A-Za-z0-9_.-]*//g' | `
+	)
+	files := func(find, filter, pattern string) string {
+		grep := printableRuns + `%s | ` + filter + `grep -qE '` + pattern + `' && `
+		return `{ find ` + find + ` -exec tail -n +1 {} + 2>/dev/null | ` + fmt.Sprintf(grep, "") +
+			`find ` + find + ` 2>/dev/null | sort -u | while IFS= read -r f; do ` + fmt.Sprintf(grep, ` < "$f"`) + `echo "$f"; done; } | `
+	}
+	data := files(dataRoots+` -type f`, dropCookie, dataTokens)
+	refresh := files(refreshRoots+` -type f ! -name '*.md'`, "", refreshToken)
 	m := probeMarker
-	return `echo "` + m + ` data-tokens=` + data + `wc -l | tr -d ' ')"
-echo "` + m + ` data-token-files=` + data + `xargs echo)"
-echo "` + m + ` refresh-tokens=` + refresh + `wc -l | tr -d ' ') $(env | grep -ic '^[^=]*refresh[^=]*=')"
-echo "` + m + ` refresh-token-files=` + refresh + `xargs echo)"`
+	report := `awk '{n++; f = f " " $0} END {print "` + m + ` %s=" n+0 "%s"; print "` + m + ` %s=" f}'`
+	return data + fmt.Sprintf(report, "data-tokens", "", "data-token-files") + `
+` + refresh + fmt.Sprintf(report, "refresh-tokens", ` '$(env | grep -ic '^[^=]*refresh[^=]*=')'`, "refresh-token-files")
 }
 
 // chatgptBalancerCookie is the load-balancer cookie ChatGPT's edge sets on

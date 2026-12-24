@@ -157,7 +157,7 @@ func TestChatGPTSandboxCommandPrintsCounts(t *testing.T) {
 // TestChatGPTTokenFilesCommand runs the file searches under sh on fixtures:
 // links and the balancer cookie do not count, every other token does.
 func TestChatGPTTokenFilesCommand(t *testing.T) {
-	for _, tool := range strings.Fields("sh timeout find grep sed sort tr wc xargs") {
+	for _, tool := range strings.Fields("sh awk env find grep sed sort tail tr") {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("no %s on this machine", tool)
 		}
