@@ -376,7 +376,7 @@ func readySessionsAgents(ctx context.Context, s *musterSession, rig *workspaceAd
 				return err
 			}
 		}
-		if _, err := applyManifests(ctx, []byte(workspacesAgentManifest(h.agent, harness, modelConfig, fmt.Sprintf(workspacesHarnessSystemPrompt, "Bash tool")))); err != nil {
+		if _, err := applyManifests(ctx, []byte(workspacesAgentManifest(h.agent, harness, modelConfig, fmt.Sprintf(workspacesHarnessSystemPrompt, "Bash tool"), config.WorkspaceProviderGitHub))); err != nil {
 			return fmt.Errorf("applying the Agent %s: %w", h.agent, err)
 		}
 		boot, err := waitAgentReadyOn(h.agent, harness, timeout)
