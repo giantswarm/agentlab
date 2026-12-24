@@ -226,7 +226,7 @@ func (gp *gitProof) preconditions(instance string) error {
 		return err
 	}
 	gp.set = &sessionSet{api: gp.api, manager: gp.admin.session}
-	if err := readyPartAgents(ctx, cfg, gp.admin.session, rig, gp.harnesses, gp.timeout); err != nil {
+	if err := readyPartAgents(ctx, cfg, gp.admin.session, rig, instance, gp.harnesses, gp.timeout); err != nil {
 		return err
 	}
 	if res := sideloadImages(cfg, hostPullImages([]string{workspacesTestGitImage})); res.n > 0 {

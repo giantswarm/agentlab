@@ -451,8 +451,15 @@ func workspacesHarnessVolumeSource(volume workspaceVolume) *apiv1.SessionVolumeS
 
 // workspacesAgentManifest is a workspaces proof's AgentTemplate on the
 // ModelConfig with the probe's system prompt, and its Agent of the same name
-// on the Harness.
-func workspacesAgentManifest(name, harness, modelConfig, systemPrompt string) string {
+// on the Harness, naming the EgressPolicies.
+func workspacesAgentManifest(name, harness, modelConfig, systemPrompt string, egressPolicies ...string) string {
+	var policyRefs strings.Builder
+	for i, policy := range egressPolicies {
+		if i == 0 {
+			policyRefs.WriteString("  egressPolicyRefs:\n")
+		}
+		fmt.Fprintf(&policyRefs, "    - name: %s\n", policy)
+	}
 	return fmt.Sprintf(`apiVersion: %[1]s
 kind: AgentTemplate
 metadata:
@@ -467,7 +474,7 @@ spec:
   systemPrompt: %[7]q
 ---
 %[8]s`, agentTemplateAPIVersion, name, kagentNamespace, managedByLabel, managedByAgentlabValue, modelConfig, systemPrompt,
-		agentManifest(name, name, harness, nil))
+		agentManifest(name, name, harness, nil)) + policyRefs.String()
 }
 
 // workspacesHarnessTurn creates a Session of the stage's Agent from req and

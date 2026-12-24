@@ -75,6 +75,9 @@ func TestAgentManagerCommitFor(t *testing.T) {
 	if c.SubjectIssuer != cfg.Issuer() || c.CASecret != labCASecret || c.Secret != AgentManagerCommitSecretName {
 		t.Errorf("unexpected wiring: %+v", c)
 	}
+	if c.JWKSURL != cfg.Issuer()+"/keys" || c.JWKSHost != cfg.DexHost() {
+		t.Errorf("muster reads the subject issuer's keys at %s (host %s), want the jwks_uri Dex's discovery names, %s/keys", c.JWKSURL, c.JWKSHost, cfg.Issuer())
+	}
 
 	if agentManagerCommitFor(cfg, providers, nil, []string{config.WorkspaceProviderGitHub}) == nil {
 		t.Error("muster keeping the github App as a provider App (no pin) offers no commit mode")
@@ -139,7 +142,7 @@ func TestPlatformValuesAgentManagerCommit(t *testing.T) {
 		TokenEndpoint: cfg.MusterBaseURL() + agentManagerCommitTokenPath, ClientID: agentManagerCommitClientID,
 		Audience: config.WorkspaceProviderGitHub, Secret: AgentManagerCommitSecretName, CASecret: labCASecret,
 		Instance: config.WorkspaceProviderGitHub, GrantIssuer: grant.Issuer,
-		SubjectIssuer: cfg.Issuer(), JWKSURL: "https://dex.dex.svc.cluster.local:5556/dex/keys", JWKSHost: "dex.dex.svc.cluster.local",
+		SubjectIssuer: cfg.Issuer(), JWKSURL: cfg.Issuer() + "/keys", JWKSHost: cfg.DexHost(),
 	}
 	render := func(c *agentManagerCommitValues) map[string]any {
 		values, _, _, _ := renderWorkspaceTemplates(t, cfg, func(d *tmplData) {
