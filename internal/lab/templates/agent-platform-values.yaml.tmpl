@@ -768,7 +768,11 @@ substrate:
   # ConfigMap agentlab applies (upstreamCABundle: the host's public roots and
   # the lab CA, in place of the image's roots); Substrate 1.x adds the CA to
   # its public roots (upstreamTrust). Each line ignores the other's key.
+  # egress-test reads the gateway's tunnel and upstream lines, which it logs at
+  # debug.
   atenetEgress:
+    agentgateway:
+      logLevel: debug
     upstreamCABundle:
       configMap: egress-upstream-ca-bundle
     upstreamTrust:
