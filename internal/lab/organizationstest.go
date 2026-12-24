@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -1458,7 +1460,7 @@ func ownGrantsOnly(grants map[string][]string, namespaces []string) error {
 }
 
 // credentialProviderGrants reads the provider's live grants off its /statusz
-// page (JSON), through the apiserver's pod proxy.
+// page (JSON), which the pod serves on its loopback, through a port-forward.
 func credentialProviderGrants(ctx context.Context) (map[string][]string, error) {
 	k, err := labKube()
 	if err != nil {
@@ -1468,10 +1470,26 @@ func credentialProviderGrants(ctx context.Context) (map[string][]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:%d/proxy/statusz", substrateNamespace, pods[0].Name, credentialProviderStatusPort)
-	raw, err := k.raw.Get().AbsPath(path).Param("format", "json").DoRaw(ctx)
+	port, stop, err := portForwardPod(ctx, substrateNamespace, pods[0].Name, credentialProviderStatusPort)
 	if err != nil {
-		return nil, fmt.Errorf("GET %s: %w", path, err)
+		return nil, err
+	}
+	defer stop()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/statusz?format=json", port), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("the credential provider's /statusz: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the credential provider's /statusz answered %s", resp.Status)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("the credential provider's /statusz: %w", err)
 	}
 	var status struct {
 		PolicyGrants map[string][]string `json:"policy_grants"`
