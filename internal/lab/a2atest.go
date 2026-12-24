@@ -45,7 +45,7 @@ import (
 // resumes it to completed and a rejection ends it without the call;
 // CancelTask on a running turn ends it server-side (GetTask reports it
 // canceled) and the instance takes a following turn. The fixture is one
-// agent of the Generic chart (the direct writer, muster.requireApproval on
+// agent of the Generic chart (the direct writer, requireApproval on
 // its read-only toolset). Leaves nothing behind: the instances over gRPC,
 // the agent's release and render on the cluster.
 
@@ -172,7 +172,7 @@ func A2ATest(cfg *config.Config, email string, opts A2ATestOptions) error {
 	sessions := &sessionSet{api: api, manager: ms}
 	defer sessions.removeAll()
 
-	step("The fixture: agent %s of the Generic chart — toolset [%s], muster.requireApproval — Ready on Harness %s", a2aTestAgent, presetReadOnly, kagentHarness)
+	step("The fixture: agent %s of the Generic chart — toolset [%s], requireApproval on its muster binding — Ready on Harness %s", a2aTestAgent, presetReadOnly, kagentHarness)
 	if agentExists(a2aTestAgent) {
 		note("removing the leftover agent %s from an earlier run", a2aTestAgent)
 		if err := removeAgent(a2aTestAgent); err != nil {
@@ -201,7 +201,7 @@ func A2ATest(cfg *config.Config, email string, opts A2ATestOptions) error {
 	template := readiness.template
 	note("Ready after %s: revision %.12s", time.Since(bootStarted).Round(time.Second), readiness.agent.Status.LatestSuccessfulRevision)
 	if !template.requiresApproval(a2aTestAgent) {
-		return fmt.Errorf("AgentTemplate %s binds RemoteMCPServer %s without requireApproval: the chart did not render muster.requireApproval (chart %s?)", a2aTestAgent, a2aTestAgent, template.chartLabel())
+		return fmt.Errorf("AgentTemplate %s binds RemoteMCPServer %s without requireApproval: the chart did not merge %s.tools (chart %s?)", a2aTestAgent, a2aTestAgent, extraAgentSpecKey, template.chartLabel())
 	}
 	note("spec.tools[0].mcp = {server %s, requireApproval true}", a2aTestAgent)
 

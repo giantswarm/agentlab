@@ -896,7 +896,8 @@ change. Every worker is another kubelet and containerd on the host's memory.
 The node-loss recipe, on a lab with `substrateNodes: 2`:
 
 1. Park a turn on a decision: a Generic-chart agent with
-   `muster.requireApproval: true` (the shape `a2a-test` writes) pauses its task
+   `requireApproval: true` on its muster binding (`extraAgentSpec.tools`, the
+   shape `a2a-test` writes) pauses its task
    at `input-required` on its first tool call. ate-api logs `Pause snapshot is
    durable` once the atelet has uploaded the copy. The atelet that logs
    `UploadPausedCheckpoint` names the node.
@@ -1407,7 +1408,7 @@ the one that runs on both of those:
 | claude-format refused on kagent | the same package on `kagent` (with the run's ModelConfig): `validate_agent` and `create_agent` refuse it as Claude-format, naming `plugin.json` at the plugin root, and no HelmRelease is written. Gated on the capability, not the version: where `validate_agent` accepts the package, the line lacks agent-manager's plugin check on `kagent` and the row SKIPs naming it (the write would pass and fail at its golden boot), so a dev build that has the check is judged; SKIP, naming the fix, where the manifests could not be read |
 | claude-format refused on omp | the same package on `omp` (with the run's ModelConfig, an Anthropic one): `validate_agent` and `create_agent` refuse it as Claude-format, naming `plugin.json` at the plugin root, and no HelmRelease is written. agent-manager tells omp from another BYO Harness by its workload image (2.15.0). Gated like the kagent row: where `validate_agent` accepts the package, the line lacks the check on `omp` and the row SKIPs naming it (the write would pass and fail at the adapter's boot refusal); SKIP where the lab renders no `omp` Harness or the run is on `codex`, whose ModelConfig omp does not speak |
 | create | `create_agent` on the Harness with that toolset (`preset:read-only` alone below agent-manager 1.14.0) and the example package, `migrate-agent-plugin` selected (on `claude` with `explanatory-output-style` beside it), as the person; Ready; its `RemoteMCPServer` Accepted and sending the toolset as `X-Muster-Toolset`; the Agent's `spec.egress` is the Harness's origin list agent-manager writes |
-| uid split (*claude*) | the agent's commands run as uid 65532; the root harness's `/proc/<pid>/environ` and `mem` refuse it |
+| unprivileged user (*claude*) | the agent's commands and the harness run as uid 65532; the harness's environment, which the commands can read, holds no token |
 | mcp binding (*claude*) | Claude Code's MCP configuration names the direct muster endpoint with a placeholder credential |
 | write tool refused (*claude*) | `x_agent-manager_delete_agent`, called through the actor's binding with the placeholder, refused by muster as outside the toolset |
 | credentials | no forge token or bearer in the environment, `/data` or `/workspace` (one admitted: Claude Code's signed policy cache `/data/claude/policy-limits.json.signature.json`, while its every match is a JWS of header `typ: cc-signed-cache+jws`, Anthropic's signature over the cached policy that authenticates nothing); the model key kagent's placeholder, or unset where the runtime keeps it out of the shell's environment (omp); on `codex` every `KAGENT_CODEX_MCP_CREDENTIAL_*` the sandbox sees the placeholder too, on `omp` every `KAGENT_CREDENTIAL_*` |
@@ -1415,11 +1416,11 @@ the one that runs on both of those:
 | egress | `proxy.golang.org` not resolved, or denied 403 at the egress gate; `api.github.com`, one of the Agent's origins, reached |
 | plugin skills | the agent has the selected plugin skill and no other: on a real model its own listing of the skills its runtime lists to it (`migrate-agent-plugin`), answered from its context in a turn that calls no tool (a listing turn that calls one fails the stage: a listing read from the filesystem does not show what the runtime presents); on `codex` on the mockllm the requests the runtime sent the model carry `migrate-agent-plugin` (the mockllm records which watched names each request carries anywhere: what the runtime presented to the model) |
 | plugin hook (*claude*) | `explanatory-output-style` loaded whole: the agent quotes the context its SessionStart hook added (the explanatory output style) |
-| harness change refused (*claude*) | `update_agent` moving the agent, which binds `explanatory-output-style`, to `codex` (with a Responses API ModelConfig) is refused as Claude-format; the HelmRelease's resourceVersion is unchanged and the Agent still Ready on `claude`; SKIP where no `codex` Harness is rendered |
-| harness change to kagent refused (*claude*) | `update_agent` moving the agent to `kagent` (its own ModelConfig) is refused as Claude-format; the HelmRelease's resourceVersion is unchanged and the Agent still Ready on `claude`; SKIP with the claude-format refused on kagent row's reason, the move not attempted, since without the check it would write a revision that never boots |
-| harness change to omp refused (*claude*) | `update_agent` moving the agent to `omp` (its own ModelConfig) is refused as Claude-format; the HelmRelease's resourceVersion is unchanged and the Agent still Ready on `claude`; SKIP with the claude-format refused on omp row's reason, the move not attempted |
+| harness change refused (*claude*) | `validate_agent` of the agent, which binds `explanatory-output-style`, moved to `codex` with a Responses API ModelConfig names the Claude-format plugin, and `update_agent_access` to `codex` is refused; the HelmRelease's resourceVersion is unchanged and the Agent still Ready on `claude`; SKIP where no `codex` Harness is rendered |
+| harness change to kagent refused (*claude*) | `update_agent_access` moving the agent to `kagent` (its own ModelConfig) is refused as Claude-format; the HelmRelease's resourceVersion is unchanged and the Agent still Ready on `claude`; SKIP with the claude-format refused on kagent row's reason, the move not attempted, since without the check it would write a revision that never boots |
+| harness change to omp refused (*claude*) | `update_agent_access` moving the agent to `omp` (its own ModelConfig) is refused as Claude-format; the HelmRelease's resourceVersion is unchanged and the Agent still Ready on `claude`; SKIP with the claude-format refused on omp row's reason, the move not attempted |
 | mcp call | the agent calls `x_agent-manager_list_agents` through its MCP binding (muster's `call_tool`, which runs every catalogue tool; on `codex` the mockllm's script calls it so) and finds itself listed |
-| turn gap | one turn starts a detached heartbeat in the sandbox: every 3 s it appends the time and muster's status for an MCP initialize with a placeholder `Authorization`; after 90 s without a turn the next turn reads it back. It ticked in its own turn, not once from 20 s after that turn's answer (Substrate suspends the actor once a turn settles) to the next turn's send, and again in the next turn. The egress gateway checks no turn: that nothing in the sandbox runs between turns is what keeps a call outside a turn from reaching muster |
+| turn gap | one turn starts a detached heartbeat in the sandbox: every 3 s it appends the time and muster's status for an MCP initialize with a placeholder `Authorization`; after 90 s without a turn the next turn reads it back. It ticked in its own turn, not once from 20 s after that turn's answer (Substrate suspends the actor once a turn settles and keeps its files alone) to the next turn's send, nor in the next turn. The egress gateway checks no turn: that nothing in the sandbox runs between turns is what keeps a call outside a turn from reaching muster |
 | instruction fixture (*claude*) | a record: what Claude Code loads from a repository's `CLAUDE.md`, `AGENTS.md`, `.claude/` settings, hook, skill, subagent and command and `.mcp.json` on the pinned release |
 | suspend and resume | kagent suspends the Session's actor (`SUSPENDED` in kagent's `ListSubstrateActors`) and the next turn resumes it: the Session's file and conversation survive the snapshot |
 | usage | the resumed task's terminal status update carries its usage under kagent's usage extension (`https://kagent.dev/extensions/usage/v1`), counting tokens; no harness reports a cost |
@@ -1430,7 +1431,7 @@ the one that runs on both of those:
 `--step <stage>` reruns one stage: the stage, the stages it builds on and
 the harnesses stage run, and the summary lists every other stage as SKIP
 `(--step <stage>)`, so a step's run never reads as the proof's pass. A
-sandbox stage (`uid split` to `egress`) needs the sandbox turn and the agent;
+sandbox stage (`unprivileged user` to `egress`) needs the sandbox turn and the agent;
 `plugin hook` needs `plugin skills`; `usage` needs `suspend and resume`;
 `harness change to kagent refused` and `harness change to omp refused` need
 their `claude-format refused on …` row; every stage after `create` needs the
@@ -1695,8 +1696,11 @@ on the platform Harness's worker pool and snapshot storage, one container on
 the lab's alpine (pinned by digest, the image the workspaces proof's actors
 run) whose busybox `nc` serves `GET /readyz` over HTTP/1.1 and closes on the
 preface without an answer, its input unread. The client reaches atenet-router's
-HTTP port through a port-forward and names the actor in the `ate-target-actor`
-header. Four stages, each judged `PASS` or `FAIL`:
+HTTPS port through a port-forward and names the actor in the `ate-target-actor`
+header. The router accepts the pod identity of the kagent controller alone, so
+the proof runs a pod with nothing in it as that ServiceAccount, reads its
+certificate into memory and removes the pod; the router's own authorization is
+not touched. Five stages, each judged `PASS` or `FAIL`:
 
 1. **substrate** — the Substrate the run is on: the atelet's and
    `ate-api-server`'s images, and the image the worker pods run, where atunnel
@@ -1710,16 +1714,18 @@ header. Four stages, each judged `PASS` or `FAIL`:
    the lab returns to the chart's Substrate at the end (`--stay` leaves it).
 2. **actor** — the template's golden snapshot, the actor created and resumed.
 3. **route** — `GET /readyz` over HTTP/1.1 answers 200 through the router
-   (waited for up to `--ready-timeout`, default 5m), then over h2c: HTTP/2.0
+   (waited for up to `--ready-timeout`, default 5m), then over HTTP/2: HTTP/2.0
    200, downgraded to HTTP/1.1 at the actor.
-4. **tunnel-close** — `POST` with `content-type: application/grpc` over h2c,
+4. **client-authorization** — the same request without a certificate, and with the pod
+   identity of the namespace's `default` ServiceAccount: the router refuses the
+   connection.
+5. **tunnel-close** — `POST` with `content-type: application/grpc` over HTTP/2,
    the client's timeout `--client-timeout` (30s): it must fail loudly (HTTP
    502, or 200 with `grpc-status: 14`) within `--promptly` (5s). A call that
    ends with the client's timeout is the tunnel the actor's close did not end.
 
 The actor and its template are removed by the same run, and an earlier run's
-first. On a lab the case fails on Substrate 1.11.3 (the call waits the
-full 30s) and passes on 1.11.4, which carries the relay change.
+first.
 
 ### The devctl part
 
@@ -1857,7 +1863,8 @@ repository, as the admin, on the real GitHub:
    changed file, no approval, the pull request open and `REVIEW_REQUIRED`.
 4. Boundaries: the reviewer's `gh pr review --approve` is refused by GitHub
    (the same person cannot approve their own pull request); a reviewer
-   Session without a grant cannot read GitHub's user.
+   Session without a workspace reads GitHub's user as the person, through
+   the Agent's EgressPolicy.
 5. Audit: each Session names its own Agent and the admin as creator, and the
    pull request and the review each carry the Session that made them.
 
@@ -1961,8 +1968,8 @@ Agent), and its own muster carrier
 `RemoteMCPServer agentlab-klaus-gateway-test` (muster's in-cluster URL,
 `X-Muster-Toolset: preset:read-only`, discovery off, never an Authorization
 header) bound with **`requireApproval: true`**, so every muster call pauses
-for a decision (the Generic chart renders the same binding from
-`muster.requireApproval` since agent 1.1.0; the proof applies the pair
+for a decision (an agent of the Generic chart gets the same binding through
+`extraAgentSpec.tools`; the proof applies the pair
 directly so it depends on no chart release resolving in the lab); and
 `AgentTemplate agentlab-klaus-gateway-test-unadmitted` with an `Agent` whose
 `harnessRef` names a Harness that does not exist, so no Harness runs it.
@@ -2278,14 +2285,16 @@ reported, not judged.
 ## Toolsets (declared tool access)
 
 A **toolset** is the selector list an agent declares — the `agent` chart's
-`toolset` value on the agent's HelmRelease, rendered as the `X-Muster-Toolset`
+`tools` value (`toolset` before chart 3.x) on the agent's HelmRelease, rendered
+as the `X-Muster-Toolset`
 header on the agent's own `RemoteMCPServer` (`spec.headersFrom`, the one its
 `AgentTemplate` binds), agent-manager's `toolset` argument, the portal's
 Tools step — that bounds which of the
 gateway's tools the agent's meta-tools can see and call. Selectors:
 `preset:<name>`, `server:<name>`, `workflow:<name>`, `tool:<name>`; built-in
 presets `read-only`, `none`, `full`; the platform chart ships `infrastructure`
-and `agent-platform`, defined by the tool-group label above. muster evaluates
+and `agent-platform`, defined by the tool-group label above, and `default`,
+which includes `agent-platform` and is what an agent without a list gets from chart 4.x on. muster evaluates
 the header **per request** on the caller's own catalogue, so the invoking
 human's identity and the backends' authorization stay the boundary: a toolset
 is composition, not authorization, and it never widens what the person could
@@ -2301,13 +2310,14 @@ components, as the admin, and leaves nothing behind (its agents are named
    created with `preset:read-only`, `preset:none`, `preset:full`,
    `server:lab-oauth-fixture` and `server:lab-oauth-subject-fixture` — a
    HelmRelease of the agent chart each.
-2. **What was rendered**: `values.toolset` on each HelmRelease with the
+2. **What was rendered**: the tool list on each HelmRelease with the
    declared list, the `AgentTemplate` on the platform Harness binding the
    agent's own `RemoteMCPServer` that carries the header with the joined
    selectors, `get_agent` reporting the same; the `preset:none` agent has
    **no** RemoteMCPServer and no binding at all; a HelmRelease applied
-   without the value (every agent that predates toolsets) renders the server
-   without the header and `list_agents` reports `implicitFullAccess: true`.
+   without the value renders the chart's default, `preset:default`, and
+   `list_agents` reports it. Below agent chart 4.x the value is `toolset`, and
+   a release without it renders no header: `implicitFullAccess: true`.
 3. **muster's resolution**, in sessions of the same user carrying the header
    an agent's runtime sends: two workflows are created (`core_workflow_create`
    as the caller), one query-only and one with a destructive step, and
@@ -2328,8 +2338,8 @@ components, as the admin, and leaves nothing behind (its agents are named
    results, never a fall-back; two toolsets on one token — request by request
    in one session and from two sessions in parallel — each see their own
    tools; when the platform chart shipped `infrastructure` / `agent-platform`,
-   each resolves to the tools of the servers carrying that label (the latter
-   plus `core_*`), and `infrastructure` holds the tools of every family the
+   each resolves to the tools of the servers carrying that label (with agent
+   charts below 4.x `agent-platform` also to `core_*`), `default` has to resolve, and `infrastructure` holds the tools of every family the
    lab's cluster is a member of (`x_kubernetes_*`, and `x_prometheus_*` with
    observability).
 4. **The runtime path** (skip with `--skip-chat`): a `Session` and
@@ -2374,7 +2384,7 @@ components, as the admin, and leaves nothing behind (its agents are named
    muster's error), and the create path the Dev Portal's wizard takes —
    `x_agent-manager_create_agent` through the portal's muster backend
    (`POST /api/muster/call`) with the person's forwarded token — landing the
-   HelmRelease as agent-manager's write with `values.toolset`, rendered and
+   HelmRelease as agent-manager's write with its tool list, rendered and
    Ready on the platform Harness with the header on the agent's
    RemoteMCPServer.
 

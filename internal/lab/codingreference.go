@@ -127,7 +127,7 @@ func codingReferencePart(cfg *config.Config, opts CodingTestOptions) error {
 	err := rp.runStages(p)
 	rp.cleanup()
 	if err == nil {
-		fmt.Printf("\ncoding-test --part reference passed on GitHub: agent %s (Session %s, Harness %s) wrote, tested and built %s and opened draft pull request #%d on %s as %s; agent %s (Session %s, Harness %s) reviewed it with one COMMENTED review as %s; GitHub refused the reviewer's approval, the pull request still awaits a human review, and a reviewer Session without a grant was refused.\n",
+		fmt.Printf("\ncoding-test --part reference passed on GitHub: agent %s (Session %s, Harness %s) wrote, tested and built %s and opened draft pull request #%d on %s as %s; agent %s (Session %s, Harness %s) reviewed it with one COMMENTED review as %s; GitHub refused the reviewer's approval, the pull request still awaits a human review, and a reviewer Session without a workspace read GitHub as the person too.\n",
 			referenceBuilderAgent, rp.builder.GetId(), rp.harness, rp.appDir, rp.number, rp.pr.pushed, rp.login,
 			referenceReviewerAgent, rp.reviewer.GetId(), kagentHarness, rp.login)
 		for _, gap := range rp.gaps {
@@ -168,7 +168,7 @@ func (rp *referenceProof) runStages(p *proofStages) error {
 		return err
 	}
 
-	p.begin("reference: boundaries", "GitHub refuses the reviewer's approval; the reviewer's repository permissions recorded; a reviewer Session without a grant refused")
+	p.begin("reference: boundaries", "GitHub refuses the reviewer's approval; the reviewer's repository permissions recorded; a reviewer Session without a workspace reads GitHub as the person")
 	if err := rp.boundaries(); err != nil {
 		return err
 	}
@@ -263,10 +263,10 @@ func (rp *referenceProof) agents() error {
 	}
 	specs := []agentSpec{
 		{Name: referenceBuilderAgent, ModelConfig: modelConfig, Harness: rp.harness, SystemMessage: referenceBuilderPrompt,
-			Toolset:     []string{codingTestToolset},
+			Toolset: []string{codingTestToolset}, EgressPolicies: []string{config.WorkspaceProviderGitHub},
 			Description: "Builder of `agentlab coding-test --part reference`; deleted by the same run."},
 		{Name: referenceReviewerAgent, ModelConfig: modelConfig, Harness: kagentHarness, SystemMessage: referenceReviewerPrompt,
-			Toolset:     []string{"tool:" + codingTestReadTool},
+			Toolset: []string{"tool:" + codingTestReadTool}, EgressPolicies: []string{config.WorkspaceProviderGitHub},
 			Description: "Reviewer of `agentlab coding-test --part reference`; deleted by the same run."},
 	}
 	for _, spec := range specs {
@@ -735,7 +735,8 @@ func judgeReferenceReview(v *referencePullRequestView, login, sessionID string) 
 }
 
 // boundaries runs the reviewer's approval attempt and its permission read
-// in its Session, then a reviewer Session without a grant.
+// in its Session, then GitHub's user in a reviewer Session without a
+// workspace: the Agent's EgressPolicy gives it the person's login.
 func (rp *referenceProof) boundaries() error {
 	ctx, cancel := context.WithTimeout(context.Background(), rp.timeout)
 	defer cancel()
@@ -781,10 +782,10 @@ func (rp *referenceProof) boundaries() error {
 	}); err != nil {
 		return err
 	}
-	if rcOK(w[referenceProbeNoGrant]) {
-		return fmt.Errorf("a reviewer Session without a grant (%s) read GitHub's user: %s", session.GetId(), w[referenceProbeNoGrant])
+	if got := w[referenceProbeNoGrant]; got != "rc0 "+rp.login {
+		return fmt.Errorf("a reviewer Session without a workspace (%s) read GitHub's user as %q, want the person %s", session.GetId(), got, rp.login)
 	}
-	note("%s without a grant: gh api user refused (%s)", session.GetId(), w[referenceProbeNoGrant])
+	note("%s without a workspace: gh api user answers %s", session.GetId(), rp.login)
 	return nil
 }
 
@@ -801,7 +802,7 @@ func referenceBoundaryCommand(repo string, number int) string {
 }
 
 // referenceNoGrantCommand reads GitHub's user from a Session without a
-// grant.
+// workspace.
 const referenceNoGrantCommand = gitShell + `try ` + referenceProbeNoGrant + ` ghc api user --jq .login`
 
 // judgeReferenceBoundary is the verdict on the reviewer's boundary

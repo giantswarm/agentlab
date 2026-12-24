@@ -2,6 +2,7 @@ package lab
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +18,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -41,9 +41,10 @@ import (
 // brings its own: an ActorTemplate on the lab's alpine (the image the
 // workspaces proof's actors run, pinned by digest) whose busybox nc serves
 // HTTP/1.1 on port 80, on the platform Harness's worker pool, removed by the
-// same run. It reaches the router's HTTP port through a port-forward and
-// names the actor in the ate-target-actor header, as Substrate's own ingress
-// e2e does. --substrate pins the substrate components to a release for the
+// same run. It reaches the router's HTTPS port through a port-forward, with
+// the pod identity of the kagent controller's ServiceAccount
+// (atenetrouter.go), and names the actor in the ate-target-actor
+// header, as Substrate's own ingress e2e does. --substrate pins the substrate components to a release for the
 // run, the way substrate-step-test steps, and returns the lab to the chart's
 // Substrate afterwards. docs/platform.md "The Substrate tunnel-close proof".
 
@@ -54,10 +55,10 @@ const (
 	// substrateTunnelValues is the overlay that pins --substrate, beside the
 	// lab's rendered values.
 	substrateTunnelValues = "substrate-tunnel-values.yaml"
-	// atenetRouterDeployment is Substrate's ingress, its HTTP port the one
-	// actors are reached on in the clear.
+	// atenetRouterDeployment is Substrate's ingress; its HTTPS port asks the
+	// client for a pod identity.
 	atenetRouterDeployment = "atenet-router"
-	atenetRouterHTTPPort   = 80
+	atenetRouterHTTPSPort  = 443
 	// targetActorHeader names the actor a request through atenet-router is
 	// for: <atespace>/<name>.
 	targetActorHeader = "ate-target-actor"
@@ -109,7 +110,7 @@ exec nc -lk -p 80 -e sh /tmp/serve
 // SubstrateTunnelOptions tunes the proof.
 type SubstrateTunnelOptions struct {
 	// Substrate pins the substrate components to an exact release for the
-	// run (1.11.3, 1.11.4-rc.1); empty runs on the lab's Substrate.
+	// run (2.0.0, 2.0.1-rc.1); empty runs on the lab's Substrate.
 	Substrate string
 	// ClientTimeout is the gRPC-shaped call's client timeout, Promptly how
 	// soon it must fail.
@@ -148,9 +149,9 @@ func SubstrateTunnelTest(cfg *config.Config, opts SubstrateTunnelOptions) error 
 		if cfg.Platform.ChartBranch != "" && !cfg.Platform.ChartPinned {
 			return fmt.Errorf("the lab follows the dev channel of %s, which a platform run in the middle of the proof would move: `agentlab platform --pin` first", cfg.Platform.ChartBranch)
 		}
-		to, err := semver.StrictNewVersion(strings.TrimPrefix(opts.Substrate, "v"))
+		to, err := tunnelSubstrate(opts.Substrate)
 		if err != nil {
-			return fmt.Errorf("--substrate %q: an exact Substrate release (1.11.4, 1.11.4-rc.1): %v", opts.Substrate, err)
+			return err
 		}
 		run.to = to
 		if run.pinned, err = substrateStepConfig(cfg, to.String(), filepath.Join(StateDir, substrateTunnelValues), nil); err != nil {
@@ -166,6 +167,19 @@ func SubstrateTunnelTest(cfg *config.Config, opts SubstrateTunnelOptions) error 
 	err = run.stages.close(err)
 	run.verdict(err)
 	return err
+}
+
+// tunnelSubstrate is the release --substrate names. The proof speaks to the
+// router of Substrate 2.0, which takes the kagent controller's pod identity.
+func tunnelSubstrate(release string) (*semver.Version, error) {
+	v, err := semver.StrictNewVersion(strings.TrimPrefix(release, "v"))
+	if err != nil {
+		return nil, fmt.Errorf("--substrate %q: an exact Substrate release (2.0.0, 2.0.1-rc.1): %w", release, err)
+	}
+	if v.Major() < 2 {
+		return nil, fmt.Errorf("--substrate %s: the proof needs Substrate 2.0 or newer", v)
+	}
+	return v, nil
 }
 
 // substrateTunnelRun is one run's state.
@@ -235,13 +249,22 @@ func (r *substrateTunnelRun) prove() error {
 	defer stop()
 	target := kagentNamespace + "/" + substrateTunnelActor
 
-	r.stages.begin("route", "Step 3: HTTP/1.1 and HTTP/2 (h2c) through atenet-router reach the actor, downgraded to HTTP/1.1")
-	if err := r.route(ctx, router, target); err != nil {
+	r.stages.begin("route", "Step 3: HTTP/1.1 and HTTP/2 through atenet-router as ServiceAccount %s reach the actor, downgraded to HTTP/1.1", routerClientServiceAccount)
+	cert, err := routerClientCertificate(ctx, routerClientServiceAccount)
+	if err != nil {
+		return err
+	}
+	if err := r.route(ctx, router, cert, target); err != nil {
 		return err
 	}
 
-	r.stages.begin("tunnel-close", "Step 4: a gRPC call (h2c, application/grpc) through atenet-router to the actor fails within %s, not with its client's %s timeout", r.opts.Promptly, r.opts.ClientTimeout)
-	return r.tunnelClose(ctx, router, target)
+	r.stages.begin("client-authorization", "Step 4: atenet-router refuses a client without a certificate and one with another pod identity")
+	if err := r.clientAuthorization(ctx, target); err != nil {
+		return err
+	}
+
+	r.stages.begin("tunnel-close", "Step 5: a gRPC call (HTTP/2, application/grpc) through atenet-router to the actor fails within %s, not with its client's %s timeout", r.opts.Promptly, r.opts.ClientTimeout)
+	return r.tunnelClose(ctx, router, cert, target)
 }
 
 // pin moves the lab onto --substrate for the run when it runs another
@@ -407,40 +430,6 @@ func removeSubstrateTunnelActor(ctx context.Context, api *ateAPI, timeout time.D
 	_, _ = api.DeleteActorTemplate(ctx, &ateapi.DeleteActorTemplateRequest{ActorTemplate: &ateapi.ObjectRef{Atespace: kagentNamespace, Name: substrateTunnelTemplate}})
 }
 
-// forwardAtenetRouter port-forwards to the HTTP port of atenet-router's
-// Service on a Ready pod — the container port the Service's port targets —
-// and returns its local base URL.
-func forwardAtenetRouter(ctx context.Context) (string, func(), error) {
-	k, err := labKube()
-	if err != nil {
-		return "", nil, err
-	}
-	svc, err := k.clientset.CoreV1().Services(substrateNamespace).Get(ctx, atenetRouterDeployment, metav1.GetOptions{})
-	if err != nil {
-		return "", nil, fmt.Errorf("the Service %s/%s: %w", substrateNamespace, atenetRouterDeployment, err)
-	}
-	pods, err := k.targetPods(ctx, substrateNamespace, "deploy/"+atenetRouterDeployment)
-	if err != nil {
-		return "", nil, fmt.Errorf("atenet-router: %w", err)
-	}
-	for i := range pods {
-		if !podReady(&pods[i]) {
-			continue
-		}
-		target, err := serviceTargetPort(svc, &pods[i], atenetRouterHTTPPort)
-		if err != nil {
-			return "", nil, err
-		}
-		port, stop, err := portForwardPod(ctx, substrateNamespace, pods[i].Name, target)
-		if err != nil {
-			return "", nil, err
-		}
-		note("atenet-router: Service port %d (pod %s port %d) on 127.0.0.1:%d", atenetRouterHTTPPort, pods[i].Name, target, port)
-		return fmt.Sprintf("http://127.0.0.1:%d", port), stop, nil
-	}
-	return "", nil, fmt.Errorf("no Ready pod of deployment/%s in %s", atenetRouterDeployment, substrateNamespace)
-}
-
 // serviceTargetPort is the pod's container port the Service's port targets:
 // a number as it is, a name looked up among the pod's container ports.
 func serviceTargetPort(svc *corev1.Service, pod *corev1.Pod, port int32) (int, error) {
@@ -464,23 +453,6 @@ func serviceTargetPort(svc *corev1.Service, pod *corev1.Pod, port int32) (int, e
 		return 0, fmt.Errorf("the Service %s port %d targets %q, which no container of pod %s names", svc.Name, port, sp.TargetPort.StrVal, pod.Name)
 	}
 	return 0, fmt.Errorf("the Service %s has no port %d", svc.Name, port)
-}
-
-// h1Client speaks HTTP/1.1; h2cClient cleartext HTTP/2 by prior knowledge, as
-// a gRPC client does.
-func h1Client(timeout time.Duration) *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	return &http.Client{Transport: transport, Timeout: timeout}
-}
-
-func h2cClient(timeout time.Duration) *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	protocols := new(http.Protocols)
-	protocols.SetUnencryptedHTTP2(true)
-	transport.Protocols = protocols
-	return &http.Client{Transport: transport, Timeout: timeout}
 }
 
 // routerAnswer is one request through the router: the answer's protocol,
@@ -533,10 +505,10 @@ func routerRequest(ctx context.Context, client *http.Client, method, url, target
 }
 
 // route waits for the actor's route over HTTP/1.1, then asks the health path
-// over h2c: the router downgrades plain HTTP/2 for an HTTP/1.1-only actor.
-func (r *substrateTunnelRun) route(ctx context.Context, router, target string) error {
-	health := router + substrateTunnelHealthPath
-	h1 := h1Client(10 * time.Second)
+// over HTTP/2: the router downgrades plain HTTP/2 for an HTTP/1.1-only actor.
+func (r *substrateTunnelRun) route(ctx context.Context, router routerEndpoint, cert tls.Certificate, target string) error {
+	health := router.url + substrateTunnelHealthPath
+	h1 := router.client(10*time.Second, false, cert)
 	var last routerAnswer
 	start := time.Now()
 	ready := waitFor(int(r.opts.ReadyTimeout/substrateTunnelRoutePoll), substrateTunnelRoutePoll, func() bool {
@@ -547,22 +519,52 @@ func (r *substrateTunnelRun) route(ctx context.Context, router, target string) e
 		return fmt.Errorf("GET %s over HTTP/1.1 for %s did not answer 200 %q within %s: %s", substrateTunnelHealthPath, target, substrateTunnelHealthBody, r.opts.ReadyTimeout, last)
 	}
 	r.pass("HTTP/1.1 GET %s through atenet-router: %s (route ready after %s)", substrateTunnelHealthPath, last, tookString(time.Since(start)))
-	h2 := routerRequest(ctx, h2cClient(r.opts.ClientTimeout), http.MethodGet, health, target, "")
+	h2 := routerRequest(ctx, router.client(r.opts.ClientTimeout, true, cert), http.MethodGet, health, target, "")
 	if h2.err != nil || h2.proto != http2Proto || h2.status != http.StatusOK || h2.body != substrateTunnelHealthBody {
-		return fmt.Errorf("GET %s over h2c for %s: %s, want HTTP/2.0 200 %q: non-gRPC HTTP/2 must be downgraded for an HTTP/1.1-only actor", substrateTunnelHealthPath, target, h2, substrateTunnelHealthBody)
+		return fmt.Errorf("GET %s over HTTP/2 for %s: %s, want HTTP/2.0 200 %q: non-gRPC HTTP/2 must be downgraded for an HTTP/1.1-only actor", substrateTunnelHealthPath, target, h2, substrateTunnelHealthBody)
 	}
-	r.pass("h2c GET %s through atenet-router: %s (downgraded to HTTP/1.1 at the actor)", substrateTunnelHealthPath, h2)
+	r.pass("HTTP/2 GET %s through atenet-router: %s (downgraded to HTTP/1.1 at the actor)", substrateTunnelHealthPath, h2)
+	return nil
+}
+
+// clientAuthorization asks the health path the actor answers without a certificate, then
+// with the pod identity of a ServiceAccount the router does not name. Each
+// goes through a port-forward of its own: a connection the pod closes ends the
+// forward that carried it.
+func (r *substrateTunnelRun) clientAuthorization(ctx context.Context, target string) error {
+	unauthorized, err := routerClientCertificate(ctx, routerUnauthorizedServiceAccount)
+	if err != nil {
+		return err
+	}
+	for _, c := range []struct {
+		who   string
+		certs []tls.Certificate
+	}{
+		{"a client without a certificate", nil},
+		{"ServiceAccount " + kagentNamespace + "/" + routerUnauthorizedServiceAccount, []tls.Certificate{unauthorized}},
+	} {
+		router, stop, err := forwardAtenetRouter(ctx)
+		if err != nil {
+			return err
+		}
+		a := routerRequest(ctx, router.client(routerRefusalTimeout, false, c.certs...), http.MethodGet, router.url+substrateTunnelHealthPath, target, "")
+		stop()
+		if err := judgeRouterRefusal(c.who, a); err != nil {
+			return err
+		}
+		r.pass("atenet-router refused %s: %v", c.who, a.err)
+	}
 	return nil
 }
 
 // tunnelClose sends the gRPC-shaped call and judges it: HTTP 502, or gRPC
 // Unavailable (14), within Promptly.
-func (r *substrateTunnelRun) tunnelClose(ctx context.Context, router, target string) error {
-	a := routerRequest(ctx, h2cClient(r.opts.ClientTimeout), http.MethodPost, router+substrateTunnelGRPCPath, target, "application/grpc")
+func (r *substrateTunnelRun) tunnelClose(ctx context.Context, router routerEndpoint, cert tls.Certificate, target string) error {
+	a := routerRequest(ctx, router.client(r.opts.ClientTimeout, true, cert), http.MethodPost, router.url+substrateTunnelGRPCPath, target, "application/grpc")
 	if err := judgeTunnelClose(a, r.opts.Promptly, r.running.version); err != nil {
 		return err
 	}
-	r.pass("tunnel close on Substrate %s: the gRPC call (h2c POST %s, application/grpc) to the HTTP/1.1-only actor failed at once: %s, within %s", r.running.version, substrateTunnelGRPCPath, a, r.opts.Promptly)
+	r.pass("tunnel close on Substrate %s: the gRPC call (HTTP/2 POST %s, application/grpc) to the HTTP/1.1-only actor failed at once: %s, within %s", r.running.version, substrateTunnelGRPCPath, a, r.opts.Promptly)
 	return nil
 }
 

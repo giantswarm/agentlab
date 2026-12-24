@@ -1,6 +1,9 @@
 package lab
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -137,8 +140,8 @@ func TestJudgeChatGPTSandbox(t *testing.T) {
 // lists file names (grep -l), counted and joined.
 func TestChatGPTSandboxCommandPrintsCounts(t *testing.T) {
 	cmd := chatgptSandboxCommand(codingRuntimes[config.CodingRuntimeCodex])
-	if !strings.Contains(cmd, `refresh-tokens=$(timeout 60 grep -rlsE --exclude='*.md'`) || !strings.Contains(cmd, "| sort -u | wc -l)") || !strings.Contains(cmd, "| sort -u | xargs echo)") {
-		t.Errorf("the refresh_token search is not a count and a list of files:\n%s", cmd)
+	if strings.Contains(cmd, "--exclude") || strings.Contains(cmd, "grep -r") {
+		t.Errorf("the probe needs a grep the sandbox lacks, or follows links:\n%s", cmd)
 	}
 	if strings.Contains(cmd, "${") || strings.Contains(cmd, "() {") {
 		t.Errorf("the probe carries a ${...} expansion or a shell function, which the model rewrites:\n%s", cmd)
@@ -148,6 +151,74 @@ func TestChatGPTSandboxCommandPrintsCounts(t *testing.T) {
 	}
 	if !strings.Contains(chatgptPlainProbePrompt(), chatgptBackendURL) {
 		t.Errorf("the plain agent's probe does not request %s", chatgptBackendURL)
+	}
+}
+
+// TestChatGPTTokenFilesCommand runs the file searches under sh on fixtures:
+// links and the balancer cookie do not count, every other token does.
+func TestChatGPTTokenFilesCommand(t *testing.T) {
+	for _, tool := range strings.Fields("sh awk env find grep sed sort tail tr") {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("no %s on this machine", tool)
+		}
+	}
+	ghToken := "gh" + "p_" + strings.Repeat("A", 36)
+	cookie := "\x00\xffset-cookie: " + chatgptBalancerCookie + "=" + fakeJWT("JWT") + "; Path=/\x00"
+	refresh := `{"refresh_token": "rt_lab"}`
+	for _, c := range []struct {
+		name    string
+		files   map[string]string
+		link    string
+		data    string
+		refresh string
+	}{
+		{name: "nothing", files: map[string]string{"data/a.json": "{}"}, data: "0", refresh: "0"},
+		{name: "the balancer cookie", files: map[string]string{"data/codex/logs_2.sqlite-wal": cookie + cookie}, data: "0", refresh: "0"},
+		{name: "a JWT beside the cookie", files: map[string]string{"data/codex/logs_2.sqlite-wal": cookie + "Bearer " + fakeJWT("JWT")}, data: "1", refresh: "0"},
+		{name: "a GitHub token beside the cookie", files: map[string]string{"data/codex/logs_2.sqlite": cookie + ghToken}, data: "1", refresh: "0"},
+		{name: "another cookie", files: map[string]string{"data/codex/logs_2.sqlite": "set-cookie: session=" + fakeJWT("JWT")}, data: "1", refresh: "0"},
+		{name: "a link to a binary", link: ghToken + refresh, data: "0", refresh: "0"},
+		{name: "a file name with a space", files: map[string]string{"workspace/a b.txt": ghToken}, data: "1", refresh: "0"},
+		{name: "a refresh token in a login file", files: map[string]string{"data/codex/auth.json": refresh}, data: "0", refresh: "1"},
+		{name: "a refresh token after a NUL", files: map[string]string{"data/codex/state.sqlite": "\x00" + refresh}, data: "0", refresh: "1"},
+		{name: "a refresh token in documentation", files: map[string]string{"data/codex/README.md": refresh}, data: "0", refresh: "0"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name, content string) string {
+				path := filepath.Join(dir, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			for name, content := range c.files {
+				write(name, content)
+			}
+			if c.link != "" {
+				write("data/keep", "")
+				if err := os.Symlink(write("bin/codex", c.link), filepath.Join(dir, "data/apply_patch")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			roots := filepath.Join(dir, "data") + " " + filepath.Join(dir, "workspace")
+			cmd := exec.Command("sh", "-c", chatgptTokenFilesCommand(roots, roots)) //nolint:gosec // the probe fragment under test, on this test's fixture paths
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("sh: %v: %s", err, out)
+			}
+			probe := parseCodingProbe(string(out))
+			if got := probe["data-tokens"]; got != c.data {
+				t.Errorf("data-tokens=%q, want %q (output %q)", got, c.data, out)
+			}
+			if got := probe["refresh-tokens"]; got != c.refresh+" 0" {
+				t.Errorf("refresh-tokens=%q, want %q (output %q)", got, c.refresh+" 0", out)
+			}
+		})
 	}
 }
 

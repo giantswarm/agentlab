@@ -356,7 +356,7 @@ func (dp *devctlProof) startSession() (*apiv1.Session, error) {
 	if a.Outcome != authorizeGranted || a.Grant == "" {
 		return nil, fmt.Errorf("authorize_workspace answered %s (%q), want granted", a.Outcome, a.Reason)
 	}
-	id, err := startAgentSession(dp.admin.session, devctlProofAgent, a.Grant)
+	id, err := startAgentSession(dp.admin.session, devctlProofAgent, a.Grant, toolchainGitHub)
 	if err != nil {
 		return nil, err
 	}

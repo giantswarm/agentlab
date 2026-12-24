@@ -376,7 +376,7 @@ func readySessionsAgents(ctx context.Context, s *musterSession, rig *workspaceAd
 				return err
 			}
 		}
-		if _, err := applyManifests(ctx, []byte(workspacesAgentManifest(h.agent, harness, modelConfig, fmt.Sprintf(workspacesHarnessSystemPrompt, "Bash tool")))); err != nil {
+		if _, err := applyManifests(ctx, []byte(workspacesAgentManifest(h.agent, harness, modelConfig, fmt.Sprintf(workspacesHarnessSystemPrompt, "Bash tool"), config.WorkspaceProviderGitHub))); err != nil {
 			return fmt.Errorf("applying the Agent %s: %w", h.agent, err)
 		}
 		boot, err := waitAgentReadyOn(h.agent, harness, timeout)
@@ -1005,6 +1005,40 @@ func judgeIsolation(token string, seen []string, mirrorsWrite string) error {
 	return nil
 }
 
+// inventory makes the manager's record of the volume name every Session's
+// directory: its Session poll looks only for the directories its last sync
+// saw, and a sync with nothing pushed since the last one looks for none.
+func (sp *sessionsProof) inventory() error {
+	s := sp.sp
+	if _, err := sp.pr.push(sp.report.PushedCommit, false); err != nil {
+		return err
+	}
+	if _, err := grantWithChange(sp.admin, sessionsWorkspace, sp.pr.pushed, sp.timeout); err != nil {
+		return err
+	}
+	prev, err := s.get(sessionsWorkspace)
+	if err != nil {
+		return err
+	}
+	if err := requestSync(s.member, sessionsWorkspace); err != nil {
+		return err
+	}
+	after, err := s.waitCycle(sessionsWorkspace, prev.Workspace.LastSync)
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, r := range sp.report.Sessions {
+		if !slices.ContainsFunc(after.SessionDirectories, func(d syncSessionDirectory) bool { return d.Session == r.ID }) {
+			missing = append(missing, r.ID)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the cycle %s (trigger %s) records no directory of the Sessions %s", after.Workspace.LastSync.Result, after.Workspace.LastSync.Trigger, strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 // deleteOne deletes the last Session and checks its directory went while
 // the mirrors' heads and the other directories stayed.
 func (sp *sessionsProof) deleteOne() error {
@@ -1012,6 +1046,9 @@ func (sp *sessionsProof) deleteOne() error {
 	runs := sp.report.Sessions
 	victim := runs[len(runs)-1]
 	repos := sp.pr.repos()
+	if err := sp.inventory(); err != nil {
+		return err
+	}
 	prev, err := s.get(sessionsWorkspace)
 	if err != nil {
 		return err

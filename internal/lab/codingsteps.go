@@ -47,7 +47,7 @@ var codingStages = []codingStage{
 	{name: "claude-format refused on omp"},
 	{name: codingStageCreate},
 	{name: codingStageSandbox, needs: []string{codingStageCreate}},
-	{name: "uid split", claude: true, needs: []string{codingStageSandbox}},
+	{name: "unprivileged user", claude: true, needs: []string{codingStageSandbox}},
 	{name: "mcp binding", claude: true, needs: []string{codingStageSandbox}},
 	{name: "write tool refused", claude: true, needs: []string{codingStageSandbox}},
 	{name: "credentials", needs: []string{codingStageSandbox}},

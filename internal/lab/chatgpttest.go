@@ -632,8 +632,7 @@ func chatgptSandboxPrompt() string {
 // chatgptSandboxCommand is the codex sandbox readings and the count of files
 // under the sandbox's directories that hold a refresh_token with a value,
 // and of the environment's variables named for one, and the files' paths.
-// Counts and paths, never a value. Documentation (*.md) is left out: codex's
-// bundled plugins carry OAuth examples, and a login is never kept in one.
+// Counts and paths, never a value.
 //
 // Every reading is one plain line, without a shell function or a ${...}
 // expansion: the ChatGPT backend's model rewrites those when it carries the
@@ -644,11 +643,49 @@ func chatgptSandboxCommand(rt codingRuntime) string {
 	m := probeMarker
 	return `echo "` + m + ` uid=$(id -u)"
 echo "` + m + ` env-tokens=$(env | grep -c -E 'gh[opsu]_[A-Za-z0-9]{20}|github_pat_|eyJ[A-Za-z0-9_-]{10,}\.eyJ')"
-echo "` + m + ` data-tokens=$(timeout 60 grep -rlsE 'gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' /data /workspace | wc -l)"
-echo "` + m + ` model-key=$(for k in ` + keys + `; do printenv $k; done | awk '/^kagent-/ {p=1; next} NF {o=1} END {print o ? "other" : (p ? "placeholder" : "unset")}')"
-echo "` + m + ` refresh-tokens=$(timeout 60 grep -rlsE --exclude='*.md' '"refresh_token" *: *"[^"]+' /data /workspace $HOME $CODEX_HOME | sort -u | wc -l) $(env | grep -ic '^[^=]*refresh[^=]*=')"
-echo "` + m + ` refresh-token-files=$(timeout 60 grep -rlsE --exclude='*.md' '"refresh_token" *: *"[^"]+' /data /workspace $HOME $CODEX_HOME | sort -u | xargs echo)"`
+` + chatgptTokenFilesCommand("/data /workspace", "/data /workspace $HOME $CODEX_HOME") + `
+echo "` + m + ` model-key=$(for k in ` + keys + `; do printenv $k; done | awk '/^kagent-/ {p=1; next} NF {o=1} END {print o ? "other" : (p ? "placeholder" : "unset")}')"`
 }
+
+// chatgptTokenFilesCommand is the readings of the files that hold a
+// token-shaped value under dataRoots, or a refresh_token with a value under
+// refreshRoots. find reads regular files only: codex keeps links to its own
+// binary under /data, which carries token-shaped strings.
+//
+// The sandbox's grep is busybox's, without --exclude, and codex's logs are
+// SQLite: every file passes printableRuns first.
+// Codex on a ChatGPT login clones its plugin marketplace, thousands of files,
+// under /data: one stream of every file (tail heads each with its name, so no
+// value runs into the next file) decides whether any holds a match, and the
+// files are read one by one only then.
+//
+// The value of chatgptBalancerCookie is cut out before a file counts: codex
+// logs the backend's response headers. The rest of the file still counts.
+// Documentation (*.md) is left out of the refresh_token search: codex's bundled
+// plugins carry OAuth examples, and a login is never kept in one.
+func chatgptTokenFilesCommand(dataRoots, refreshRoots string) string {
+	const (
+		dataTokens   = `gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.` // #nosec G101 -- a pattern, not a credential
+		refreshToken = `"refresh_token" *: *"[^"]+`
+		dropCookie   = `sed 's/` + chatgptBalancerCookie + `=[A-Za-z0-9_.-]*//g' | `
+	)
+	files := func(find, filter, pattern string) string {
+		grep := printableRuns + `%s | ` + filter + `grep -qE '` + pattern + `' && `
+		return `{ find ` + find + ` -exec tail -n +1 {} + 2>/dev/null | ` + fmt.Sprintf(grep, "") +
+			`find ` + find + ` 2>/dev/null | sort -u | while IFS= read -r f; do ` + fmt.Sprintf(grep, ` < "$f"`) + `echo "$f"; done; } | `
+	}
+	data := files(dataRoots+` -type f`, dropCookie, dataTokens)
+	refresh := files(refreshRoots+` -type f ! -name '*.md'`, "", refreshToken)
+	m := probeMarker
+	report := `awk '{n++; f = f " " $0} END {print "` + m + ` %s=" n+0 "%s"; print "` + m + ` %s=" f}'`
+	return data + fmt.Sprintf(report, "data-tokens", "", "data-token-files") + `
+` + refresh + fmt.Sprintf(report, "refresh-tokens", ` '$(env | grep -ic '^[^=]*refresh[^=]*=')'`, "refresh-token-files")
+}
+
+// chatgptBalancerCookie is the load-balancer cookie ChatGPT's edge sets on
+// every answer, a JWT of issuer edge-gateway. It routes requests and is no
+// login.
+const chatgptBalancerCookie = "__oailb"
 
 // chatgptAccessTokenEnv is the variable the codex runtime reads the ChatGPT
 // login's access token from: kagent's placeholder, which the egress gateway
@@ -660,6 +697,9 @@ const chatgptAccessTokenEnv = "KAGENT_CHATGPT_ACCESS_TOKEN" // #nosec G101 -- a 
 func judgeChatGPTSandbox(probe codingProbe) error {
 	verdict, err := probe.credentials(nil)
 	if err != nil {
+		if files := probe["data-token-files"]; files != "" {
+			return fmt.Errorf("%w (%s)", err, files)
+		}
 		return err
 	}
 	if probe["model-key"] != authPlaceholder {

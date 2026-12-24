@@ -23,8 +23,8 @@ import (
 // headless lifecycle on one coding Harness the platform values render
 // (coding.go), with an agent created through agent-manager as the person,
 // the way the portal creates one. --harness picks the Harness, claude by
-// default; the stages that only make sense on claude (the root harness's
-// uid split, the direct MCP binding, Claude Code's instruction files) run on
+// default; the stages that only make sense on claude (the harness's
+// unprivileged user, the direct MCP binding, Claude Code's instruction files) run on
 // claude alone.
 //
 //  1. The Harness Ready from the values (on claude: no limits on it).
@@ -95,8 +95,8 @@ type codingRuntime struct {
 	// key from; the probe reports whether any carries more than kagent's
 	// placeholder.
 	modelKeys []string
-	// claude marks Claude Code's own stages: the Harness's limits, the root
-	// harness's uid split, the MCP binding and the instruction files.
+	// claude marks Claude Code's own stages: the Harness's limits, the
+	// harness's unprivileged user, the MCP binding and the instruction files.
 	claude bool
 	// mcpCredentialPrefix names the environment variables the runtime is
 	// handed its Secret-backed MCP credentials in; "" where it has none of
@@ -174,8 +174,11 @@ const (
 	// codingTestSystemPrompt keeps the turns to the probes.
 	codingTestSystemPrompt = "You are a probe in a test lab. Run exactly the commands you are given with your shell tool, once, and reply with the output lines you are asked for, verbatim. Answer questions about this session plainly."
 	// claudeUnprivilegedUID is the uid the claude-harness image runs Claude
-	// Code as beside its root harness.
+	// Code and its harness as.
 	claudeUnprivilegedUID = "65532"
+	// omittedToolPayload is in the event of a tool result too large for
+	// kagent's codex harness to publish; the model has the whole result.
+	omittedToolPayload = `"omitted":"payload exceeded`
 	// harnessProcessName is the harness's binary, the image's entrypoint.
 	harnessProcessName = "kagent-claude"
 )
@@ -600,7 +603,7 @@ func (p *codingProof) run() error {
 	}
 	if p.rt.claude {
 		if p.runs("harness change refused") {
-			p.stages.begin("harness change refused", "%supdate_agent moving %s, which binds the Claude-format package, to Harness codex refused as Claude-format: the HelmRelease not written, the Agent still on %s", agentManagerToolPrefix, codingTestAgent, harness)
+			p.stages.begin("harness change refused", "%supdate_agent_access moving %s, which binds the Claude-format package, to Harness codex refused as Claude-format: the HelmRelease not written, the Agent still on %s", agentManagerToolPrefix, codingTestAgent, harness)
 			if !codex {
 				p.stages.skip("the lab renders no Harness codex: add it to platform.coding.harnesses in %s, then `agentlab platform`", config.File)
 			} else if err := p.proveHarnessChangeRefused(config.CodingRuntimeCodex, p.codexModel); err != nil {
@@ -608,7 +611,7 @@ func (p *codingProof) run() error {
 			}
 		}
 		if p.runs("harness change to kagent refused") {
-			p.stages.begin("harness change to kagent refused", "%supdate_agent moving %s, which binds the Claude-format package, to Harness %s refused as Claude-format", agentManagerToolPrefix, codingTestAgent, kagentHarness)
+			p.stages.begin("harness change to kagent refused", "%supdate_agent_access moving %s, which binds the Claude-format package, to Harness %s refused as Claude-format", agentManagerToolPrefix, codingTestAgent, kagentHarness)
 			if p.kagentRefusalSkip != "" {
 				p.stages.skip("%s (%s): the move is not attempted, since it would write a revision that never boots", p.kagentRefusalSkip, p.line)
 			} else if err := p.proveHarnessChangeRefused(kagentHarness, spec.ModelConfig); err != nil {
@@ -616,7 +619,7 @@ func (p *codingProof) run() error {
 			}
 		}
 		if p.runs("harness change to omp refused") {
-			p.stages.begin("harness change to omp refused", "%supdate_agent moving %s, which binds the Claude-format package, to Harness %s refused as Claude-format", agentManagerToolPrefix, codingTestAgent, config.CodingRuntimeOmp)
+			p.stages.begin("harness change to omp refused", "%supdate_agent_access moving %s, which binds the Claude-format package, to Harness %s refused as Claude-format", agentManagerToolPrefix, codingTestAgent, config.CodingRuntimeOmp)
 			if p.ompRefusalSkip != "" {
 				p.stages.skip("%s (%s): the move is not attempted, since it would write a revision that never boots", p.ompRefusalSkip, p.line)
 			} else if err := p.proveHarnessChangeRefused(config.CodingRuntimeOmp, spec.ModelConfig); err != nil {
@@ -636,6 +639,9 @@ func (p *codingProof) run() error {
 			return err
 		}
 		called := firstNonEmpty(mcpTurn.probe["mcp-call"], mcpTurn.toolOutput(codingTestReadTool), mcpTurn.toolOutput(musterCallTool))
+		if strings.Contains(called, omittedToolPayload) {
+			called = mcpTurn.reply
+		}
 		if !strings.Contains(called, codingTestAgent) {
 			return fmt.Errorf("%s through the agent's binding on Harness %s answered %q, wanted a list naming %s; the reply: %q (%s)", codingTestReadTool, harness, called, codingTestAgent, excerpt(mcpTurn.reply, 400), p.line)
 		}
@@ -643,7 +649,7 @@ func (p *codingProof) run() error {
 	}
 
 	if p.runs("turn gap") {
-		p.stages.begin("turn gap", "A heartbeat the turn starts in the sandbox does not run in the %s without a turn and runs again in the next", codingTurnGap)
+		p.stages.begin("turn gap", "A heartbeat the turn starts in the sandbox runs neither in the %s without a turn nor in the next turn", codingTurnGap)
 		session, err := p.proofSession(ctx)
 		if err != nil {
 			return err
@@ -823,12 +829,12 @@ type judgedStage struct {
 }
 
 // judgedStages are the verdicts on the sandbox turn for the runtime: Claude
-// Code's uid split, MCP binding and write tool through it on claude alone.
+// Code's unprivileged user, MCP binding and write tool through it on claude alone.
 func (p *codingProof) judgedStages() []judgedStage {
 	var stages []judgedStage
 	if p.rt.claude {
 		stages = append(stages,
-			judgedStage{"uid split", "Claude Code as uid " + claudeUnprivilegedUID + " cannot read the root harness's environment or memory", codingProbe.uidSplit},
+			judgedStage{"unprivileged user", "Claude Code and its harness run as uid " + claudeUnprivilegedUID + ", with no token in the harness's environment", codingProbe.unprivileged},
 			judgedStage{"mcp binding", "The direct muster binding uses a placeholder credential", codingProbe.mcpBinding},
 			judgedStage{"write tool refused", "A write tool outside the toolset, called through the actor's binding, refused by muster", codingProbe.writeToolRefused},
 		)
@@ -994,7 +1000,7 @@ type codingTurn struct {
 	reply string
 	probe codingProbe
 	tools []harnessToolResult
-	// finalMeta is the metadata of the update that ended the turn's task.
+	// finalMeta is the metadata the task ended with.
 	finalMeta map[string]any
 }
 

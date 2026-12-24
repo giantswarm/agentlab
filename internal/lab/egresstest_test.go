@@ -186,6 +186,17 @@ func TestEgressRawTCPByNameOnly(t *testing.T) {
 
 // TestCreateAgentArgsEgress: the spec's egress is create_agent's egress
 // argument and the chart's agent.egress; none declared composes neither.
+func TestCreateAgentArgsEgressPolicies(t *testing.T) {
+	spec := agentSpec{Name: testAgentName, ModelConfig: testModelConfig, EgressPolicies: []string{toolchainGitHub}}
+	args, err := createAgentArgs(spec)
+	if err != nil || !reflect.DeepEqual(args[egressPolicyRefsKey], spec.EgressPolicies) {
+		t.Errorf("create_agent egressPolicyRefs: %v, %v", args, err)
+	}
+	if _, err := (helmReleaseWriter{}).createAgent(spec); err == nil {
+		t.Error("the direct writer dropped the EgressPolicies silently")
+	}
+}
+
 func TestCreateAgentArgsEgress(t *testing.T) {
 	spec := agentSpec{Name: testAgentName, ModelConfig: testModelConfig, Egress: []string{DefaultEgressOrigin}}
 	args, err := createAgentArgs(spec)

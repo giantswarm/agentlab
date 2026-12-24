@@ -21,7 +21,7 @@ import (
 //     and error= with its reason when it answered itself;
 //   - one `CONNECT tunnel terminated` line per tunnel it accepted, the actor
 //     as actor_name and the destination address as target (debug, the level
-//     Substrate's manifests run the gateway at);
+//     the lab's values run the gateway at);
 //   - one `upstream tcp connected` line per upstream connection it opened, the
 //     address as endpoint (debug).
 //

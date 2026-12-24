@@ -277,7 +277,7 @@ func TestOrganizationModelManifest(t *testing.T) {
 // namespace's own chart source and Helm ServiceAccount, no chart, no
 // valuesFrom, and the organization's model.
 func TestOrganizationAgentRelease(t *testing.T) {
-	u := organizationAgentRelease(orgAlpha, organizationsTestAgent, agentChartOCIRepository, organizationModel)
+	u := organizationAgentRelease(orgAlpha, organizationsTestAgent, agentChartSourceRef{name: agentChartOCIRepository, line: 4}, organizationModel)
 	ref, _, _ := unstructured.NestedStringMap(u.Object, "spec", "chartRef")
 	if ref[kindKey] != kindOCIRepository || ref[nameKey] != agentChartOCIRepository || ref[namespaceKey] != orgAlpha {
 		t.Errorf("chartRef %v", ref)

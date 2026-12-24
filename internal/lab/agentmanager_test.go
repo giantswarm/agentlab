@@ -42,18 +42,14 @@ func TestMusterActorAudience(t *testing.T) {
 }
 
 // TestAgentValuesMusterAudience: a spec's MusterAudience is the chart's
-// muster.actorJwt.audiences, beside muster.requireApproval; none renders no
-// muster block.
+// muster.actorJwt.audiences; none renders no muster block.
 func TestAgentValuesMusterAudience(t *testing.T) {
 	spec := testSpec()
 	spec.MusterAudience = testMusterAudience
-	spec.RequireApproval = true
 	values := jsonRoundTrip(agentValues(spec)).(map[string]any)
 	audiences, _, err := unstructured.NestedStringSlice(values, componentMuster, "actorJwt", "audiences")
 	require.NoError(t, err)
 	require.Equal(t, []string{testMusterAudience}, audiences)
-	approval, _, _ := unstructured.NestedBool(values, componentMuster, requireApprovalKey)
-	require.True(t, approval)
 
 	_, declared := agentValues(testSpec())[componentMuster]
 	require.False(t, declared)

@@ -62,7 +62,7 @@ const baselineServiceAccount = "system:serviceaccount:" + platformNamespace + ":
 // reports identity caller on the 1.x chart and the platform Harness; the
 // admin's create -> ready -> turn -> update -> refreshSkills -> plugins -> delete round
 // trip succeeds with requestedBy set — the HelmRelease written by
-// agent-manager (its field manager, values.toolset the anchor, the skill
+// agent-manager (its field manager, values.tools the anchor, the skill
 // pinned to a commit) next to the OCIRepository on the chart line agent-manager declares (its
 // --agent-chart-semver), the installed chart on that line, the render an
 // AgentTemplate carrying the display-name and icon-url annotations and its
@@ -229,7 +229,7 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 	}
 	note("HelmRelease written (OCIRepository created: %v), requestedBy=%s", written.OCIRepository, written.RequestedBy)
 
-	step("The HelmRelease is agent-manager's write (field manager %s) on the chart at %s; values.toolset is the anchor, the skill is pinned", agentManagerFieldManager, chartLine)
+	step("The HelmRelease is agent-manager's write (field manager %s) on the chart at %s; its tool list is the anchor, the skill is pinned", agentManagerFieldManager, chartLine)
 	release, err := readAgentRelease(agentsTestAgent)
 	if err != nil {
 		return err
@@ -245,7 +245,7 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 		return err
 	}
 	if !declared || !slices.Equal(toolset, spec.Toolset) {
-		return fmt.Errorf("HelmRelease %s carries values.toolset=%v (declared %v), wanted %v", agentsTestAgent, toolset, declared, spec.Toolset)
+		return fmt.Errorf("HelmRelease %s carries the tool list %v (declared %v), wanted %v", agentsTestAgent, toolset, declared, spec.Toolset)
 	}
 	if got := release.value("agent", "harness"); got != kagentHarness {
 		return fmt.Errorf("HelmRelease %s carries values.agent.harness=%q, wanted %s (the Agent's harnessRef)", agentsTestAgent, got, kagentHarness)
@@ -274,7 +274,7 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 	if !managerLogNamesUser(events, user.Email, issuer, subject) {
 		return fmt.Errorf("agent-manager's log carries no line naming %s (user.issuer=%s user.subject=%s, or caller=%s) for the create", user.Email, issuer, subject, user.Email)
 	}
-	note("HelmRelease managers %q, chartRef OCIRepository/%s, serviceAccountName %q, values.toolset %v, agent.harness %s, skill %s @ %.12s; OCIRepository %s -> %s @ %s (managers %q); agent-manager logged the write as %s",
+	note("HelmRelease managers %q, chartRef OCIRepository/%s, serviceAccountName %q, tool list %v, agent.harness %s, skill %s @ %.12s; OCIRepository %s -> %s @ %s (managers %q); agent-manager logged the write as %s",
 		release.managers, release.Spec.ChartRef.Name, release.Spec.ServiceAccountName, toolset, kagentHarness, fixture.name(), fixture.Commit, agentChartOCIRepository, chartURL, chartRange, sourceManagers, user.Email)
 
 	step("The render: AgentTemplate %s with the display-name and icon-url annotations, Agent %s pairing it with Harness %s, its RemoteMCPServer %s carrying %s", agentsTestAgent, agentsTestAgent, kagentHarness, agentsTestAgent, toolsetHeader)
@@ -498,7 +498,7 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 	fmt.Println()
 	fmt.Printf("PASS: muster aggregates %s* and agent-manager reports identity caller on the agent chart %s (Harness %s)\n", agentManagerToolPrefix, chartLine, kagentHarness)
 	fmt.Printf("PASS: create_agent without a toolset is refused naming the presets; with [%s] %s created -> Ready on Harness %s -> a turn as the person -> updated -> deleted %s through call_tool, every write requestedBy=%s and logged as the person\n", agentsTestToolset, user.Email, kagentHarness, agentsTestAgent, user.Email)
-	fmt.Printf("PASS: the HelmRelease carries the %s field manager, values.toolset [%s], agent.harness %s and the skill %s pinned to a commit next to OCIRepository %s at %s; its render is the AgentTemplate with %s and %s and the skill entry, the Agent referencing Harness %s, and RemoteMCPServer %s carrying %s=%s (%s=%s); delete_agent removes the release and the render\n",
+	fmt.Printf("PASS: the HelmRelease carries the %s field manager, the tool list [%s], agent.harness %s and the skill %s pinned to a commit next to OCIRepository %s at %s; its render is the AgentTemplate with %s and %s and the skill entry, the Agent referencing Harness %s, and RemoteMCPServer %s carrying %s=%s (%s=%s); delete_agent removes the release and the render\n",
 		agentManagerFieldManager, agentsTestToolset, kagentHarness, fixture.name(), agentChartOCIRepository, chartLine, displayNameAnnotation, iconURLAnnotation, kagentHarness, agentsTestAgent, toolsetHeader, agentsTestToolset, discoveryLabel, discoveryDisabledValue)
 	fmt.Printf("PASS: get_agent_status agrees with the Agent's status — ready on revision %.12s, and failed with the reason for an Agent on Harness %q\n", harness.LatestSuccessfulRevision, agentsTestNoHarness)
 	fmt.Println(refreshVerdict)
@@ -600,10 +600,17 @@ func assertAgentRender(t *agentTemplate, agent *agentObject, spec agentSpec, mus
 	if _, authz, _ := remoteMCPServerHeader(rms, "Authorization"); authz {
 		return fmt.Errorf("RemoteMCPServer %s carries an Authorization header: a static one would override the person's forwarded token", name)
 	}
-	switch want := strings.Join(spec.Toolset, ","); {
-	case spec.Toolset == nil && found:
-		return fmt.Errorf("RemoteMCPServer %s carries %s=%q although the release declares no toolset (implicit full access renders no header)", name, toolsetHeader, header)
-	case spec.Toolset != nil && (!found || header != want):
+	want := strings.Join(spec.Toolset, ",")
+	if spec.Toolset == nil && !spec.ChartLine.hasDefaultTools() {
+		if found {
+			return fmt.Errorf("RemoteMCPServer %s carries %s=%q although the release declares no toolset (implicit full access renders no header)", name, toolsetHeader, header)
+		}
+		return nil
+	}
+	if spec.Toolset == nil {
+		want = presetDefault
+	}
+	if !found || header != want {
 		return fmt.Errorf("RemoteMCPServer %s carries %s=%q (present %v), wanted %q", name, toolsetHeader, header, found, want)
 	}
 	return nil
@@ -951,6 +958,10 @@ const (
 // OCIRepository by name, get and update like the skills-Secret Role.
 var chartSourceGrant = saGrant{resource: fluxOCIRepositoryResource, names: []string{agentChartOCIRepository}, verbs: mintGrantVerbs, optional: true, by: "agent-manager's chart-source Role"}
 
+// approvalSettingsGrant is the approval-settings Role's row: agent-manager
+// reads an agent's release to decide a tool call's approval.
+var approvalSettingsGrant = saGrant{resource: fluxHelmReleaseResource, verbs: []string{verbGet}, optional: true, by: "agent-manager's approval-settings Role"}
+
 // organizationDiscoveryGrants are the rows of agent-manager's ClusterRole
 // agent-manager-namespaces (templates/tenants-rbac.yaml), which the chart
 // renders with tenants.enabled — the meta chart's
@@ -1055,9 +1066,10 @@ func (g saGrant) String() string {
 // Always allowed, never required: the chart-source Role (agent-manager's
 // templates/chart-source-rbac.yaml), get and update on the agent chart's
 // OCIRepository by name, which a chart with downstream OAuth renders for the
-// source's convergence on start.
+// source's convergence on start; and the approval-settings Role (its
+// templates/tool-approval-rbac.yaml), get on the HelmReleases.
 func agentManagerGrants(values map[string]any, multiTenant bool) []saGrant {
-	grants := []saGrant{chartSourceGrant}
+	grants := []saGrant{chartSourceGrant, approvalSettingsGrant}
 	if minted := mintedSkillsSecretNames(values); minted != nil {
 		grants = append(grants, saGrant{resource: gvrSecrets.Resource, names: minted, verbs: mintGrantVerbs, by: "agent-manager." + skillsKey + "." + skillsMintValue})
 	}

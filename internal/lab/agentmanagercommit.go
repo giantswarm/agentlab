@@ -67,8 +67,10 @@ type agentManagerCommitValues struct {
 	// Instance and GrantIssuer are the workspaces instance whose App grant
 	// muster releases and that App's issuer key.
 	Instance, GrantIssuer string
-	// SubjectIssuer is the lab Dex; JWKSURL and JWKSHost where muster reads
-	// its keys in the cluster.
+	// SubjectIssuer is the lab Dex; JWKSURL is the jwks_uri its discovery
+	// names and JWKSHost that URL's host. muster resolves the person of a
+	// forwarded token only when both name the same key set, and refuses the
+	// grant with no_subject otherwise.
 	SubjectIssuer, JWKSURL, JWKSHost string
 	Proof                            bool
 }
@@ -123,8 +125,6 @@ func agentManagerCommitFor(cfg *config.Config, providers []workspaceProviderValu
 	if !agentManagerTakesCommit(cfg) {
 		return nil
 	}
-	t := &tmplData{Config: cfg}
-	jwksHost := t.DexJWKSHost()
 	return &agentManagerCommitValues{
 		Proof:         cfg.Platform.ManagerGitHubProof,
 		TokenEndpoint: cfg.MusterBaseURL() + agentManagerCommitTokenPath,
@@ -135,8 +135,8 @@ func agentManagerCommitFor(cfg *config.Config, providers []workspaceProviderValu
 		Instance:      instance,
 		GrantIssuer:   workspaceGrantOf(*gh).Issuer,
 		SubjectIssuer: cfg.Issuer(),
-		JWKSURL:       fmt.Sprintf("https://%s:%d/dex/keys", jwksHost, t.DexJWKSPort()),
-		JWKSHost:      jwksHost,
+		JWKSURL:       cfg.Issuer() + "/keys",
+		JWKSHost:      cfg.DexHost(),
 	}
 }
 
