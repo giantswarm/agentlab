@@ -23,7 +23,7 @@ require (
 	github.com/giantswarm/pagekit v0.4.0
 	github.com/giantswarm/selfupdate-cosign v0.3.31
 	github.com/giantswarm/telemetrydeck-go v0.3.19
-	github.com/giantswarm/vm-manager v0.30.22
+	github.com/giantswarm/vm-manager v0.30.26
 	github.com/google/go-github/v93 v93.0.0
 	github.com/google/jsonschema-go v0.4.4
 	github.com/google/uuid v1.6.0
@@ -205,7 +205,7 @@ require (
 	github.com/sergi/go-diff v1.4.5 // indirect
 	github.com/shibumi/go-pathspec v1.3.0 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
-	github.com/sigstore/protobuf-specs v0.5.3-0.20261214072624-7b8eb99c5bab // indirect
+	github.com/sigstore/protobuf-specs v0.5.3-0.20261223205345-fd8255b00789 // indirect
 	github.com/sigstore/rekor v1.6.6 // indirect
 	github.com/sigstore/rekor-tiles/v2 v2.4.11 // indirect
 	github.com/sigstore/sigstore v1.11.4 // indirect
