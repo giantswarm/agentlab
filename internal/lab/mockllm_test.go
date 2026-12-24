@@ -100,6 +100,7 @@ type testInputItem struct {
 	Role    string             `json:"role,omitempty"`
 	Content []testInputContent `json:"content,omitempty"`
 	CallID  string             `json:"call_id,omitempty"`
+	Name    string             `json:"name,omitempty"`
 	Output  string             `json:"output,omitempty"`
 }
 
@@ -179,6 +180,11 @@ func TestMockLLMScriptAnswersTheCodexTurns(t *testing.T) {
 		t.Fatalf("after the sign-in call's output the mock answered %+v", reply)
 	}
 
+	declined := testInputItem{Type: mockLLMFunctionCallOutput, Name: musterCallTool, Output: "The person declined the interaction"}
+	if reply := mockLLMCall(t, srv, userItem(signInTestPrompt), call, declined); reply.Type != mockLLMMessage || !strings.Contains(fmt.Sprint(reply.Content), declined.Output) {
+		t.Fatalf("after a tool output without a call id the mock answered %+v, wanted the output echoed", reply)
+	}
+
 	resp, err := srv.Client().Post(srv.URL+"/v1/responses", "application/json", strings.NewReader(`{"model":"m","input":"not in the script"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -193,10 +199,10 @@ func TestMockLLMScriptAnswersTheCodexTurns(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&counts); err != nil {
 		t.Fatal(err)
 	}
-	if counts.Answered != 18 || counts.Unmatched != 1 || len(counts.Log) != 19 {
-		t.Fatalf("the mock counts %d answered, %d unmatched, %d log lines; wanted 18, 1 and 19", counts.Answered, counts.Unmatched, len(counts.Log))
+	if counts.Answered != 19 || counts.Unmatched != 1 || len(counts.Log) != 20 {
+		t.Fatalf("the mock counts %d answered, %d unmatched, %d log lines; wanted 19, 1 and 20", counts.Answered, counts.Unmatched, len(counts.Log))
 	}
-	if last := counts.Log[18]; !strings.HasPrefix(last, "404 ") || !strings.Contains(last, "not in the script") {
+	if last := counts.Log[19]; !strings.HasPrefix(last, "404 ") || !strings.Contains(last, "not in the script") {
 		t.Fatalf("the unmatched request logs as %q, wanted its 404 and its input", last)
 	}
 }
