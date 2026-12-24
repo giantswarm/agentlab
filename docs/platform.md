@@ -1863,7 +1863,8 @@ repository, as the admin, on the real GitHub:
    changed file, no approval, the pull request open and `REVIEW_REQUIRED`.
 4. Boundaries: the reviewer's `gh pr review --approve` is refused by GitHub
    (the same person cannot approve their own pull request); a reviewer
-   Session without a grant cannot read GitHub's user.
+   Session without a workspace reads GitHub's user as the person, through
+   the Agent's EgressPolicy.
 5. Audit: each Session names its own Agent and the admin as creator, and the
    pull request and the review each carry the Session that made them.
 

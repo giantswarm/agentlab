@@ -152,6 +152,10 @@ type agentSpec struct {
 	// platform Harness. A name no Harness has leaves the Agent unresolved —
 	// the direct writer's way to an agent nothing runs.
 	Harness string
+	// EgressPolicies names the EgressPolicies the agent may also reach, such
+	// as the one that sends the person's GitHub login. agent-manager's
+	// create_agent only: the direct writer refuses them.
+	EgressPolicies []string
 	// RequireApproval gates every tool call through the agent's muster
 	// binding behind the person's approval, kagent's own
 	// (spec.tools[].mcp.requireApproval, written through extraAgentSpec: the
@@ -371,6 +375,9 @@ func createAgentArgs(spec agentSpec) (map[string]any, error) {
 	if len(spec.Egress) > 0 {
 		args[egressKey] = spec.Egress
 	}
+	if len(spec.EgressPolicies) > 0 {
+		args[egressPolicyRefsKey] = spec.EgressPolicies
+	}
 	if len(spec.Plugins) > 0 {
 		args[pluginsKey] = spec.Plugins
 	}
@@ -385,6 +392,9 @@ type helmReleaseWriter struct{}
 func (helmReleaseWriter) String() string { return "a HelmRelease of the agent chart applied directly" }
 
 func (helmReleaseWriter) createAgent(spec agentSpec) (*agentWritten, error) {
+	if len(spec.EgressPolicies) > 0 {
+		return nil, fmt.Errorf("agent %s: the direct HelmRelease writer takes no EgressPolicies", spec.Name)
+	}
 	for _, skill := range spec.Skills {
 		if skill.Git != nil && skill.Git.Commit == "" {
 			return nil, fmt.Errorf("agent %s: skill %s names no commit; the chart takes pinned skills only (agent-manager resolves a ref)", spec.Name, skill.Name)
