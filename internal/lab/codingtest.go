@@ -603,7 +603,7 @@ func (p *codingProof) run() error {
 	}
 	if p.rt.claude {
 		if p.runs("harness change refused") {
-			p.stages.begin("harness change refused", "%supdate_agent moving %s, which binds the Claude-format package, to Harness codex refused as Claude-format: the HelmRelease not written, the Agent still on %s", agentManagerToolPrefix, codingTestAgent, harness)
+			p.stages.begin("harness change refused", "%supdate_agent_access moving %s, which binds the Claude-format package, to Harness codex refused as Claude-format: the HelmRelease not written, the Agent still on %s", agentManagerToolPrefix, codingTestAgent, harness)
 			if !codex {
 				p.stages.skip("the lab renders no Harness codex: add it to platform.coding.harnesses in %s, then `agentlab platform`", config.File)
 			} else if err := p.proveHarnessChangeRefused(config.CodingRuntimeCodex, p.codexModel); err != nil {
@@ -611,7 +611,7 @@ func (p *codingProof) run() error {
 			}
 		}
 		if p.runs("harness change to kagent refused") {
-			p.stages.begin("harness change to kagent refused", "%supdate_agent moving %s, which binds the Claude-format package, to Harness %s refused as Claude-format", agentManagerToolPrefix, codingTestAgent, kagentHarness)
+			p.stages.begin("harness change to kagent refused", "%supdate_agent_access moving %s, which binds the Claude-format package, to Harness %s refused as Claude-format", agentManagerToolPrefix, codingTestAgent, kagentHarness)
 			if p.kagentRefusalSkip != "" {
 				p.stages.skip("%s (%s): the move is not attempted, since it would write a revision that never boots", p.kagentRefusalSkip, p.line)
 			} else if err := p.proveHarnessChangeRefused(kagentHarness, spec.ModelConfig); err != nil {
@@ -619,7 +619,7 @@ func (p *codingProof) run() error {
 			}
 		}
 		if p.runs("harness change to omp refused") {
-			p.stages.begin("harness change to omp refused", "%supdate_agent moving %s, which binds the Claude-format package, to Harness %s refused as Claude-format", agentManagerToolPrefix, codingTestAgent, config.CodingRuntimeOmp)
+			p.stages.begin("harness change to omp refused", "%supdate_agent_access moving %s, which binds the Claude-format package, to Harness %s refused as Claude-format", agentManagerToolPrefix, codingTestAgent, config.CodingRuntimeOmp)
 			if p.ompRefusalSkip != "" {
 				p.stages.skip("%s (%s): the move is not attempted, since it would write a revision that never boots", p.ompRefusalSkip, p.line)
 			} else if err := p.proveHarnessChangeRefused(config.CodingRuntimeOmp, spec.ModelConfig); err != nil {

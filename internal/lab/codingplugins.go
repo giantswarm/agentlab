@@ -349,29 +349,38 @@ func judgeClaudePluginHook(probe codingProbe) (string, error) {
 	return fmt.Sprintf("the SessionStart hook of %s ran: %q", claudePluginPath, excerpt(hook, 200)), nil
 }
 
-// proveHarnessChangeRefused is update_agent moving the claude agent, which
-// binds the Claude-format plugin, to target with modelConfig: refused with
-// the Claude-format reason, the HelmRelease not written and the Agent still
-// on claude. modelConfig is one target speaks (on codex a Responses API
-// one), so the plugin check is the one left to refuse it.
+// proveHarnessChangeRefused moves the claude agent, which binds the
+// Claude-format plugin, to target. validate_agent of the move with
+// modelConfig, one target speaks, names the Claude-format reason; the write,
+// update_agent_access, takes no model and is refused, for the model where
+// target does not speak the agent's own: the HelmRelease is not written and
+// the Agent still on claude.
 func (p *codingProof) proveHarnessChangeRefused(target, modelConfig string) error {
+	var preview validateReport
+	if err := p.muster.callServerJSON(agentManagerToolPrefix+"validate_agent", map[string]any{
+		nameKey: codingTestAgent, validateModeUpdate: true, harnessKey: target, modelConfigKey: modelConfig}, &preview); err != nil {
+		return fmt.Errorf("validate_agent moving %s to %s: %w (%s)", codingTestAgent, target, err, p.line)
+	}
+	if !preview.refused(claudeFormatRefusal) {
+		return fmt.Errorf("validate_agent moving %s to %s: valid %v, errors %q; wanted the refusal %q (%s)", codingTestAgent, target, preview.Valid, preview.Errors, claudeFormatRefusal, p.line)
+	}
 	before, err := readKagentFluxObject(fluxHelmReleaseResource, codingTestAgent)
 	if err != nil {
 		return err
 	}
-	_, refusal := agentManagerUpdate(p.muster, map[string]any{nameKey: codingTestAgent, harnessKey: target, modelConfigKey: modelConfig})
+	_, refusal := agentManagerUpdateAccess(p.muster, map[string]any{nameKey: codingTestAgent, harnessKey: target})
 	switch {
 	case refusal == nil:
-		return fmt.Errorf("update_agent moved %s, which binds a Claude-format plugin, to Harness %s (%s)", codingTestAgent, target, p.line)
-	case !strings.Contains(refusal.Error(), claudeFormatRefusal):
-		return fmt.Errorf("update_agent moving %s to %s: %w; wanted the refusal %q (%s)", codingTestAgent, target, refusal, claudeFormatRefusal, p.line)
+		return fmt.Errorf("update_agent_access moved %s, which binds a Claude-format plugin, to Harness %s (%s)", codingTestAgent, target, p.line)
+	case !strings.Contains(refusal.Error(), claudeFormatRefusal) && !strings.Contains(refusal.Error(), "Harness "+target+" runs "):
+		return fmt.Errorf("update_agent_access moving %s to %s: %w; wanted a refusal naming what Harness %s runs (%s)", codingTestAgent, target, refusal, target, p.line)
 	}
 	after, err := readKagentFluxObject(fluxHelmReleaseResource, codingTestAgent)
 	if err != nil {
 		return err
 	}
 	if after.GetResourceVersion() != before.GetResourceVersion() {
-		return fmt.Errorf("update_agent refused the move to %s but HelmRelease %s changed (resourceVersion %s -> %s) (%s)", target, codingTestAgent, before.GetResourceVersion(), after.GetResourceVersion(), p.line)
+		return fmt.Errorf("update_agent_access refused the move to %s but HelmRelease %s changed (resourceVersion %s -> %s) (%s)", target, codingTestAgent, before.GetResourceVersion(), after.GetResourceVersion(), p.line)
 	}
 	r, err := readAgentReadinessOn(codingTestAgent, p.rt.name)
 	if err != nil {
