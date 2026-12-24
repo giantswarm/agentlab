@@ -877,8 +877,8 @@ type Workspaces struct {
 	GitLab WorkspaceGitLab `yaml:"gitlab,omitempty"`
 	// SessionsCleanupAfter is how long the directory of a Session kagent does
 	// not know stays, from the sync that first found it, a Go duration the
-	// workspace-manager takes as its sessions.cleanupAfter; empty keeps the chart's 30 days. A short window
-	// is a proof's: `workspaces-test --part sessions` waits it out once.
+	// workspace-manager takes as its sessions.unknownTtl; empty keeps the
+	// chart's 14 days. A short window is a proof's: `workspaces-test --part sessions` waits it out once.
 	SessionsCleanupAfter string `yaml:"sessionsCleanupAfter,omitempty"`
 	// SyncRefreshAfter is the refresh threshold, a Go duration the
 	// workspace-manager takes as its sync.refreshAfter: a Session started on
@@ -2702,7 +2702,7 @@ func (c *Config) Validate() error {
 	}
 	if after := c.Platform.Workspaces.SessionsCleanupAfter; after != "" {
 		if d, err := time.ParseDuration(after); err != nil || d <= 0 {
-			return fmt.Errorf("platform.workspaces.sessionsCleanupAfter %q is no positive Go duration (such as 3m, or 720h for the chart's 30 days)", after)
+			return fmt.Errorf("platform.workspaces.sessionsCleanupAfter %q is no positive Go duration (such as 3m, or 336h for the chart's 14 days)", after)
 		}
 	}
 	if after := c.Platform.Workspaces.SyncRefreshAfter; after != "" {

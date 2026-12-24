@@ -23,7 +23,7 @@ const (
 	// directory, followed by a token only it knows.
 	sessionsOwnFilePrefix = "agentlab-only-"
 	// sessionsCleanupArg is the workspace-manager's flag of the window.
-	sessionsCleanupArg = "--sessions-cleanup-after="
+	sessionsCleanupArg = "--sessions-unknown-ttl="
 	// sessionsKagentArg is the workspace-manager's flag of the kagent
 	// controller its cleanup lists Sessions from.
 	sessionsKagentArg = "--kagent-address="

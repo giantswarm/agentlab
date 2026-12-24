@@ -1780,11 +1780,10 @@ workspace-manager:
   oauth:
     baseURL: {{ .WorkspaceManagerBaseURL }}
 {{- with .Platform.Workspaces.SessionsCleanupAfter }}
-  # How long a Session's directory outlives its last turn
-  # (platform.workspaces.sessionsCleanupAfter). Unset, the chart's 30
-  # days.
+  # How long the directory of a Session kagent does not know stays
+  # (platform.workspaces.sessionsCleanupAfter). Unset, the chart's default.
   sessions:
-    cleanupAfter: {{ . }}
+    unknownTtl: {{ . }}
 {{- end }}
 {{- with .Platform.Workspaces.SyncRefreshAfter }}
   # The refresh threshold (platform.workspaces.syncRefreshAfter): a Session
