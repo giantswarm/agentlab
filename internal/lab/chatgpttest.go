@@ -652,16 +652,15 @@ echo "` + m + ` model-key=$(for k in ` + keys + `; do printenv $k; done | awk '/
 // refreshRoots. find reads regular files only: codex keeps links to its own
 // binary under /data, which carries token-shaped strings.
 //
-// The sandbox's grep is busybox's: it has no --exclude, and on a line with a
-// NUL or a byte that is not UTF-8 it misses what follows. tr puts every
-// printable run on a line of its own first (codex's logs are SQLite).
+// The sandbox's grep is busybox's, without --exclude, and codex's logs are
+// SQLite: every file passes printableRuns first.
 //
 // The value of chatgptBalancerCookie is cut out before a file counts: codex
 // logs the backend's response headers. The rest of the file still counts.
 // Documentation (*.md) is left out of the refresh_token search: codex's bundled
 // plugins carry OAuth examples, and a login is never kept in one.
 func chatgptTokenFilesCommand(dataRoots, refreshRoots string) string {
-	const eachFile = ` 2>/dev/null | sort -u | while IFS= read -r f; do tr -c '\040-\176' '\n' < "$f" | `
+	const eachFile = ` 2>/dev/null | sort -u | while IFS= read -r f; do ` + printableRuns + ` < "$f" | `
 	data := `$(timeout 60 find ` + dataRoots + ` -type f` + eachFile +
 		`sed 's/` + chatgptBalancerCookie + `=[A-Za-z0-9_.-]*//g' | grep -qE 'gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' && echo "$f"; done | `
 	refresh := `$(timeout 60 find ` + refreshRoots + ` -type f ! -name '*.md'` + eachFile +

@@ -141,17 +141,23 @@ const (
 	claudeSignedCacheType = "cc-signed-cache+jws"
 )
 
+// printableRuns is the shell filter a token search reads a file through: every
+// printable run on a line of its own. The sandbox's grep is busybox's, which on
+// a line with a NUL or a byte that is not UTF-8 misses what follows.
+const printableRuns = `tr -c '\040-\176' '\n'`
+
 // dataTokensCommand counts the files under roots holding a GitHub token or a
 // JWT, all but signedCache when its every match is a JWS whose
 // header names claudeSignedCacheType. It prints a count, never a value: a
-// match stays in a shell variable while its header is decoded.
+// match stays in a shell variable while its header is decoded. find reads
+// regular files only, so a link to a runtime's own binary does not count.
 func dataTokensCommand(roots, signedCache string) string {
-	return `sc() { m=0; for t in $(grep -oE 'gh[opsu]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*' "$1"); do
+	return `sc() { m=0; for t in $(` + printableRuns + ` < "$1" | grep -oE 'gh[opsu]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*'); do
   case "$t" in eyJ*) ;; *) return 1;; esac
   h=$(printf %s "${t%%.*}" | tr '_-' '/+'); while [ $((${#h} % 4)) -ne 0 ]; do h="$h="; done
   printf %s "$h" | base64 -d 2>/dev/null | grep -q '"typ" *: *"` + claudeSignedCacheType + `"' || return 1; m=1
 done; [ "$m" = 1 ]; }
-echo "$P data-tokens=$(timeout 60 grep -rlsE 'gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' ` + roots + ` 2>/dev/null | while IFS= read -r f; do [ "$f" = '` + signedCache + `' ] && sc "$f" && continue; echo; done | wc -l | tr -d ' ')"`
+echo "$P data-tokens=$(timeout 60 find ` + roots + ` -type f 2>/dev/null | while IFS= read -r f; do ` + printableRuns + ` < "$f" 2>/dev/null | grep -qE 'gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' || continue; [ "$f" = '` + signedCache + `' ] && sc "$f" && continue; echo; done | wc -l | tr -d ' ')"`
 }
 
 // codingProbeTimeoutMS is the milliseconds the sandbox probe may take: its
