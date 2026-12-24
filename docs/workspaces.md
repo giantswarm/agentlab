@@ -354,9 +354,11 @@ workspace's first cycle:
    directory untouched.
 7. **No workspace**: a Session started without a workspace on each Harness
    works in an empty directory with no mirrors.
-8. **Cleanup**: the Sessions suspended, the window waited out, a cycle
-   removes every directory and the Workspace reads `SessionsCleanedUp=True`;
-   one Session per Harness resumed works in a fresh directory.
+8. **Cleanup**: the Sessions suspended, the window waited out, a cycle keeps
+   every directory, as kagent still lists the Sessions, and the Workspace
+   reads `SessionsCleanedUp=True`; one Session per Harness resumed works in
+   its directory of before; the Sessions deleted, every directory goes with
+   no cycle requested.
 9. **Report**: each Session's timings (`start_session` called and answered,
    first turn sent, directory set up, first turn ended) in
    `workspaces-sessions-report.json` in the state directory, and as `timing`

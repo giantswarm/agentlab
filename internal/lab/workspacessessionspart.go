@@ -52,9 +52,10 @@ import (
 //     mirrors;
 //   - the cleanup, with the lab's short window
 //     (platform.workspaces.sessionsCleanupAfter): the Sessions suspended,
-//     the window waited out, a cycle removes every directory and the
-//     Workspace reads SessionsCleanedUp=True; one Session per Harness resumed
-//     works in a fresh directory.
+//     the window waited out, a cycle keeps every directory and the Workspace
+//     reads SessionsCleanedUp=True; one Session per Harness resumed works in
+//     its own directory of before; the Sessions deleted, every directory
+//     goes with no cycle requested.
 //
 // The report (timings per Session) goes to the state directory. The
 // Sessions, the Agents, the workspace, the scratch branch and the host's
@@ -76,8 +77,7 @@ const (
 	// claude Agent is the harness stage's (workspacesHarnessAgent).
 	sessionsKagentAgent = "agentlab-workspaces-kagent"
 	// SessionsMaxCleanupWindow bounds the cleanup window the part waits out;
-	// SessionsMinCleanupWindow keeps the live Sessions' directories through
-	// the cycles before the cleanup stage.
+	// SessionsMinCleanupWindow is the shortest the part takes.
 	SessionsMaxCleanupWindow = 15 * time.Minute
 	SessionsMinCleanupWindow = 5 * time.Minute
 	// sessionsExampleCleanupWindow is the window the part's messages
@@ -253,7 +253,7 @@ func (sp *sessionsProof) run(instance string, p *proofStages) error {
 		return err
 	}
 
-	p.begin("sessions: cleanup", "The Sessions suspended, the %s window waited out: a cycle removes every directory and the Workspace reads %s=True; a resumed Session per Harness works in a fresh directory", sp.window, conditionSessionsCleanedUp)
+	p.begin("sessions: cleanup", "The Sessions suspended, the %s window waited out: a cycle keeps every directory and the Workspace reads %s=True; a resumed Session per Harness works in its directory of before; the Sessions deleted, every directory gone", sp.window, conditionSessionsCleanedUp)
 	if err := sp.cleanupCycle(); err != nil {
 		return err
 	}
@@ -293,7 +293,7 @@ func (sp *sessionsProof) preconditions(instance string) error {
 	if sp.poll == 0 {
 		note("the workspace-manager has no %s argument: it removes a deleted Session's directory at its next cycle, which the delete stage requests", strings.TrimSuffix(sessionsPollArg, "="))
 	}
-	note("the workspace-manager lists Sessions from kagent at %s and cleans a directory up %s after its last turn", flagValue(flags, sessionsKagentArg), sp.window)
+	note("the workspace-manager lists Sessions from kagent at %s and keeps the directory of a Session it does not know for %s", flagValue(flags, sessionsKagentArg), sp.window)
 
 	rig := workspaceAdmissionValuesFor(cfg, workspacesChartCarries(cfg))
 	if rig == nil {
@@ -1026,35 +1026,9 @@ func (sp *sessionsProof) deleteOne() error {
 		return err
 	}
 	deletedAt := time.Now()
-	out, err := s.onVolumeOwners(sessionsWorkspace, "sessions-deleted", sessionDirectoriesScript)
+	after, dirs, err := sp.awaitDeleted([]string{victim.ID}, prev.Workspace.LastSync, deletedAt)
 	if err != nil {
 		return err
-	}
-	dirs, err := parseSessionDirectories(out)
-	if err != nil {
-		return err
-	}
-	var after *syncDetail
-	if sp.poll > 0 {
-		if after, dirs, err = sp.awaitDeleted(victim.ID, dirs, deletedAt); err != nil {
-			return err
-		}
-	} else {
-		if err := requestSync(s.member, sessionsWorkspace); err != nil {
-			return err
-		}
-		if after, err = s.waitCycle(sessionsWorkspace, prev.Workspace.LastSync); err != nil {
-			return err
-		}
-		if out, err = s.onVolumeOwners(sessionsWorkspace, "sessions-after-delete", sessionDirectoriesScript); err != nil {
-			return err
-		}
-		if dirs, err = parseSessionDirectories(out); err != nil {
-			return err
-		}
-	}
-	if _, ok := dirs[victim.ID]; ok {
-		return fmt.Errorf("the directory of the deleted Session %s is still on the volume after the cycle %s (trigger %s)", victim.ID, after.Workspace.LastSync.Result, after.Workspace.LastSync.Trigger)
 	}
 	for _, r := range runs[:len(runs)-1] {
 		if _, ok := dirs[r.ID]; !ok {
@@ -1078,23 +1052,44 @@ func (sp *sessionsProof) deleteOne() error {
 	return nil
 }
 
-// awaitDeleted waits, with no cycle requested, for the deleted Session's
-// directory to leave the volume and for the workspace's last cycle to be the
-// manager's own for it; dirs is the volume's listing right after the delete.
-func (sp *sessionsProof) awaitDeleted(id string, dirs map[string]sessionDirectory, deletedAt time.Time) (*syncDetail, map[string]sessionDirectory, error) {
+// awaitDeleted waits for the deleted Sessions' directories to leave the
+// volume and returns the workspace after it with the directories left. No
+// cycle is requested, and the workspace's last one must be the manager's own
+// for a deleted Session; a manager without a Session poll removes them at its
+// next cycle, requested here.
+func (sp *sessionsProof) awaitDeleted(ids []string, prev *syncLastSync, deletedAt time.Time) (*syncDetail, map[string]sessionDirectory, error) {
 	s := sp.sp
-	for _, ok := dirs[id]; ok; _, ok = dirs[id] {
-		if time.Since(deletedAt) > sessionsDeleteWait {
-			return nil, nil, fmt.Errorf("the directory of the deleted Session %s is still on the volume %s after delete_session with no cycle requested; the workspace-manager lists kagent's Sessions every %s", id, sessionsDeleteWait, sp.poll)
+	if sp.poll == 0 {
+		if err := requestSync(s.member, sessionsWorkspace); err != nil {
+			return nil, nil, err
 		}
-		time.Sleep(5 * time.Second)
-		out, err := s.onVolumeOwners(sessionsWorkspace, "sessions-after-delete", sessionDirectoriesScript)
+		after, err := s.waitCycle(sessionsWorkspace, prev)
 		if err != nil {
 			return nil, nil, err
 		}
-		if dirs, err = parseSessionDirectories(out); err != nil {
+		dirs, err := sp.listDirectories("sessions-after-delete")
+		if err != nil {
 			return nil, nil, err
 		}
+		if left := directoriesOf(dirs, ids); len(left) > 0 {
+			return nil, nil, fmt.Errorf("the directories of the deleted Sessions %s are still on the volume after the cycle %s (trigger %s)", strings.Join(left, ", "), after.Workspace.LastSync.Result, after.Workspace.LastSync.Trigger)
+		}
+		return after, dirs, nil
+	}
+	var dirs map[string]sessionDirectory
+	for {
+		var err error
+		if dirs, err = sp.listDirectories("sessions-after-delete"); err != nil {
+			return nil, nil, err
+		}
+		left := directoriesOf(dirs, ids)
+		if len(left) == 0 {
+			break
+		}
+		if time.Since(deletedAt) > sessionsDeleteWait {
+			return nil, nil, fmt.Errorf("the directories of the deleted Sessions %s are still on the volume %s after delete_session with no cycle requested; the workspace-manager lists kagent's Sessions every %s", strings.Join(left, ", "), sessionsDeleteWait, sp.poll)
+		}
+		time.Sleep(5 * time.Second)
 	}
 	gone := time.Since(deletedAt)
 	for {
@@ -1103,14 +1098,34 @@ func (sp *sessionsProof) awaitDeleted(id string, dirs map[string]sessionDirector
 			return nil, nil, err
 		}
 		if last := after.Workspace.LastSync; last != nil && last.Trigger == triggerSessionDeleted {
-			note("the directory %s gone %s after delete_session with no cycle requested", id, gone.Round(time.Second))
+			note("%d directories gone %s after delete_session with no cycle requested", len(ids), gone.Round(time.Second))
 			return after, dirs, nil
 		}
 		if time.Since(deletedAt) > sessionsDeleteWait {
-			return nil, nil, fmt.Errorf("the deleted Session %s's directory went, but the workspace's last cycle is %+v, not the trigger %s", id, after.Workspace.LastSync, triggerSessionDeleted)
+			return nil, nil, fmt.Errorf("the directories of the deleted Sessions %s went, but the workspace's last cycle is %+v, not the trigger %s", strings.Join(ids, ", "), after.Workspace.LastSync, triggerSessionDeleted)
 		}
 		time.Sleep(5 * time.Second)
 	}
+}
+
+// listDirectories reads the session directories on the workspace's volume.
+func (sp *sessionsProof) listDirectories(probe string) (map[string]sessionDirectory, error) {
+	out, err := sp.sp.onVolumeOwners(sessionsWorkspace, probe, sessionDirectoriesScript)
+	if err != nil {
+		return nil, err
+	}
+	return parseSessionDirectories(out)
+}
+
+// directoriesOf are the Sessions of ids with a directory in dirs.
+func directoriesOf(dirs map[string]sessionDirectory, ids []string) []string {
+	var with []string
+	for _, id := range ids {
+		if _, ok := dirs[id]; ok {
+			with = append(with, id)
+		}
+	}
+	return with
 }
 
 // judgeMirrorsKept compares the mirrors' heads before and after.
@@ -1164,9 +1179,10 @@ func (sp *sessionsProof) noWorkspace() error {
 }
 
 // cleanupCycle waits for kagent's idle settlement to suspend the Sessions'
-// actors, waits out the window, requests a cycle, checks every directory
-// went and the condition, then has a turn resume one Session per Harness in a
-// fresh directory.
+// actors, waits out the window, requests a cycle and checks every directory
+// stayed, as kagent still lists the Sessions, and the condition. A turn then
+// resumes one Session per Harness in its directory of before. The Sessions
+// deleted, every directory goes.
 func (sp *sessionsProof) cleanupCycle() error {
 	s := sp.sp
 	runs := slices.DeleteFunc(slices.Clone(sp.report.Sessions), func(r *sessionRun) bool { return r.Deleted })
@@ -1197,23 +1213,22 @@ func (sp *sessionsProof) cleanupCycle() error {
 	}
 	sp.report.Condition = cond
 	if cond.Status != conditionTrue {
-		return fmt.Errorf("the Workspace %s reads %s after the cleanup cycle (reason %s): no directory is cleaned up", sessionsWorkspace, cond, cond.Reason)
+		return fmt.Errorf("the Workspace %s reads %s after the cleanup cycle (reason %s): the directories are not judged", sessionsWorkspace, cond, cond.Reason)
 	}
 	note("cycle %s (trigger %s); the Workspace reads %s", after.Workspace.LastSync.Result, after.Workspace.LastSync.Trigger, cond)
-	out, err := s.onVolumeOwners(sessionsWorkspace, "sessions-cleaned", sessionDirectoriesScript)
+	dirs, err := sp.listDirectories("sessions-kept")
 	if err != nil {
 		return err
 	}
-	dirs, err := parseSessionDirectories(out)
-	if err != nil {
-		return err
-	}
+	ids := make([]string, 0, len(runs))
 	for _, r := range runs {
-		if _, ok := dirs[r.ID]; ok {
-			return fmt.Errorf("the directory of %s is still on the volume %s after its last turn", r.ID, sp.window)
-		}
+		ids = append(ids, r.ID)
 	}
-	note("all %d directories removed past the window", len(runs))
+	if kept := directoriesOf(dirs, ids); len(kept) != len(ids) {
+		gone := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(kept, id) })
+		return fmt.Errorf("the directories of %s went %s after their last turn, and kagent still lists the Sessions", strings.Join(gone, ", "), sp.window)
+	}
+	note("all %d directories kept past the window", len(ids))
 
 	for _, h := range sessionsHarnesses {
 		i := slices.IndexFunc(runs, func(r *sessionRun) bool { return r.Harness == h.harness })
@@ -1229,17 +1244,26 @@ func (sp *sessionsProof) cleanupCycle() error {
 		if err != nil {
 			return err
 		}
-		if err := judgeFresh(v, r.Token, sp.heads); err != nil {
+		if err := judgeResumed(v, r.Token, sp.heads); err != nil {
 			return fmt.Errorf("the resumed Session %s on %s: %w", r.ID, h.harness, err)
 		}
-		told := first != nil && slices.ContainsFunc(first.notices, func(n string) bool { return strings.Contains(n, sessionsFreshNotice) })
-		if told {
-			note("%s (%s) resumed in a fresh directory (%s; its own file of before gone), told so in its first turn: %q", r.ID, h.harness, headsLine(v.heads), excerpt(strings.Join(first.notices, " "), 200))
-		} else {
-			note("%s (%s) resumed in a fresh directory (%s; its own file of before gone); its first turn's status messages do not say so: %q", r.ID, h.harness, headsLine(v.heads), firstNotices(first))
+		if first != nil && slices.ContainsFunc(first.notices, func(n string) bool { return strings.Contains(n, sessionsFreshNotice) }) {
+			return fmt.Errorf("the resumed Session %s on %s was told its directory was %s: %q", r.ID, h.harness, sessionsFreshNotice, strings.Join(first.notices, " "))
 		}
+		note("%s (%s) resumed in its directory of before (%s; its own file there)", r.ID, h.harness, headsLine(v.heads))
 	}
-	return nil
+
+	if prev, err = s.get(sessionsWorkspace); err != nil {
+		return err
+	}
+	for _, r := range runs {
+		if err := sp.set.remove(ctx, r.ID); err != nil {
+			return err
+		}
+		r.Deleted = true
+	}
+	_, _, err = sp.awaitDeleted(ids, prev.Workspace.LastSync, time.Now())
+	return err
 }
 
 // setupNotices are the notices of a workspace setup, joined.
@@ -1260,9 +1284,9 @@ func firstNotices(t *turn) []string {
 	return t.notices
 }
 
-// judgeFresh is the verdict on a resumed Session's directory: the clones
-// again, its own file of before gone.
-func judgeFresh(v sessionsTurnValues, token string, want map[string]string) error {
+// judgeResumed is the verdict on a resumed Session's directory: the clones
+// and its own file of before.
+func judgeResumed(v sessionsTurnValues, token string, want map[string]string) error {
 	var problems []string
 	if v.pwd != workspacesTestMountPath {
 		problems = append(problems, "works in "+v.pwd)
@@ -1272,8 +1296,8 @@ func judgeFresh(v sessionsTurnValues, token string, want map[string]string) erro
 			problems = append(problems, "holds no clone "+repo)
 		}
 	}
-	if slices.Contains(v.own, sessionsOwnFilePrefix+token) {
-		problems = append(problems, "its own file of before is still there: the directory is not fresh")
+	if !slices.Contains(v.own, sessionsOwnFilePrefix+token) {
+		problems = append(problems, "its own file of before is gone: the directory is not the one it had")
 	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
@@ -1348,7 +1372,7 @@ func judgeCleanupWindow(args []string, least, limit time.Duration) (time.Duratio
 		return 0, fmt.Errorf("the workspace-manager's %s%s: %w", sessionsCleanupArg, raw, err)
 	}
 	if d > limit || d < least {
-		return 0, fmt.Errorf("the workspace-manager cleans a session directory up %s after its last turn; the sessions part needs %s to %s (shorter, a live Session's directory goes during the part; longer, the part waits too long): `agentlab configure --workspaces-cleanup-after %s`, then `agentlab platform`", d, formatWindow(least), formatWindow(limit), formatWindow(sessionsExampleCleanupWindow))
+		return 0, fmt.Errorf("the workspace-manager keeps the directory of a Session kagent does not know for %s; the sessions part needs %s to %s (the part waits the window out to prove that a listed Session's directory outlives it): `agentlab configure --workspaces-cleanup-after %s`, then `agentlab platform`", d, formatWindow(least), formatWindow(limit), formatWindow(sessionsExampleCleanupWindow))
 	}
 	return d, nil
 }
