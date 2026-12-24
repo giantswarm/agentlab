@@ -958,6 +958,10 @@ const (
 // OCIRepository by name, get and update like the skills-Secret Role.
 var chartSourceGrant = saGrant{resource: fluxOCIRepositoryResource, names: []string{agentChartOCIRepository}, verbs: mintGrantVerbs, optional: true, by: "agent-manager's chart-source Role"}
 
+// approvalSettingsGrant is the approval-settings Role's row: agent-manager
+// reads an agent's release to decide a tool call's approval.
+var approvalSettingsGrant = saGrant{resource: fluxHelmReleaseResource, verbs: []string{verbGet}, optional: true, by: "agent-manager's approval-settings Role"}
+
 // organizationDiscoveryGrants are the rows of agent-manager's ClusterRole
 // agent-manager-namespaces (templates/tenants-rbac.yaml), which the chart
 // renders with tenants.enabled — the meta chart's
@@ -1062,9 +1066,10 @@ func (g saGrant) String() string {
 // Always allowed, never required: the chart-source Role (agent-manager's
 // templates/chart-source-rbac.yaml), get and update on the agent chart's
 // OCIRepository by name, which a chart with downstream OAuth renders for the
-// source's convergence on start.
+// source's convergence on start; and the approval-settings Role (its
+// templates/tool-approval-rbac.yaml), get on the HelmReleases.
 func agentManagerGrants(values map[string]any, multiTenant bool) []saGrant {
-	grants := []saGrant{chartSourceGrant}
+	grants := []saGrant{chartSourceGrant, approvalSettingsGrant}
 	if minted := mintedSkillsSecretNames(values); minted != nil {
 		grants = append(grants, saGrant{resource: gvrSecrets.Resource, names: minted, verbs: mintGrantVerbs, by: "agent-manager." + skillsKey + "." + skillsMintValue})
 	}

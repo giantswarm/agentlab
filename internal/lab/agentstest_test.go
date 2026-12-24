@@ -158,11 +158,17 @@ func TestRulesBeyondGrants(t *testing.T) {
 		})
 	}
 
+	approvalSettings := []string{"helmreleases.helm.toolkit.fluxcd.io  []  []  [get]"}
+	if got, err := rulesBeyondGrants(approvalSettings, agentManagerGrants(nil, false)); err != nil || len(got) != 0 {
+		t.Errorf("the approval-settings Role: %v, %v; want nothing granted", got, err)
+	}
+
 	grants := agentManagerGrants(switchValues(true, true, "kagent-anthropic"), true)
 	for name, row := range map[string]string{ // #nosec G101 -- RBAC rows naming Secrets, not credentials
 		"another minted Secret": "secrets  []  [agent-manager-skills-token another]  [get update]",
 		"another verb":          "secrets  []  [agent-manager-skills-token]  [get update list]",
 		"every Secret":          "secrets  []  []  [get]",
+		"write a HelmRelease":   "helmreleases.helm.toolkit.fluxcd.io  []  []  [get update]",
 		"any Secret deleted":    "secrets  []  []  [create delete]",
 		"another model key":     "secrets  []  [kagent-openai]  [get]",
 		"the names on pods":     "pods  []  [kagent-anthropic]  [get]",
@@ -218,18 +224,18 @@ func TestAgentManagerGrants(t *testing.T) {
 	if got, _ := rulesBeyondGrants(joined(tenantsRoleRows, kubernetes), withPolicy("cilium")); !reflect.DeepEqual(got, kubernetes) {
 		t.Errorf("the kubernetes policy kind with flavor cilium: %v, want it granted", got)
 	}
-	onlyChartSource := []saGrant{chartSourceGrant}
-	if got := agentManagerGrants(switchValues(false, false, "kagent-anthropic"), true); !reflect.DeepEqual(got, onlyChartSource) {
-		t.Errorf("no switch: %v, want only the chart-source grant", got)
+	alwaysAllowed := []saGrant{chartSourceGrant, approvalSettingsGrant}
+	if got := agentManagerGrants(switchValues(false, false, "kagent-anthropic"), true); !reflect.DeepEqual(got, alwaysAllowed) {
+		t.Errorf("no switch: %v, want only the always allowed grants", got)
 	}
-	if got := agentManagerGrants(switchValues(false, true, "kagent-anthropic"), false); !reflect.DeepEqual(got, onlyChartSource) {
-		t.Errorf("the tenants on, agent-manager without --multi-tenant: %v, want only the chart-source grant", got)
+	if got := agentManagerGrants(switchValues(false, true, "kagent-anthropic"), false); !reflect.DeepEqual(got, alwaysAllowed) {
+		t.Errorf("the tenants on, agent-manager without --multi-tenant: %v, want only the always allowed grants", got)
 	}
 	// The chart-source Role is allowed with or without a switch, required by
 	// none; a row beyond it stays granted.
 	chartSourceRow := "ocirepositories.source.toolkit.fluxcd.io  []  [agent]  [get update]"
 	for _, held := range [][]string{nil, {chartSourceRow}} {
-		if got, err := rulesBeyondGrants(held, onlyChartSource); err != nil || len(got) != 0 {
+		if got, err := rulesBeyondGrants(held, alwaysAllowed); err != nil || len(got) != 0 {
 			t.Errorf("held %v: %v, %v; want nothing granted", held, got, err)
 		}
 	}
@@ -238,7 +244,7 @@ func TestAgentManagerGrants(t *testing.T) {
 		"ocirepositories.source.toolkit.fluxcd.io  []  [agent]  [get update delete]",
 		"ocirepositories.source.toolkit.fluxcd.io  []  []  [get]",
 	} {
-		if got, err := rulesBeyondGrants([]string{row}, onlyChartSource); err != nil || !reflect.DeepEqual(got, []string{row}) {
+		if got, err := rulesBeyondGrants([]string{row}, alwaysAllowed); err != nil || !reflect.DeepEqual(got, []string{row}) {
 			t.Errorf("%q: %v, %v; want it still granted", row, got, err)
 		}
 	}
