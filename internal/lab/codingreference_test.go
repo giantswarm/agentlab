@@ -95,6 +95,16 @@ func TestJudgeReferenceCommitsAgentSession(t *testing.T) {
 	}
 }
 
+func TestDeclaresAgentTrailers(t *testing.T) {
+	const helper = `'credential.helper'='!f() { test "$1" = get; }; f'`
+	require.True(t, declaresAgentTrailers("GIT_CONFIG_PARAMETERS", helper+` 'hook.agent-trailers.event'='commit-msg' 'hook.agent-trailers.command'='f() { :; }; f'`))
+	require.True(t, declaresAgentTrailers("GIT_CONFIG_PARAMETERS", `'hook.agent-trailers.command'='f'`))
+	require.True(t, declaresAgentTrailers("GIT_CONFIG_KEY_2", "hook.agent-trailers.command"))
+	require.False(t, declaresAgentTrailers("GIT_CONFIG_PARAMETERS", helper))
+	require.False(t, declaresAgentTrailers("GIT_CONFIG_VALUE_2", "hook.agent-trailers.command"))
+	require.False(t, declaresAgentTrailers("GIT_CONFIG_COUNT", "3"))
+}
+
 func TestJudgeReferenceReview(t *testing.T) {
 	body := "1. apps/agentlab-hello-ab12/main.go:7 return the greeting from a constant.\n\n" + referenceSessionMarker + " reviewer-1"
 	ok := referenceView()
