@@ -312,6 +312,9 @@ func grantWorkspaceManager(cfg *config.Config, user *config.User) (string, error
 	}
 	pinned, err := workspaceManagerPinnedProvider(cfg)
 	if err != nil {
+		return "", err
+	}
+	if pinned == "" {
 		return "no grant needed, the workspace-manager is pinned to no provider App", nil
 	}
 	p, err := openWorkspacePerson(cfg, user)

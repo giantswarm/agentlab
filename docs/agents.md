@@ -257,8 +257,9 @@ All four managers use the workspace GitHub App's provider App `github`.
 Each has separate broker credentials and may exchange only for that target.
 Configure `platform.workspaces.github.appId` and `clientId`, and bind the
 existing App's private key and OAuth client secret through the workspace
-credential tooling. Enable `platform.devctl` to expose the pinned workspace
-App as provider App `github`, or use the workspace `providerApps` mode.
+credential tooling. muster keeps the App as provider App `github` with a
+workspace-manager of 0.19.0 or newer; for an earlier one enable
+`platform.devctl`, or use `platform.workspaces.grantProvider: apps`.
 Set `githubApp.installationId` to the App installation covering the proof
 repositories; its private-key source comes from `platform.workspaces.github`.
 These are references and public identifiers, never inline credentials.
@@ -286,8 +287,9 @@ The lab's agent-manager offers commit mode (`get_info` reports
 `capabilities.commit`) while the platform runs agents, the workspaces'
 `github` instance renders (`platform.workspaces.github`, its App's ids and
 Secret in place), muster keeps that instance's App as the provider App
-`github` (one provider App per instance, or the workspace-manager's pin with
-`platform.devctl` on; the pin alone keeps none) and the agent-manager the install
+`github` (with a workspace-manager of 0.19.0 or newer that receives its
+grants; before, one provider App per instance, or the pin with
+`platform.devctl` on, as the pin alone keeps none) and the agent-manager the install
 resolves is 3.0.0-rc.10 or newer (`components.agent-manager.versionRange` in
 `platform.valuesFiles` admits a release candidate). `agentlab platform`
 prints which.

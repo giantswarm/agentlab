@@ -176,8 +176,8 @@ type tmplData struct {
 	// WorkspaceGrant is the provider App muster pins the workspace-manager's
 	// registration to (workspacemustergrant.go), nil for none.
 	WorkspaceGrant *workspaceGrantValues
-	// WorkspaceProviderApps names the instances muster keeps a provider App
-	// of each, side by side, with the registration pinned to none
+	// WorkspaceProviderApps names the instances whose provider App muster
+	// keeps for the workspace-manager's registration, pinned to none
 	// (workspaceProviderAppsFor), nil otherwise.
 	WorkspaceProviderApps []string
 	// AgentManagerCommit is agent-manager's commit mode on the person's
