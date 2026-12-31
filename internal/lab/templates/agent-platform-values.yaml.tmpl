@@ -1810,13 +1810,6 @@ workspace-manager:
 {{- end }}
 {{- end }}
 {{- end }}
-{{- with .WorkspaceProviderApps }}
-  # No pin (platform.workspaces.grantProvider: apps;
-  # workspacemustergrant.go): the chart keeps one muster provider App per
-  # instance with person sign-in ({{ join . ", " }}), side by side, and the
-  # registration receives the grants of each. A person grants each App once
-  # in muster (core_auth_login app=<instance>).
-{{- end }}
   # Same audience story as agent-manager and model-manager: the lab's person
   # tokens carry the `kubernetes` audience, which the workspace-manager
   # trusts only when it is listed here.
@@ -1825,6 +1818,14 @@ workspace-manager:
       auth:
         requiredAudiences:
           - kubernetes
+{{- with .WorkspaceProviderApps }}
+        # The instances whose grants the registration receives
+        # (platform.workspaces.grantProvider; workspacemustergrant.go): muster
+        # keeps the App of each as a provider App, which the chart derives
+        # from the instance below. A person grants each App once in muster
+        # (core_auth_login app=<instance>).
+        providerApps: [{{ join . ", " }}]
+{{- end }}
 {{- with .WorkspaceGrant }}
         # The registration pinned to the instance {{ .Provider }}'s App
         # (platform.workspaces.grantProvider; workspacemustergrant.go): a

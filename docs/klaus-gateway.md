@@ -165,9 +165,9 @@ and, on a lab with the component, continues on it:
    target, which the host-mode gateway never touches. Its Session starts
    through agent-manager over muster's public URL, verified with the lab CA;
    a failed turn names that URL and the CA source. With the
-   workspace-manager behind muster, the person holds the grant of the App
-   muster pins it to before the conversation opens, whatever an earlier step or run
-   left: the gateway lists a new thread's workspaces (klaus-gateway 4.9.0 and
+   workspace-manager pinned to an App in muster (workspace-manager before
+   0.19.0), the person holds the grant of that App before the conversation
+   opens, whatever an earlier step or run left: the gateway lists a new thread's workspaces (klaus-gateway 4.9.0 and
    later hold a listing muster refuses behind the Connect prompt). The
    person must have granted the pinned App (a GitHub App's grant takes
    github.com's sign-in in a person's browser), else the run fails with
