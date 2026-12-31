@@ -313,7 +313,7 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 	note("Ready after %s: revision %.12s%s", readiness.elapsed.Round(time.Second), harness.LatestSuccessfulRevision, warningsNote(harness.Warnings))
 
 	if !cfg.LegacyChart() {
-		step("%s's actor keeps %d of Substrate's %d environment variables free", agentsTestAgent, actorEnvReserve, actorEnvLimit)
+		step("%s's actor keeps at least %d of Substrate's %d environment variables free", agentsTestAgent, actorEnvReserve, actorEnvLimit)
 		envCtx, cancelEnv := context.WithTimeout(context.Background(), kubeReadTimeout)
 		counts, err := proveActorEnvBudget(envCtx, agentsTestAgent)
 		cancelEnv()
