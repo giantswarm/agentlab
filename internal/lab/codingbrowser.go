@@ -30,7 +30,7 @@ const (
 	browserClosed      = "closed"
 )
 
-//go:embed templates/browser-proof.cjs
+//go:embed browserproof/browser-proof.cjs
 var browserProofScript string
 
 func (p *codingProof) runBrowser() error {
