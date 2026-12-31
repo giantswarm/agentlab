@@ -13,9 +13,8 @@ import (
 // in the platform namespace, where muster watches the MCPServer devctl the
 // chart renders (tools x_devctl_<tool>). The server acts on GitHub with the
 // person's token of the workspaces' github instance App: muster keeps that
-// App as the provider App github beside the workspace-manager's pin (the
-// values template adds it to the registration's providerApps, the shape
-// gazelle's configuration declares) and attaches the person's grant of it to
+// App as the provider App github (the registration's providerApps; beside
+// the pin for a workspace-manager before 0.19.0) and attaches the person's grant of it to
 // every devctl call. No credential of the server's own, no CircleCI token:
 // the waits read CircleCI through GitHub's commit statuses. `agentlab
 // coding-test --part devctl` proves the chain (codingdevctl.go).

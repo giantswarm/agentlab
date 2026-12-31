@@ -331,9 +331,9 @@ func workspaceSignInClient() (*http.Client, error) {
 }
 
 // workspacePerson is a lab user signed in to muster for the workspace-manager's
-// tools. perApp is a lab whose registration is pinned to no App
-// (config.WorkspaceProviderApps): the person grants and drops each
-// instance's App by its name.
+// tools. perApp is a registration that receives the grants of provider Apps
+// and is pinned to none (workspaceManagerRegistration.perApp): the person
+// grants and drops each instance's App by its name.
 type workspacePerson struct {
 	user    *config.User
 	session *musterSession
@@ -352,7 +352,11 @@ func openWorkspacePerson(cfg *config.Config, user *config.User) (*workspacePerso
 	if err != nil {
 		return nil, err
 	}
-	return &workspacePerson{user: user, session: session, perApp: cfg.WorkspaceProviderApps()}, nil
+	registration, err := liveWorkspaceManagerRegistration()
+	if err != nil {
+		return nil, err
+	}
+	return &workspacePerson{user: user, session: session, perApp: registration.perApp()}, nil
 }
 
 // alreadyGrantedHops is connectWorkspaceProvider's walk for a person who
@@ -541,67 +545,71 @@ func musterSignInLink(env *toolEnvelope, err error) (link, text string) {
 	return musterSignInLinkRe.FindString(text), text
 }
 
-// workspaceManagerPinnedProvider is the instance whose App the live
-// workspace-manager MCPServer is pinned to, the lab's grantProvider once the
-// MCPServer carries an authorization server: the chart renders one only with
-// muster.mcpServer.auth.provider, which the lab sets on a workspace-manager
-// of 0.10.0 or newer alone.
-func workspaceManagerPinnedProvider(cfg *config.Config) (string, error) {
+// workspaceManagerRegistration is how the live workspace-manager MCPServer
+// takes a person's provider grants (its spec.auth): pinned to the App of one
+// authorization server (issuer; a workspace-manager of 0.10.0 up to 0.19.0),
+// or receiving the grants of muster's provider Apps by name.
+type workspaceManagerRegistration struct {
+	issuer       string
+	providerApps []string
+}
+
+// perApp says whether a person grants each App by its name: provider Apps
+// and no pin. A pin that names a provider App beside itself (devctl's) is
+// granted through the server.
+func (r workspaceManagerRegistration) perApp() bool {
+	return r.issuer == "" && len(r.providerApps) > 0
+}
+
+// liveWorkspaceManagerRegistration reads the registration off the cluster.
+func liveWorkspaceManagerRegistration() (workspaceManagerRegistration, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	mcpServers, err := gvrFor(musterMCPServerResource)
 	if err != nil {
-		return "", err
+		return workspaceManagerRegistration{}, err
 	}
 	obj, err := getObject(ctx, mcpServers, platformNamespace, workspaceManagerMCPServer)
 	if err != nil {
-		return "", err
+		return workspaceManagerRegistration{}, err
 	}
-	issuer, _, _ := unstructured.NestedString(obj.Object, "spec", "auth", "authorizationServer", "issuer")
-	if issuer == "" {
-		return "", fmt.Errorf("the MCPServer %s/%s is not pinned to a provider App: the person's sign-in moved to muster in workspace-manager 0.10.0, which the lab pins (components.workspace-manager.versionRange in platform.valuesFiles, then `agentlab platform`)", platformNamespace, workspaceManagerMCPServer)
+	var r workspaceManagerRegistration
+	r.issuer, _, _ = unstructured.NestedString(obj.Object, "spec", "auth", "authorizationServer", "issuer")
+	r.providerApps, _, _ = unstructured.NestedStringSlice(obj.Object, "spec", "auth", "providerApps")
+	return r, nil
+}
+
+// workspaceManagerPinnedProvider is the instance whose App the live
+// workspace-manager MCPServer is pinned to, the lab's grantProvider once the
+// MCPServer carries an authorization server; "" for a registration pinned to
+// none, whose tools answer a person without a grant.
+func workspaceManagerPinnedProvider(cfg *config.Config) (string, error) {
+	r, err := liveWorkspaceManagerRegistration()
+	if err != nil || r.issuer == "" {
+		return "", err
 	}
 	return cfg.WorkspaceGrantProvider(), nil
 }
 
 // workspaceManagerReceives checks that the live workspace-manager MCPServer
 // receives the person's grant of instance's App: named in its
-// spec.auth.providerApps with no pin (config.WorkspaceProviderApps), else
-// pinned to it (workspaceManagerPinnedProvider).
+// spec.auth.providerApps, or pinned to it.
 func workspaceManagerReceives(cfg *config.Config, instance string) error {
-	if !cfg.WorkspaceProviderApps() {
-		pinned, err := workspaceManagerPinnedProvider(cfg)
-		if err == nil && pinned != instance {
-			err = fmt.Errorf("muster pins the workspace-manager to the App of %s, not %s: a person grants only that App (`agentlab configure --workspaces-grant-provider %s` or %s, then `agentlab platform`)", pinned, instance, instance, config.WorkspaceGrantProviderApps)
-		}
-		return err
-	}
-	apps, err := workspaceManagerProviderApps()
+	r, err := liveWorkspaceManagerRegistration()
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(apps, instance) {
-		return fmt.Errorf("the MCPServer %s/%s receives the grants of the provider Apps [%s], not %s: platform.workspaces.grantProvider %s needs a chart that keeps one muster provider App per instance (agent-platform.workspaceManager.providerApps), then `agentlab platform`", platformNamespace, workspaceManagerMCPServer, strings.Join(apps, ", "), instance, config.WorkspaceGrantProviderApps)
+	const remedy = "(`agentlab configure --workspaces-grant-provider %s`, or %s for every instance's, then `agentlab platform`)"
+	if r.issuer != "" && !cfg.WorkspaceProviderApps() {
+		if pinned := cfg.WorkspaceGrantProvider(); pinned != instance {
+			return fmt.Errorf("muster pins the workspace-manager to the App of %s, not %s: a person grants only that App "+remedy, pinned, instance, instance, config.WorkspaceGrantProviderApps)
+		}
+		return nil
+	}
+	if !slices.Contains(r.providerApps, instance) {
+		return fmt.Errorf("the MCPServer %s/%s receives the grants of the provider Apps [%s], not %s "+remedy, platformNamespace, workspaceManagerMCPServer, strings.Join(r.providerApps, ", "), instance, instance, config.WorkspaceGrantProviderApps)
 	}
 	return nil
-}
-
-// workspaceManagerProviderApps are the provider Apps whose grants the live
-// workspace-manager MCPServer receives (spec.auth.providerApps), none for a
-// pinned or unauthenticated registration.
-func workspaceManagerProviderApps() ([]string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
-	defer cancel()
-	mcpServers, err := gvrFor(musterMCPServerResource)
-	if err != nil {
-		return nil, err
-	}
-	obj, err := getObject(ctx, mcpServers, platformNamespace, workspaceManagerMCPServer)
-	if err != nil {
-		return nil, err
-	}
-	apps, _, _ := unstructured.NestedStringSlice(obj.Object, "spec", "auth", "providerApps")
-	return apps, nil
 }
 
 // disconnect drops the person's grant of the instance's App in muster, best

@@ -47,7 +47,7 @@ func grantProofConfiguration(t *testing.T, provider string) *config.Config {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	server := customObject(musterMCPServerGVK, platformNamespace, workspaceManagerMCPServer, nil)
-	server.Object["spec"] = map[string]any{"auth": map[string]any{"authorizationServer": map[string]any{grantIssuerKey: "https://issuer.example.invalid"}}}
+	server.Object["spec"] = map[string]any{"auth": map[string]any{testAuthorizationServerKey: map[string]any{grantIssuerKey: "https://issuer.example.invalid"}}}
 	newFakeLab(t, server)
 	previous := runWorkspaceGrants
 	runWorkspaceGrants = &workspaceGrantLedger{}
