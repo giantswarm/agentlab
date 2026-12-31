@@ -933,6 +933,34 @@ func mintedSkillsSecretNames(values map[string]any) []string {
 	return names
 }
 
+// sharedSkillsSecretDefault is the meta chart's default
+// skillManager.sharedCredential.secretName.
+const sharedSkillsSecretDefault = "agent-platform-shared-skills-token"
+
+// secretsCreateVerb is the verb of the shared credential's create grant.
+const secretsCreateVerb = validateModeCreate
+
+// sharedSkillsGrants is what skillManager.sharedCredential.enabled makes the
+// agent-manager ServiceAccount hold (agent-manager's
+// templates/shared-skills-rbac.yaml, giantswarm/giantswarm#39247): create on
+// Secrets, which RBAC cannot narrow by name (the connectivity chart's
+// agent-platform-shared-skills-creator admits only the shared Secret in an
+// organization namespace), and get and update on that Secret by name.
+func sharedSkillsGrants(values map[string]any) []saGrant {
+	if enabled, _ := nestedValue(values, "skillManager", "sharedCredential", valuesEnabled).(bool); !enabled {
+		return nil
+	}
+	name := nestedString(values, "skillManager", "sharedCredential", "secretName")
+	if name == "" {
+		name = sharedSkillsSecretDefault
+	}
+	by := "skillManager.sharedCredential.enabled"
+	return []saGrant{
+		{resource: gvrSecrets.Resource, verbs: []string{secretsCreateVerb}, by: by},
+		{resource: gvrSecrets.Resource, names: []string{name}, verbs: mintGrantVerbs, by: by},
+	}
+}
+
 // skillsMintValue is agent-manager's skills value that turns minting on.
 const skillsMintValue = "mintGitAuthSecret"
 
@@ -1038,6 +1066,8 @@ func (g saGrant) String() string {
 //     (organizationDiscoveryGrants). Organization operations themselves run
 //     as the caller; no reconciler writes or Secret reads belong to the
 //     ServiceAccount. With the organizations off the chart renders neither;
+//     skillManager.sharedCredential.enabled adds the shared skills
+//     credential's grants (sharedSkillsGrants);
 //   - agent-manager.skills.mintGitAuthSecret: the skills-Secret Role
 //     (templates/skills-token.yaml), secrets get and update by the minted
 //     names;
@@ -1063,6 +1093,7 @@ func agentManagerGrants(values map[string]any, multiTenant bool) []saGrant {
 	if organizations, ok := values["agentPlatformOrganizations"].(map[string]any); ok {
 		if enabled, _ := organizations[valuesEnabled].(bool); enabled && multiTenant {
 			grants = append(grants, organizationDiscoveryGrants...)
+			grants = append(grants, sharedSkillsGrants(values)...)
 		}
 		return grants
 	}
