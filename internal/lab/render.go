@@ -184,6 +184,8 @@ type tmplData struct {
 	// grant of the github instance's App, released by muster's broker
 	// (agentmanagercommit.go), nil while it is off.
 	AgentManagerCommit *agentManagerCommitValues
+	// OTLPGateway names the lab's OTLP receiver (otlpgateway.go).
+	OTLPGateway otlpGatewayValues
 	// WorkspaceReleasable is the instance muster's credential provider
 	// releases while no instance renders (workspaceReleasableFor), nil with
 	// workspaces off.
@@ -405,6 +407,7 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		AgentgatewayDevImage:         agentgatewayDevImage(cfg),
 		ServingEnabled:               cfg.ServingEnabled(),
 		Serving:                      servingValuesFor(),
+		OTLPGateway:                  otlpGatewayValues{Name: otlpGatewayName, Namespace: kubeSystemNamespace, Image: otlpGatewayImage, Port: otlpGatewayPort},
 		WorkspacesEnabled:            cfg.WorkspacesEnabled(),
 		WorkspacesChart:              workspacesChart.Carries,
 		WorkspacesOrganizationsChart: workspacesChart.Organizations,
@@ -607,6 +610,7 @@ var manifests = map[string]struct {
 	certManagerValuesTemplate:                {out: "cert-manager-values.yaml"},
 	mcpPrometheusTemplate:                    {out: "mcp-prometheus.yaml"},
 	"observability-route.yaml.tmpl":          {out: "observability-route.yaml"},
+	otlpGatewayTemplate:                      {out: "otlp-gateway.yaml"},
 	"demo-workflow.yaml.tmpl":                {out: "demo-workflow.yaml"},
 	"oauth-fixture.yaml.tmpl":                {out: "oauth-fixture.yaml"},
 	a2aEntryTemplate:                         {out: "a2a-entry.yaml"},

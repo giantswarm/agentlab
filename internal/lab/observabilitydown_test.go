@@ -5,18 +5,25 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
 
 // observabilityLeftover is what a run with platform.observability on leaves
 // on the cluster: the observability namespace, the mcp-prometheus
-// HelmRelease and its OCIRepository, and a bystander in the platform
-// namespace.
+// HelmRelease and its OCIRepository, the OTLP receiver, and a bystander in
+// the platform namespace.
 func observabilityLeftover() []runtime.Object {
 	return []runtime.Object{
 		namespaceObject(observabilityNamespace),
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: kubeSystemNamespace, Name: otlpGatewayName}},
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: kubeSystemNamespace, Name: otlpGatewayName}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: kubeSystemNamespace, Name: otlpGatewayName}},
 		fluxObject(fluxHelmReleaseGVK, platformNamespace, mcpPrometheusRelease, ""),
 		fluxObject(fluxOCIRepositoryGVK, platformNamespace, mcpPrometheusRelease, ""),
 		fluxObject(fluxHelmReleaseGVK, platformNamespace, componentMuster, platformRelease),
@@ -39,6 +46,11 @@ func TestObservabilityDown(t *testing.T) {
 	}
 	if exists, _ := objectExists(ctx, fluxOCIRepositoryGVR, platformNamespace, mcpPrometheusRelease); exists {
 		t.Errorf("OCIRepository %s must be gone", mcpPrometheusRelease)
+	}
+	for _, gvr := range []schema.GroupVersionResource{gvrDeployments, gvrConfigMaps, corev1.SchemeGroupVersion.WithResource("services")} {
+		if exists, _ := objectExists(ctx, gvr, kubeSystemNamespace, otlpGatewayName); exists {
+			t.Errorf("%s %s/%s must be gone", gvr.Resource, kubeSystemNamespace, otlpGatewayName)
+		}
 	}
 	if exists, _ := objectExists(ctx, fluxHelmReleaseGVR, platformNamespace, componentMuster); !exists {
 		t.Error("the platform's own HelmReleases must be left alone")

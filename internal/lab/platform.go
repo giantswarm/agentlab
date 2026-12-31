@@ -508,6 +508,11 @@ func platformUp(cfg *config.Config, header string, offers Offers) error {
 			return err
 		}
 	}
+	if cfg.OTLPGatewayEnabled() {
+		if err := otlpGatewayUp(ctx, cfg); err != nil {
+			return err
+		}
+	}
 	// Model serving (serving.go): cert-manager before the platform too —
 	// the llm-d controller's webhook certificate is a cert-manager
 	// Certificate and its webhook configurations take their CA from the

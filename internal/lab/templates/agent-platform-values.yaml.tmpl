@@ -80,13 +80,16 @@ global:
       # not exist.
       serviceMonitor:
         enabled: {{ .Platform.Observability }}
+{{- if not .OTLPGatewayEnabled }}
     traces:
-      # No OTLP gateway in kind, with or without platform.observability (the
-      # Prometheus stack): the empty endpoint turns every `auto` exporter off
+      # No OTLP receiver without platform.observability (otlpgateway.go) or on
+      # the 3.x line: the empty endpoint turns every `auto` exporter off
       # (Substrate's, kagent's, muster's), where the chart's default
-      # kube-system otlp-gateway would only log resolver errors.
+      # kube-system otlp-gateway would only log resolver errors. With the
+      # receiver the chart's default stands, as on an installation.
       otlp:
         endpoint: ""
+{{- end }}
 
 gitops:
   # Self-management OFF — the lab shape (see the header). Never drop this on
@@ -1103,12 +1106,14 @@ kagent:
       apiFormat: responses
 {{- end }}
 {{- end }}
-  # No OTLP gateway in kind; the exporters would only log dial errors.
+{{- if not .OTLPGatewayEnabled }}
+  # No OTLP receiver in this lab; the exporters would only log dial errors.
   otel:
     tracing:
       enabled: false
     logging:
       enabled: false
+{{- end }}
 
 # The agent-manager chart's own values (the chart pins the Service name, the
 # kagent namespace, the muster registration and OAuth against global.identity;

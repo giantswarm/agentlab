@@ -926,7 +926,8 @@ func (r validateReport) refused(want string) bool {
 }
 
 // createReady is create_agent through muster as the person, then the
-// Agent Ready on its Harness; it returns the Agent's egress.
+// Agent Ready on its Harness with environment variables to spare
+// (actorenv.go); it returns the Agent's egress.
 func (p *codingProof) createReady(spec agentSpec) ([]string, error) {
 	written, err := (agentManagerWriter{p.muster}).createAgent(spec)
 	if err != nil {
@@ -943,6 +944,13 @@ func (p *codingProof) createReady(spec agentSpec) ([]string, error) {
 		return nil, fmt.Errorf("agent %s is not Ready on Harness %s after %s: %s", spec.Name, spec.Harness, boot.elapsed.Round(time.Second), boot.reason)
 	}
 	note("%s Ready on %s in %s (requestedBy %s)", spec.Name, spec.Harness, boot.elapsed.Round(time.Second), written.RequestedBy)
+	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+	defer cancel()
+	counts, err := proveActorEnvBudget(ctx, spec.Name)
+	if err != nil {
+		return nil, err
+	}
+	note("environment variables of Substrate's %d: %s%s", actorEnvLimit, counts, actorEnvTelemetryNote(p.cfg.OTLPGatewayEnabled()))
 	return readAgentEgress(context.Background(), spec.Name)
 }
 
