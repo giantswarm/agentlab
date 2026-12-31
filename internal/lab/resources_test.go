@@ -97,17 +97,17 @@ func TestLabResourceNeeds(t *testing.T) {
 	}{
 		"the 4.x line, full default lab with model-manager (the measured lab)": {
 			cfg: labConfig(true, true, true, true, true), topo: fourX,
-			cpu: 3445, mem: 4738, use: 4766, minCPUs: 4, minMem: 5957,
+			cpu: 3455, mem: 4770, use: 4791, minCPUs: 4, minMem: 5988,
 			groups: "kind control plane,Dex,agent platform,agents runtime,model-manager,Substrate,platform Postgres,Backstage,Flux engine,observability,fleet admission (Kyverno)",
 		},
 		"the 4.x line without agents: no runtime, nothing for Substrate or the Cluster to serve": {
 			cfg: labConfig(true, false, true, true, false), topo: fourX,
-			cpu: 2190, mem: 2226, use: 3981, minCPUs: 3, minMem: 4976,
+			cpu: 2200, mem: 2258, use: 4006, minCPUs: 3, minMem: 5007,
 			groups: "kind control plane,Dex,agent platform,Backstage,Flux engine,observability,fleet admission (Kyverno)",
 		},
 		"the 4.x line, full default lab without model-manager": {
 			cfg: labConfig(true, true, true, true, false), topo: fourX,
-			cpu: 3390, mem: 4658, use: 4751, minCPUs: 4, minMem: 5938,
+			cpu: 3400, mem: 4690, use: 4776, minCPUs: 4, minMem: 5970,
 			groups: "kind control plane,Dex,agent platform,agents runtime,Substrate,platform Postgres,Backstage,Flux engine,observability,fleet admission (Kyverno)",
 		},
 		"the 4.x line, platform + agents only (the docs' smaller lab)": {
@@ -117,7 +117,7 @@ func TestLabResourceNeeds(t *testing.T) {
 		},
 		"the 3.x line, full default lab with model-manager: the bundled Postgres, six agent pods of headroom": {
 			cfg: labConfig(true, true, true, true, true), topo: stableLine,
-			cpu: 2695, mem: 2946, use: 4156, minCPUs: 4, minMem: 5195,
+			cpu: 2705, mem: 2978, use: 4181, minCPUs: 4, minMem: 5226,
 			groups: "kind control plane,Dex,agent platform,agents runtime,kagent's bundled Postgres,model-manager,Backstage,Flux engine,observability,fleet admission (Kyverno)",
 		},
 		"the 3.x line, platform + agents only": {
@@ -192,9 +192,9 @@ func TestJudgeRuntimeResourcesRefusesTooFewCPUs(t *testing.T) {
 	}
 	for _, want := range []string{
 		"docker has 2 CPUs; this lab configuration needs 4",
-		"request 3.45 CPUs",
+		"request 3.46 CPUs",
 		"kind control plane 0.95", "Dex 0.05", "agent platform 0.51", "agents runtime 0.20",
-		"model-manager 0.06", "Substrate 1.00", "platform Postgres 0.00", "Backstage 0.02", "Flux engine 0.25", "observability 0.31", "fleet admission (Kyverno) 0.11",
+		"model-manager 0.06", "Substrate 1.00", "platform Postgres 0.00", "Backstage 0.02", "Flux engine 0.25", "observability 0.32", "fleet admission (Kyverno) 0.11",
 		"Docker Desktop: Settings -> Resources",
 		"colima start --cpu 4 --memory 6",
 		"agentlab configure --backstage=false --observability=false",
@@ -245,20 +245,20 @@ func TestJudgeRuntimeResourcesFloorFollowsConfiguration(t *testing.T) {
 // loud warning; below the requests nothing schedules, so it is refused.
 func TestJudgeRuntimeResourcesMemory(t *testing.T) {
 	cfg := labConfig(true, true, true, true, true)
-	needs := labResourceNeeds(cfg, fourX) // 4738Mi requested, 4766Mi in use, floor 5957Mi
+	needs := labResourceNeeds(cfg, fourX) // 4770Mi requested, 4791Mi in use, floor 5988Mi
 
 	warning, err := judgeRuntimeResources(measure(6, 5120), cfg, fourX, needs)
 	if err != nil {
 		t.Fatalf("5 GiB is below the floor but above the requests — a warning, not a refusal: %v", err)
 	}
-	for _, want := range []string{"docker has 5.0 GiB of memory", "wants 5.8 GiB", "request 4.6 GiB", "use about 4.7 GiB", "OOM", "colima start --cpu 4 --memory 6"} {
+	for _, want := range []string{"docker has 5.0 GiB of memory", "wants 5.8 GiB", "request 4.7 GiB", "use about 4.7 GiB", "OOM", "colima start --cpu 4 --memory 6"} {
 		if !strings.Contains(warning, want) {
 			t.Errorf("warning lacks %q:\n%s", want, warning)
 		}
 	}
 
 	if _, err := judgeRuntimeResources(measure(6, 4096), cfg, fourX, needs); err == nil {
-		t.Fatal("4 GiB is below the 4.6 GiB of requests: the pods cannot schedule, refuse")
+		t.Fatal("4 GiB is below the 4.7 GiB of requests: the pods cannot schedule, refuse")
 	} else if !strings.Contains(err.Error(), "docker has 4.0 GiB of memory") || !strings.Contains(err.Error(), "do not\n  even all schedule") {
 		t.Errorf("memory refusal wording:\n%s", err)
 	}
@@ -266,7 +266,7 @@ func TestJudgeRuntimeResourcesMemory(t *testing.T) {
 	if warning, err := judgeRuntimeResources(measure(6, 8192), cfg, fourX, needs); err != nil || warning != "" {
 		t.Errorf("6 CPUs / 8 GiB is the Docker resources page's recommendation and must pass silently, got warning %q, err %v", warning, err)
 	}
-	if warning, err := judgeRuntimeResources(measure(4, 5957), cfg, fourX, needs); err != nil || warning != "" {
+	if warning, err := judgeRuntimeResources(measure(4, 5988), cfg, fourX, needs); err != nil || warning != "" {
 		t.Errorf("exactly the floor passes without a warning, got warning %q, err %v", warning, err)
 	}
 }

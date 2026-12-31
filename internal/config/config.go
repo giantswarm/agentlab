@@ -3394,6 +3394,14 @@ func (c *Config) PortalHostname() string {
 	return c.hostname(portalHostPrefix)
 }
 
+// OTLPGatewayEnabled reports whether the lab runs the OTLP receiver the
+// platform's exporters send to, and so whether agents carry the telemetry
+// settings of an installation: with platform.observability, on a chart that
+// takes the endpoint (not the 3.x line).
+func (c *Config) OTLPGatewayEnabled() bool {
+	return c.Platform.Enabled && c.Platform.Observability && !c.LegacyChart()
+}
+
 // ObservabilityBaseURL is the lab Prometheus's public query API through the
 // edge, at the /prometheus prefix Backstage's Mimir integration expects
 // (observability-route.yaml.tmpl). Backstage itself always dials it in-cluster

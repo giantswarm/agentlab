@@ -312,6 +312,17 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 	note("installed agent chart %s on the declared line %s", installed, chartLine)
 	note("Ready after %s: revision %.12s%s", readiness.elapsed.Round(time.Second), harness.LatestSuccessfulRevision, warningsNote(harness.Warnings))
 
+	if !cfg.LegacyChart() {
+		step("%s's actor keeps at least %d of Substrate's %d environment variables free", agentsTestAgent, actorEnvReserve, actorEnvLimit)
+		envCtx, cancelEnv := context.WithTimeout(context.Background(), kubeReadTimeout)
+		counts, err := proveActorEnvBudget(envCtx, agentsTestAgent)
+		cancelEnv()
+		if err != nil {
+			return err
+		}
+		note("%s%s", counts, actorEnvTelemetryNote(cfg.OTLPGatewayEnabled()))
+	}
+
 	step("%sget_agent_status agrees with the Agent's status: ready on revision %.12s", agentManagerToolPrefix, harness.LatestSuccessfulRevision)
 	status, err := waitAgentVerdict(session, agentsTestAgent, verdictReady)
 	if err != nil {
