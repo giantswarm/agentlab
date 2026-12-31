@@ -370,6 +370,32 @@ func TestAgentTemplateManagers(t *testing.T) {
 	}
 }
 
+// With tool approval on, agent-manager's chart lets the ServiceAccount get the
+// HelmReleases and nothing more on them; without the flag no row is allowed.
+func TestToolApprovalGrants(t *testing.T) {
+	row := fluxHelmReleaseResource + "  []  []  [get]"
+	grants := toolApprovalGrants([]string{toolApprovalFlag + "/var/run/secrets/token"})
+	if got, err := rulesBeyondGrants([]string{row}, grants); err != nil || len(got) != 0 {
+		t.Errorf("the Role's row: remaining %v, error %v", got, err)
+	}
+	if _, err := rulesBeyondGrants(nil, grants); err == nil {
+		t.Error("a missing get on the HelmReleases is not reported")
+	}
+	for _, beyond := range []string{
+		fluxHelmReleaseResource + "  []  []  [get list]",
+		fluxHelmReleaseResource + "  []  []  [create]",
+		fluxHelmReleaseResource + "  []  [one]  [get]",
+		"secrets  []  []  [get]",
+	} {
+		if got, err := rulesBeyondGrants([]string{row, beyond}, grants); err != nil || !reflect.DeepEqual(got, []string{beyond}) {
+			t.Errorf("extra %q: remaining %v, error %v", beyond, got, err)
+		}
+	}
+	if got, err := rulesBeyondGrants([]string{row}, toolApprovalGrants(nil)); err != nil || !reflect.DeepEqual(got, []string{row}) {
+		t.Errorf("without the flag the row stays granted: remaining %v, error %v", got, err)
+	}
+}
+
 // agent-manager's Role for defaultAgentModel.agent is allowed and required
 // exactly while the Deployment carries --default-model-agent: get and patch
 // that one Agent and list the ModelConfigs; another Agent, another verb or a

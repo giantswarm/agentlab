@@ -1258,5 +1258,9 @@ by caller; agent-manager filters for organization labels and performs
 organization operations as the caller. Namespace or organization writes,
 watches, name-scoped variants and reads of Secrets are not part of that grant
 and fail the proof. With organizations disabled, neither discovery row is
-allowed. Older charts using
+allowed. With tool approval on (agent-manager runs with
+`--muster-approval-sender-token-file`) the proof requires exactly `get` on
+`helmreleases.helm.toolkit.fluxcd.io`: agent-manager reads an agent's approval
+settings in the agent's release before it starts a Session whose starter may
+not read that release. Older charts using
 `tenants.organizations.enabled` retain their separate reconciler checks.

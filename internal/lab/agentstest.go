@@ -419,7 +419,7 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 		}
 	}
 
-	step("The agent-manager ServiceAccount holds no RBAC of its own beyond what the lab's switches grant — skills.mintGitAuthSecret the skills-Secret Role, agentPlatformOrganizations.enabled namespace and organization discovery (read-only), defaultAgentModel.agent that Agent and the ModelConfigs' list, tenants.organizations.enabled the legacy tenant reconciler's ClusterRole, the chart-source Role on the agent chart's OCIRepository always (auth can-i --list --as=%s, against a ServiceAccount no binding names)", agentManagerServiceAccount)
+	step("The agent-manager ServiceAccount holds no RBAC of its own beyond what the lab's switches grant — skills.mintGitAuthSecret the skills-Secret Role, agentPlatformOrganizations.enabled namespace and organization discovery (read-only), defaultAgentModel.agent that Agent and the ModelConfigs' list, muster.toolApproval get on the HelmReleases, tenants.organizations.enabled the legacy tenant reconciler's ClusterRole, the chart-source Role on the agent chart's OCIRepository always (auth can-i --list --as=%s, against a ServiceAccount no binding names)", agentManagerServiceAccount)
 	rules, err := serviceAccountRules(agentManagerServiceAccount, kagentNamespace)
 	if err != nil {
 		return err
@@ -441,6 +441,7 @@ func AgentsTest(cfg *config.Config, email string, opts AgentsTestOptions) error 
 		note("tenants.organizations.enabled is on, but agent-manager runs without --multi-tenant=true: the installed chart does not turn the tenant reconciler on, so its ClusterRole is not allowed")
 	}
 	grants := append(agentManagerGrants(values, multiTenant), defaultModelAgentGrants(defaultModelAgentArg(args))...)
+	grants = append(grants, toolApprovalGrants(args)...)
 	granted, err := rulesBeyondGrants(rulesBeyond(rules, baseline), grants)
 	if err != nil {
 		return err
@@ -824,6 +825,23 @@ const (
 	kagentAgentsResource       = "agents.api.kagent.dev"
 	kagentModelConfigsResource = "modelconfigs.api.kagent.dev"
 )
+
+// toolApprovalFlag is the argument agent-manager's chart passes only with tool
+// approval on (muster.toolApproval, agent-manager 4.1.0 on).
+const toolApprovalFlag = "--muster-approval-sender-token-file="
+
+// toolApprovalGrants is the row of agent-manager's Role
+// <fullname>-approval-settings (templates/tool-approval-rbac.yaml), which the
+// chart renders in every managed namespace with tool approval on: get on the
+// HelmReleases. agent-manager reads an agent's approval settings in the
+// agent's release before it starts a Session whose starter may not read that
+// release, and refuses the start without them. None without the flag.
+func toolApprovalGrants(args []string) []saGrant {
+	if !slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, toolApprovalFlag) }) {
+		return nil
+	}
+	return []saGrant{{resource: fluxHelmReleaseResource, verbs: []string{verbGet}, by: "muster.toolApproval: read an agent's approval settings in its release"}}
+}
 
 // multiTenantArg reads --multi-tenant off the arguments as the chart writes
 // them (--name=value; a bare boolean flag is true).
