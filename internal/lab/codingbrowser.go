@@ -24,7 +24,7 @@ const (
 	browserSkillCommit = "7681d5c8056cb2f6cd30de3d2ec8e5fade81bfba"
 	// browserProofCommit is a commit of this repository whose browserproof
 	// directory holds the embedded script: the proof checks its checksum.
-	browserProofCommit = "4fb50d9d54f9ef31a993974bd6f243431e9db335"
+	browserProofCommit = "b3d617ad1ba39547dc39fc5a7b2e05d860de6b5d"
 	browserProofSkill  = "agentlab-browser-proof"
 	browserMemoryCase  = "memory"
 	browserWorkerCase  = "worker"
