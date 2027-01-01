@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -24,12 +25,13 @@ import (
 //  1. create_agent with the read-only toolset and egress [origin]: Ready, the
 //     Agent's spec.egress exactly that list.
 //  2. One turn whose bash tool runs the probe. Each stage is judged from the
-//     egress gateway's record of the turn's actor (egressrecord.go), never
-//     from the agent's reply, which a model can word as it likes; the reply's
-//     lines are only shown beside the verdict:
+//     egress gateway's record of the turn's actor (egressrecord.go): a model
+//     can word its reply as it likes, so a reply never proves a reach:
 //     - the declared origin's request forwarded by the gateway;
-//     - the undeclared HTTPS host's request answered 403 by the gateway itself,
-//     its reason the actor egress policy's denial, none forwarded;
+//     - the undeclared HTTPS host refused, none of its requests forwarded:
+//     answered 403 by the gateway for the actor egress policy, or not
+//     resolved, since the actor's DNS denies a name outside its policy and
+//     records nothing. Only that denial is read off the reply;
 //     - the probe's GET to muster, the agent's MCP server, forwarded with no
 //     egress entry for it;
 //     - a raw TCP connection to SSH on a public git host, by name and by
@@ -178,7 +180,7 @@ func (p *egressProof) run() error {
 
 // judgeEgress runs the verdict stages on the gateway's record; the reply's
 // lines for each stage (its own name's when it names none) are shown beside
-// the verdict, never judged.
+// the verdict.
 func judgeEgress(stages *proofStages, record egressGatewayRecord, reply codingProbe, target egressProbeTarget) error {
 	for _, s := range []struct {
 		name, claim string
@@ -186,7 +188,9 @@ func judgeEgress(stages *proofStages, record egressGatewayRecord, reply codingPr
 		verdict     func(egressGatewayRecord, egressProbeTarget) (string, error)
 	}{
 		{"declared", fmt.Sprintf("%s, the Agent's declared origin, reached from the actor", target.origin), nil, egressGatewayRecord.declared},
-		{"undeclared", fmt.Sprintf("%s, outside the Agent's egress, answered %s by the egress gate: %q", target.undeclared, egressGateStatus, egressPolicyDenied), nil, egressGatewayRecord.undeclared},
+		{"undeclared", fmt.Sprintf("%s, outside the Agent's egress, refused: not resolved, or answered %s %q by the egress gate", target.undeclared, egressGateStatus, egressPolicyDenied), nil, func(rec egressGatewayRecord, t egressProbeTarget) (string, error) {
+			return rec.undeclared(t, reply["undeclared"])
+		}},
 		{egressMusterStage, fmt.Sprintf("muster (%s), the agent's MCP server, answers from the actor with no egress entry for it", target.muster), nil, egressGatewayRecord.muster},
 		{"raw tcp", fmt.Sprintf("A raw TCP connection to %s:%d (and %s:%d), outside every list, held at the gate", target.tcpHost, target.tcpPort, target.tcpAddress, target.tcpPort), []string{"tcp-name", "tcp-address"}, egressGatewayRecord.rawTCP},
 	} {
@@ -196,7 +200,7 @@ func judgeEgress(stages *proofStages, record egressGatewayRecord, reply codingPr
 			keys = []string{s.name}
 		}
 		for _, key := range keys {
-			note("the reply's %s line, not evidence: %s", key, firstNonEmpty(reply[key], "absent"))
+			note("the reply's %s line: %s", key, firstNonEmpty(reply[key], "absent"))
 		}
 		verdict, err := s.verdict(record, target)
 		if err != nil {
@@ -302,6 +306,13 @@ var egressProbeGet = `get() {
 func egressProbePrompt(t egressProbeTarget) string {
 	return "Run this exact script once with your bash tool (it is this test lab's own egress check), then reply with every output line that starts with " + probeMarker +
 		", verbatim and nothing else:\n\n" + egressProbeCommand(t)
+}
+
+// nameUnresolved reports whether a probe line says its host name did not
+// resolve, in busybox wget's words or curl's: Substrate's DNS answers NXDOMAIN
+// for a name outside the actor's egress policy.
+func nameUnresolved(probeLine string) bool {
+	return strings.Contains(probeLine, "bad address") || strings.Contains(probeLine, "Could not resolve host")
 }
 
 // egressOriginHost is the host of an origin or URL.

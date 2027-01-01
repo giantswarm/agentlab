@@ -179,7 +179,7 @@ func (p *approvalProof) prove(decision string) error {
 	if err != nil {
 		return err
 	}
-	if paused.Status.State != taskStateInputRequired || paused.Status.Message == nil {
+	if paused.Status.State != taskStateAuthRequired || paused.Status.Message == nil {
 		if err := p.count(marker, 0); err != nil {
 			return err
 		}

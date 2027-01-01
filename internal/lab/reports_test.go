@@ -96,7 +96,7 @@ func clusterPolicyWithReady(name, status string) unstructured.Unstructured {
 func TestKyvernoPolicyStatus(t *testing.T) {
 	notReady := clusterPolicyWithReady(seccompPolicy, "False")
 	notReady.Object[crStatus] = map[string]any{crConditions: []any{
-		map[string]any{fieldType: conditionReady, crStatus: "False", fieldMessage: "Not Ready"},
+		map[string]any{fieldType: conditionReady, crStatus: condFalse, fieldMessage: "Not Ready"},
 	}}
 	deleting := clusterPolicyWithReady(seccompPolicy, conditionTrue)
 	now := metav1.Now()

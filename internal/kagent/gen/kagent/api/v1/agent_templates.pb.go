@@ -2,15 +2,16 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: kagent/api/v1alpha1/agent_templates.proto
+// source: kagent/api/v1/agent_templates.proto
 
-package apiv1alpha1
+package apiv1
 
 import (
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
 
+	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 )
@@ -40,7 +41,7 @@ type AgentTemplate struct {
 
 func (x *AgentTemplate) Reset() {
 	*x = AgentTemplate{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[0]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -52,7 +53,7 @@ func (x *AgentTemplate) String() string {
 func (*AgentTemplate) ProtoMessage() {}
 
 func (x *AgentTemplate) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[0]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -65,7 +66,7 @@ func (x *AgentTemplate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentTemplate.ProtoReflect.Descriptor instead.
 func (*AgentTemplate) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{0}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *AgentTemplate) GetRef() *ResourceReference {
@@ -97,15 +98,17 @@ func (x *AgentTemplate) GetDescription() string {
 }
 
 type ListAgentTemplatesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Empty lists every namespace.
+	Namespace     string       `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Page          *PageRequest `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListAgentTemplatesRequest) Reset() {
 	*x = ListAgentTemplatesRequest{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[1]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -117,7 +120,7 @@ func (x *ListAgentTemplatesRequest) String() string {
 func (*ListAgentTemplatesRequest) ProtoMessage() {}
 
 func (x *ListAgentTemplatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[1]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -130,7 +133,7 @@ func (x *ListAgentTemplatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentTemplatesRequest.ProtoReflect.Descriptor instead.
 func (*ListAgentTemplatesRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{1}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ListAgentTemplatesRequest) GetNamespace() string {
@@ -140,16 +143,24 @@ func (x *ListAgentTemplatesRequest) GetNamespace() string {
 	return ""
 }
 
+func (x *ListAgentTemplatesRequest) GetPage() *PageRequest {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
 type ListAgentTemplatesResponse struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	AgentTemplates []*AgentTemplate       `protobuf:"bytes,1,rep,name=agent_templates,json=agentTemplates,proto3" json:"agent_templates,omitempty"`
+	Page           *PageResponse          `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ListAgentTemplatesResponse) Reset() {
 	*x = ListAgentTemplatesResponse{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[2]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -161,7 +172,7 @@ func (x *ListAgentTemplatesResponse) String() string {
 func (*ListAgentTemplatesResponse) ProtoMessage() {}
 
 func (x *ListAgentTemplatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[2]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -174,12 +185,19 @@ func (x *ListAgentTemplatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentTemplatesResponse.ProtoReflect.Descriptor instead.
 func (*ListAgentTemplatesResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{2}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ListAgentTemplatesResponse) GetAgentTemplates() []*AgentTemplate {
 	if x != nil {
 		return x.AgentTemplates
+	}
+	return nil
+}
+
+func (x *ListAgentTemplatesResponse) GetPage() *PageResponse {
+	if x != nil {
+		return x.Page
 	}
 	return nil
 }
@@ -193,7 +211,7 @@ type GetAgentTemplateRequest struct {
 
 func (x *GetAgentTemplateRequest) Reset() {
 	*x = GetAgentTemplateRequest{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[3]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -205,7 +223,7 @@ func (x *GetAgentTemplateRequest) String() string {
 func (*GetAgentTemplateRequest) ProtoMessage() {}
 
 func (x *GetAgentTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[3]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -218,7 +236,7 @@ func (x *GetAgentTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentTemplateRequest.ProtoReflect.Descriptor instead.
 func (*GetAgentTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{3}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *GetAgentTemplateRequest) GetRef() *ResourceReference {
@@ -237,7 +255,7 @@ type GetAgentTemplateResponse struct {
 
 func (x *GetAgentTemplateResponse) Reset() {
 	*x = GetAgentTemplateResponse{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[4]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -249,7 +267,7 @@ func (x *GetAgentTemplateResponse) String() string {
 func (*GetAgentTemplateResponse) ProtoMessage() {}
 
 func (x *GetAgentTemplateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[4]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -262,7 +280,7 @@ func (x *GetAgentTemplateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentTemplateResponse.ProtoReflect.Descriptor instead.
 func (*GetAgentTemplateResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{4}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetAgentTemplateResponse) GetAgentTemplate() *AgentTemplate {
@@ -282,7 +300,7 @@ type CreateAgentTemplateRequest struct {
 
 func (x *CreateAgentTemplateRequest) Reset() {
 	*x = CreateAgentTemplateRequest{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[5]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -294,7 +312,7 @@ func (x *CreateAgentTemplateRequest) String() string {
 func (*CreateAgentTemplateRequest) ProtoMessage() {}
 
 func (x *CreateAgentTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[5]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -307,7 +325,7 @@ func (x *CreateAgentTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAgentTemplateRequest.ProtoReflect.Descriptor instead.
 func (*CreateAgentTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{5}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateAgentTemplateRequest) GetRef() *ResourceReference {
@@ -333,7 +351,7 @@ type CreateAgentTemplateResponse struct {
 
 func (x *CreateAgentTemplateResponse) Reset() {
 	*x = CreateAgentTemplateResponse{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[6]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -345,7 +363,7 @@ func (x *CreateAgentTemplateResponse) String() string {
 func (*CreateAgentTemplateResponse) ProtoMessage() {}
 
 func (x *CreateAgentTemplateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[6]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -358,7 +376,7 @@ func (x *CreateAgentTemplateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAgentTemplateResponse.ProtoReflect.Descriptor instead.
 func (*CreateAgentTemplateResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{6}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateAgentTemplateResponse) GetAgentTemplate() *AgentTemplate {
@@ -378,7 +396,7 @@ type UpdateAgentTemplateRequest struct {
 
 func (x *UpdateAgentTemplateRequest) Reset() {
 	*x = UpdateAgentTemplateRequest{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[7]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -390,7 +408,7 @@ func (x *UpdateAgentTemplateRequest) String() string {
 func (*UpdateAgentTemplateRequest) ProtoMessage() {}
 
 func (x *UpdateAgentTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[7]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -403,7 +421,7 @@ func (x *UpdateAgentTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAgentTemplateRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAgentTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{7}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *UpdateAgentTemplateRequest) GetRef() *ResourceReference {
@@ -429,7 +447,7 @@ type UpdateAgentTemplateResponse struct {
 
 func (x *UpdateAgentTemplateResponse) Reset() {
 	*x = UpdateAgentTemplateResponse{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[8]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -441,7 +459,7 @@ func (x *UpdateAgentTemplateResponse) String() string {
 func (*UpdateAgentTemplateResponse) ProtoMessage() {}
 
 func (x *UpdateAgentTemplateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[8]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -454,7 +472,7 @@ func (x *UpdateAgentTemplateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAgentTemplateResponse.ProtoReflect.Descriptor instead.
 func (*UpdateAgentTemplateResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{8}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *UpdateAgentTemplateResponse) GetAgentTemplate() *AgentTemplate {
@@ -473,7 +491,7 @@ type DeleteAgentTemplateRequest struct {
 
 func (x *DeleteAgentTemplateRequest) Reset() {
 	*x = DeleteAgentTemplateRequest{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[9]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -485,7 +503,7 @@ func (x *DeleteAgentTemplateRequest) String() string {
 func (*DeleteAgentTemplateRequest) ProtoMessage() {}
 
 func (x *DeleteAgentTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[9]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -498,7 +516,7 @@ func (x *DeleteAgentTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAgentTemplateRequest.ProtoReflect.Descriptor instead.
 func (*DeleteAgentTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{9}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DeleteAgentTemplateRequest) GetRef() *ResourceReference {
@@ -516,7 +534,7 @@ type DeleteAgentTemplateResponse struct {
 
 func (x *DeleteAgentTemplateResponse) Reset() {
 	*x = DeleteAgentTemplateResponse{}
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[10]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -528,7 +546,7 @@ func (x *DeleteAgentTemplateResponse) String() string {
 func (*DeleteAgentTemplateResponse) ProtoMessage() {}
 
 func (x *DeleteAgentTemplateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_kagent_api_v1alpha1_agent_templates_proto_msgTypes[10]
+	mi := &file_kagent_api_v1_agent_templates_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -541,128 +559,134 @@ func (x *DeleteAgentTemplateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAgentTemplateResponse.ProtoReflect.Descriptor instead.
 func (*DeleteAgentTemplateResponse) Descriptor() ([]byte, []int) {
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP(), []int{10}
+	return file_kagent_api_v1_agent_templates_proto_rawDescGZIP(), []int{10}
 }
 
-var File_kagent_api_v1alpha1_agent_templates_proto protoreflect.FileDescriptor
+var File_kagent_api_v1_agent_templates_proto protoreflect.FileDescriptor
 
-const file_kagent_api_v1alpha1_agent_templates_proto_rawDesc = "" +
+const file_kagent_api_v1_agent_templates_proto_rawDesc = "" +
 	"\n" +
-	")kagent/api/v1alpha1/agent_templates.proto\x12\x13kagent.api.v1alpha1\x1a kagent/api/v1alpha1/common.proto\"\x9b\x02\n" +
-	"\rAgentTemplate\x128\n" +
-	"\x03ref\x18\x01 \x01(\v2&.kagent.api.v1alpha1.ResourceReferenceR\x03ref\x12A\n" +
-	"\bresource\x18\x02 \x01(\v2%.kagent.api.v1alpha1.StructuredObjectR\bresource\x12P\n" +
-	"\x10model_config_ref\x18\x03 \x01(\v2&.kagent.api.v1alpha1.ResourceReferenceR\x0emodelConfigRef\x12 \n" +
-	"\vdescription\x18\x04 \x01(\tR\vdescriptionJ\x04\b\x05\x10\x06R\x13admitting_harnesses\"9\n" +
-	"\x19ListAgentTemplatesRequest\x12\x1c\n" +
-	"\tnamespace\x18\x01 \x01(\tR\tnamespace\"i\n" +
-	"\x1aListAgentTemplatesResponse\x12K\n" +
-	"\x0fagent_templates\x18\x01 \x03(\v2\".kagent.api.v1alpha1.AgentTemplateR\x0eagentTemplates\"S\n" +
-	"\x17GetAgentTemplateRequest\x128\n" +
-	"\x03ref\x18\x01 \x01(\v2&.kagent.api.v1alpha1.ResourceReferenceR\x03ref\"e\n" +
-	"\x18GetAgentTemplateResponse\x12I\n" +
-	"\x0eagent_template\x18\x01 \x01(\v2\".kagent.api.v1alpha1.AgentTemplateR\ragentTemplate\"\x99\x01\n" +
-	"\x1aCreateAgentTemplateRequest\x128\n" +
-	"\x03ref\x18\x01 \x01(\v2&.kagent.api.v1alpha1.ResourceReferenceR\x03ref\x12A\n" +
-	"\bresource\x18\x02 \x01(\v2%.kagent.api.v1alpha1.StructuredObjectR\bresource\"h\n" +
-	"\x1bCreateAgentTemplateResponse\x12I\n" +
-	"\x0eagent_template\x18\x01 \x01(\v2\".kagent.api.v1alpha1.AgentTemplateR\ragentTemplate\"\x99\x01\n" +
-	"\x1aUpdateAgentTemplateRequest\x128\n" +
-	"\x03ref\x18\x01 \x01(\v2&.kagent.api.v1alpha1.ResourceReferenceR\x03ref\x12A\n" +
-	"\bresource\x18\x02 \x01(\v2%.kagent.api.v1alpha1.StructuredObjectR\bresource\"h\n" +
-	"\x1bUpdateAgentTemplateResponse\x12I\n" +
-	"\x0eagent_template\x18\x01 \x01(\v2\".kagent.api.v1alpha1.AgentTemplateR\ragentTemplate\"V\n" +
-	"\x1aDeleteAgentTemplateRequest\x128\n" +
-	"\x03ref\x18\x01 \x01(\v2&.kagent.api.v1alpha1.ResourceReferenceR\x03ref\"\x1d\n" +
-	"\x1bDeleteAgentTemplateResponse2\xec\x04\n" +
-	"\x14AgentTemplateService\x12u\n" +
-	"\x12ListAgentTemplates\x12..kagent.api.v1alpha1.ListAgentTemplatesRequest\x1a/.kagent.api.v1alpha1.ListAgentTemplatesResponse\x12o\n" +
-	"\x10GetAgentTemplate\x12,.kagent.api.v1alpha1.GetAgentTemplateRequest\x1a-.kagent.api.v1alpha1.GetAgentTemplateResponse\x12x\n" +
-	"\x13CreateAgentTemplate\x12/.kagent.api.v1alpha1.CreateAgentTemplateRequest\x1a0.kagent.api.v1alpha1.CreateAgentTemplateResponse\x12x\n" +
-	"\x13UpdateAgentTemplate\x12/.kagent.api.v1alpha1.UpdateAgentTemplateRequest\x1a0.kagent.api.v1alpha1.UpdateAgentTemplateResponse\x12x\n" +
-	"\x13DeleteAgentTemplate\x12/.kagent.api.v1alpha1.DeleteAgentTemplateRequest\x1a0.kagent.api.v1alpha1.DeleteAgentTemplateResponseB\xf0\x01\n" +
-	"\x17com.kagent.api.v1alpha1B\x13AgentTemplatesProtoP\x01ZRgithub.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1;apiv1alpha1\xa2\x02\x03KAX\xaa\x02\x13Kagent.Api.V1alpha1\xca\x02\x13Kagent\\Api\\V1alpha1\xe2\x02\x1fKagent\\Api\\V1alpha1\\GPBMetadata\xea\x02\x15Kagent::Api::V1alpha1b\x06proto3"
+	"#kagent/api/v1/agent_templates.proto\x12\rkagent.api.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1akagent/api/v1/common.proto\"\xee\x01\n" +
+	"\rAgentTemplate\x122\n" +
+	"\x03ref\x18\x01 \x01(\v2 .kagent.api.v1.ResourceReferenceR\x03ref\x12;\n" +
+	"\bresource\x18\x02 \x01(\v2\x1f.kagent.api.v1.StructuredObjectR\bresource\x12J\n" +
+	"\x10model_config_ref\x18\x03 \x01(\v2 .kagent.api.v1.ResourceReferenceR\x0emodelConfigRef\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\"\x96\x01\n" +
+	"\x19ListAgentTemplatesRequest\x12I\n" +
+	"\tnamespace\x18\x01 \x01(\tB+\xbaH(\xd8\x01\x01r#\x18?2\x1f^[a-z0-9]([-a-z0-9]*[a-z0-9])?$R\tnamespace\x12.\n" +
+	"\x04page\x18\x02 \x01(\v2\x1a.kagent.api.v1.PageRequestR\x04page\"\x94\x01\n" +
+	"\x1aListAgentTemplatesResponse\x12E\n" +
+	"\x0fagent_templates\x18\x01 \x03(\v2\x1c.kagent.api.v1.AgentTemplateR\x0eagentTemplates\x12/\n" +
+	"\x04page\x18\x02 \x01(\v2\x1b.kagent.api.v1.PageResponseR\x04page\"M\n" +
+	"\x17GetAgentTemplateRequest\x122\n" +
+	"\x03ref\x18\x01 \x01(\v2 .kagent.api.v1.ResourceReferenceR\x03ref\"_\n" +
+	"\x18GetAgentTemplateResponse\x12C\n" +
+	"\x0eagent_template\x18\x01 \x01(\v2\x1c.kagent.api.v1.AgentTemplateR\ragentTemplate\"\x8d\x01\n" +
+	"\x1aCreateAgentTemplateRequest\x122\n" +
+	"\x03ref\x18\x01 \x01(\v2 .kagent.api.v1.ResourceReferenceR\x03ref\x12;\n" +
+	"\bresource\x18\x02 \x01(\v2\x1f.kagent.api.v1.StructuredObjectR\bresource\"b\n" +
+	"\x1bCreateAgentTemplateResponse\x12C\n" +
+	"\x0eagent_template\x18\x01 \x01(\v2\x1c.kagent.api.v1.AgentTemplateR\ragentTemplate\"\x8d\x01\n" +
+	"\x1aUpdateAgentTemplateRequest\x122\n" +
+	"\x03ref\x18\x01 \x01(\v2 .kagent.api.v1.ResourceReferenceR\x03ref\x12;\n" +
+	"\bresource\x18\x02 \x01(\v2\x1f.kagent.api.v1.StructuredObjectR\bresource\"b\n" +
+	"\x1bUpdateAgentTemplateResponse\x12C\n" +
+	"\x0eagent_template\x18\x01 \x01(\v2\x1c.kagent.api.v1.AgentTemplateR\ragentTemplate\"P\n" +
+	"\x1aDeleteAgentTemplateRequest\x122\n" +
+	"\x03ref\x18\x01 \x01(\v2 .kagent.api.v1.ResourceReferenceR\x03ref\"\x1d\n" +
+	"\x1bDeleteAgentTemplateResponse2\xb0\x04\n" +
+	"\x14AgentTemplateService\x12i\n" +
+	"\x12ListAgentTemplates\x12(.kagent.api.v1.ListAgentTemplatesRequest\x1a).kagent.api.v1.ListAgentTemplatesResponse\x12c\n" +
+	"\x10GetAgentTemplate\x12&.kagent.api.v1.GetAgentTemplateRequest\x1a'.kagent.api.v1.GetAgentTemplateResponse\x12l\n" +
+	"\x13CreateAgentTemplate\x12).kagent.api.v1.CreateAgentTemplateRequest\x1a*.kagent.api.v1.CreateAgentTemplateResponse\x12l\n" +
+	"\x13UpdateAgentTemplate\x12).kagent.api.v1.UpdateAgentTemplateRequest\x1a*.kagent.api.v1.UpdateAgentTemplateResponse\x12l\n" +
+	"\x13DeleteAgentTemplate\x12).kagent.api.v1.DeleteAgentTemplateRequest\x1a*.kagent.api.v1.DeleteAgentTemplateResponseB\xc6\x01\n" +
+	"\x11com.kagent.api.v1B\x13AgentTemplatesProtoP\x01ZFgithub.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1;apiv1\xa2\x02\x03KAX\xaa\x02\rKagent.Api.V1\xca\x02\rKagent\\Api\\V1\xe2\x02\x19Kagent\\Api\\V1\\GPBMetadata\xea\x02\x0fKagent::Api::V1b\x06proto3"
 
 var (
-	file_kagent_api_v1alpha1_agent_templates_proto_rawDescOnce sync.Once
-	file_kagent_api_v1alpha1_agent_templates_proto_rawDescData []byte
+	file_kagent_api_v1_agent_templates_proto_rawDescOnce sync.Once
+	file_kagent_api_v1_agent_templates_proto_rawDescData []byte
 )
 
-func file_kagent_api_v1alpha1_agent_templates_proto_rawDescGZIP() []byte {
-	file_kagent_api_v1alpha1_agent_templates_proto_rawDescOnce.Do(func() {
-		file_kagent_api_v1alpha1_agent_templates_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_kagent_api_v1alpha1_agent_templates_proto_rawDesc), len(file_kagent_api_v1alpha1_agent_templates_proto_rawDesc)))
+func file_kagent_api_v1_agent_templates_proto_rawDescGZIP() []byte {
+	file_kagent_api_v1_agent_templates_proto_rawDescOnce.Do(func() {
+		file_kagent_api_v1_agent_templates_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_kagent_api_v1_agent_templates_proto_rawDesc), len(file_kagent_api_v1_agent_templates_proto_rawDesc)))
 	})
-	return file_kagent_api_v1alpha1_agent_templates_proto_rawDescData
+	return file_kagent_api_v1_agent_templates_proto_rawDescData
 }
 
-var file_kagent_api_v1alpha1_agent_templates_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
-var file_kagent_api_v1alpha1_agent_templates_proto_goTypes = []any{
-	(*AgentTemplate)(nil),               // 0: kagent.api.v1alpha1.AgentTemplate
-	(*ListAgentTemplatesRequest)(nil),   // 1: kagent.api.v1alpha1.ListAgentTemplatesRequest
-	(*ListAgentTemplatesResponse)(nil),  // 2: kagent.api.v1alpha1.ListAgentTemplatesResponse
-	(*GetAgentTemplateRequest)(nil),     // 3: kagent.api.v1alpha1.GetAgentTemplateRequest
-	(*GetAgentTemplateResponse)(nil),    // 4: kagent.api.v1alpha1.GetAgentTemplateResponse
-	(*CreateAgentTemplateRequest)(nil),  // 5: kagent.api.v1alpha1.CreateAgentTemplateRequest
-	(*CreateAgentTemplateResponse)(nil), // 6: kagent.api.v1alpha1.CreateAgentTemplateResponse
-	(*UpdateAgentTemplateRequest)(nil),  // 7: kagent.api.v1alpha1.UpdateAgentTemplateRequest
-	(*UpdateAgentTemplateResponse)(nil), // 8: kagent.api.v1alpha1.UpdateAgentTemplateResponse
-	(*DeleteAgentTemplateRequest)(nil),  // 9: kagent.api.v1alpha1.DeleteAgentTemplateRequest
-	(*DeleteAgentTemplateResponse)(nil), // 10: kagent.api.v1alpha1.DeleteAgentTemplateResponse
-	(*ResourceReference)(nil),           // 11: kagent.api.v1alpha1.ResourceReference
-	(*StructuredObject)(nil),            // 12: kagent.api.v1alpha1.StructuredObject
+var file_kagent_api_v1_agent_templates_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_kagent_api_v1_agent_templates_proto_goTypes = []any{
+	(*AgentTemplate)(nil),               // 0: kagent.api.v1.AgentTemplate
+	(*ListAgentTemplatesRequest)(nil),   // 1: kagent.api.v1.ListAgentTemplatesRequest
+	(*ListAgentTemplatesResponse)(nil),  // 2: kagent.api.v1.ListAgentTemplatesResponse
+	(*GetAgentTemplateRequest)(nil),     // 3: kagent.api.v1.GetAgentTemplateRequest
+	(*GetAgentTemplateResponse)(nil),    // 4: kagent.api.v1.GetAgentTemplateResponse
+	(*CreateAgentTemplateRequest)(nil),  // 5: kagent.api.v1.CreateAgentTemplateRequest
+	(*CreateAgentTemplateResponse)(nil), // 6: kagent.api.v1.CreateAgentTemplateResponse
+	(*UpdateAgentTemplateRequest)(nil),  // 7: kagent.api.v1.UpdateAgentTemplateRequest
+	(*UpdateAgentTemplateResponse)(nil), // 8: kagent.api.v1.UpdateAgentTemplateResponse
+	(*DeleteAgentTemplateRequest)(nil),  // 9: kagent.api.v1.DeleteAgentTemplateRequest
+	(*DeleteAgentTemplateResponse)(nil), // 10: kagent.api.v1.DeleteAgentTemplateResponse
+	(*ResourceReference)(nil),           // 11: kagent.api.v1.ResourceReference
+	(*StructuredObject)(nil),            // 12: kagent.api.v1.StructuredObject
+	(*PageRequest)(nil),                 // 13: kagent.api.v1.PageRequest
+	(*PageResponse)(nil),                // 14: kagent.api.v1.PageResponse
 }
-var file_kagent_api_v1alpha1_agent_templates_proto_depIdxs = []int32{
-	11, // 0: kagent.api.v1alpha1.AgentTemplate.ref:type_name -> kagent.api.v1alpha1.ResourceReference
-	12, // 1: kagent.api.v1alpha1.AgentTemplate.resource:type_name -> kagent.api.v1alpha1.StructuredObject
-	11, // 2: kagent.api.v1alpha1.AgentTemplate.model_config_ref:type_name -> kagent.api.v1alpha1.ResourceReference
-	0,  // 3: kagent.api.v1alpha1.ListAgentTemplatesResponse.agent_templates:type_name -> kagent.api.v1alpha1.AgentTemplate
-	11, // 4: kagent.api.v1alpha1.GetAgentTemplateRequest.ref:type_name -> kagent.api.v1alpha1.ResourceReference
-	0,  // 5: kagent.api.v1alpha1.GetAgentTemplateResponse.agent_template:type_name -> kagent.api.v1alpha1.AgentTemplate
-	11, // 6: kagent.api.v1alpha1.CreateAgentTemplateRequest.ref:type_name -> kagent.api.v1alpha1.ResourceReference
-	12, // 7: kagent.api.v1alpha1.CreateAgentTemplateRequest.resource:type_name -> kagent.api.v1alpha1.StructuredObject
-	0,  // 8: kagent.api.v1alpha1.CreateAgentTemplateResponse.agent_template:type_name -> kagent.api.v1alpha1.AgentTemplate
-	11, // 9: kagent.api.v1alpha1.UpdateAgentTemplateRequest.ref:type_name -> kagent.api.v1alpha1.ResourceReference
-	12, // 10: kagent.api.v1alpha1.UpdateAgentTemplateRequest.resource:type_name -> kagent.api.v1alpha1.StructuredObject
-	0,  // 11: kagent.api.v1alpha1.UpdateAgentTemplateResponse.agent_template:type_name -> kagent.api.v1alpha1.AgentTemplate
-	11, // 12: kagent.api.v1alpha1.DeleteAgentTemplateRequest.ref:type_name -> kagent.api.v1alpha1.ResourceReference
-	1,  // 13: kagent.api.v1alpha1.AgentTemplateService.ListAgentTemplates:input_type -> kagent.api.v1alpha1.ListAgentTemplatesRequest
-	3,  // 14: kagent.api.v1alpha1.AgentTemplateService.GetAgentTemplate:input_type -> kagent.api.v1alpha1.GetAgentTemplateRequest
-	5,  // 15: kagent.api.v1alpha1.AgentTemplateService.CreateAgentTemplate:input_type -> kagent.api.v1alpha1.CreateAgentTemplateRequest
-	7,  // 16: kagent.api.v1alpha1.AgentTemplateService.UpdateAgentTemplate:input_type -> kagent.api.v1alpha1.UpdateAgentTemplateRequest
-	9,  // 17: kagent.api.v1alpha1.AgentTemplateService.DeleteAgentTemplate:input_type -> kagent.api.v1alpha1.DeleteAgentTemplateRequest
-	2,  // 18: kagent.api.v1alpha1.AgentTemplateService.ListAgentTemplates:output_type -> kagent.api.v1alpha1.ListAgentTemplatesResponse
-	4,  // 19: kagent.api.v1alpha1.AgentTemplateService.GetAgentTemplate:output_type -> kagent.api.v1alpha1.GetAgentTemplateResponse
-	6,  // 20: kagent.api.v1alpha1.AgentTemplateService.CreateAgentTemplate:output_type -> kagent.api.v1alpha1.CreateAgentTemplateResponse
-	8,  // 21: kagent.api.v1alpha1.AgentTemplateService.UpdateAgentTemplate:output_type -> kagent.api.v1alpha1.UpdateAgentTemplateResponse
-	10, // 22: kagent.api.v1alpha1.AgentTemplateService.DeleteAgentTemplate:output_type -> kagent.api.v1alpha1.DeleteAgentTemplateResponse
-	18, // [18:23] is the sub-list for method output_type
-	13, // [13:18] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+var file_kagent_api_v1_agent_templates_proto_depIdxs = []int32{
+	11, // 0: kagent.api.v1.AgentTemplate.ref:type_name -> kagent.api.v1.ResourceReference
+	12, // 1: kagent.api.v1.AgentTemplate.resource:type_name -> kagent.api.v1.StructuredObject
+	11, // 2: kagent.api.v1.AgentTemplate.model_config_ref:type_name -> kagent.api.v1.ResourceReference
+	13, // 3: kagent.api.v1.ListAgentTemplatesRequest.page:type_name -> kagent.api.v1.PageRequest
+	0,  // 4: kagent.api.v1.ListAgentTemplatesResponse.agent_templates:type_name -> kagent.api.v1.AgentTemplate
+	14, // 5: kagent.api.v1.ListAgentTemplatesResponse.page:type_name -> kagent.api.v1.PageResponse
+	11, // 6: kagent.api.v1.GetAgentTemplateRequest.ref:type_name -> kagent.api.v1.ResourceReference
+	0,  // 7: kagent.api.v1.GetAgentTemplateResponse.agent_template:type_name -> kagent.api.v1.AgentTemplate
+	11, // 8: kagent.api.v1.CreateAgentTemplateRequest.ref:type_name -> kagent.api.v1.ResourceReference
+	12, // 9: kagent.api.v1.CreateAgentTemplateRequest.resource:type_name -> kagent.api.v1.StructuredObject
+	0,  // 10: kagent.api.v1.CreateAgentTemplateResponse.agent_template:type_name -> kagent.api.v1.AgentTemplate
+	11, // 11: kagent.api.v1.UpdateAgentTemplateRequest.ref:type_name -> kagent.api.v1.ResourceReference
+	12, // 12: kagent.api.v1.UpdateAgentTemplateRequest.resource:type_name -> kagent.api.v1.StructuredObject
+	0,  // 13: kagent.api.v1.UpdateAgentTemplateResponse.agent_template:type_name -> kagent.api.v1.AgentTemplate
+	11, // 14: kagent.api.v1.DeleteAgentTemplateRequest.ref:type_name -> kagent.api.v1.ResourceReference
+	1,  // 15: kagent.api.v1.AgentTemplateService.ListAgentTemplates:input_type -> kagent.api.v1.ListAgentTemplatesRequest
+	3,  // 16: kagent.api.v1.AgentTemplateService.GetAgentTemplate:input_type -> kagent.api.v1.GetAgentTemplateRequest
+	5,  // 17: kagent.api.v1.AgentTemplateService.CreateAgentTemplate:input_type -> kagent.api.v1.CreateAgentTemplateRequest
+	7,  // 18: kagent.api.v1.AgentTemplateService.UpdateAgentTemplate:input_type -> kagent.api.v1.UpdateAgentTemplateRequest
+	9,  // 19: kagent.api.v1.AgentTemplateService.DeleteAgentTemplate:input_type -> kagent.api.v1.DeleteAgentTemplateRequest
+	2,  // 20: kagent.api.v1.AgentTemplateService.ListAgentTemplates:output_type -> kagent.api.v1.ListAgentTemplatesResponse
+	4,  // 21: kagent.api.v1.AgentTemplateService.GetAgentTemplate:output_type -> kagent.api.v1.GetAgentTemplateResponse
+	6,  // 22: kagent.api.v1.AgentTemplateService.CreateAgentTemplate:output_type -> kagent.api.v1.CreateAgentTemplateResponse
+	8,  // 23: kagent.api.v1.AgentTemplateService.UpdateAgentTemplate:output_type -> kagent.api.v1.UpdateAgentTemplateResponse
+	10, // 24: kagent.api.v1.AgentTemplateService.DeleteAgentTemplate:output_type -> kagent.api.v1.DeleteAgentTemplateResponse
+	20, // [20:25] is the sub-list for method output_type
+	15, // [15:20] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
-func init() { file_kagent_api_v1alpha1_agent_templates_proto_init() }
-func file_kagent_api_v1alpha1_agent_templates_proto_init() {
-	if File_kagent_api_v1alpha1_agent_templates_proto != nil {
+func init() { file_kagent_api_v1_agent_templates_proto_init() }
+func file_kagent_api_v1_agent_templates_proto_init() {
+	if File_kagent_api_v1_agent_templates_proto != nil {
 		return
 	}
-	file_kagent_api_v1alpha1_common_proto_init()
+	file_kagent_api_v1_common_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kagent_api_v1alpha1_agent_templates_proto_rawDesc), len(file_kagent_api_v1alpha1_agent_templates_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kagent_api_v1_agent_templates_proto_rawDesc), len(file_kagent_api_v1_agent_templates_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_kagent_api_v1alpha1_agent_templates_proto_goTypes,
-		DependencyIndexes: file_kagent_api_v1alpha1_agent_templates_proto_depIdxs,
-		MessageInfos:      file_kagent_api_v1alpha1_agent_templates_proto_msgTypes,
+		GoTypes:           file_kagent_api_v1_agent_templates_proto_goTypes,
+		DependencyIndexes: file_kagent_api_v1_agent_templates_proto_depIdxs,
+		MessageInfos:      file_kagent_api_v1_agent_templates_proto_msgTypes,
 	}.Build()
-	File_kagent_api_v1alpha1_agent_templates_proto = out.File
-	file_kagent_api_v1alpha1_agent_templates_proto_goTypes = nil
-	file_kagent_api_v1alpha1_agent_templates_proto_depIdxs = nil
+	File_kagent_api_v1_agent_templates_proto = out.File
+	file_kagent_api_v1_agent_templates_proto_goTypes = nil
+	file_kagent_api_v1_agent_templates_proto_depIdxs = nil
 }

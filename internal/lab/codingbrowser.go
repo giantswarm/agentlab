@@ -8,16 +8,13 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"fmt"
-	"net"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
-	"k8s.io/apimachinery/pkg/api/resource"
-
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // CodingPartBrowser proves browser usability, refusals and the actor memory bound.
@@ -125,21 +122,12 @@ func (p *codingProof) browserChecks(ctx context.Context, names []string) error {
 	if err != nil {
 		return err
 	}
-	target, err := browserSessionTarget(session)
+	target, err := browserActorTarget(ctx, ate, substrateActorName(id))
 	if err != nil {
 		return err
 	}
 	note("browser target %s; actor limits %v", target, template.GetResources().GetLimits())
-	memoryLimit := int64(0)
-	for _, limit := range template.GetResources().GetLimits() {
-		if limit.GetName() == browserMemoryCase {
-			quantity, err := resource.ParseQuantity(limit.GetQuantity())
-			if err != nil {
-				return err
-			}
-			memoryLimit = quantity.Value()
-		}
-	}
+	memoryLimit := template.GetResources().GetLimits().GetMemoryBytes()
 	if memoryLimit <= 0 {
 		note("the browser actor declares no memory limit; protocol checks still run and the memory assertion must fail")
 	}
@@ -162,21 +150,21 @@ func (p *codingProof) browserChecks(ctx context.Context, names []string) error {
 	return nil
 }
 
-func browserSessionTarget(session *apiv1alpha1.Session) (string, error) {
-	endpoint, err := url.Parse(defaultMusterMCPURL)
+// actorEgressPolicyName is the name of an actor's one egress policy.
+const actorEgressPolicyName = "default"
+
+// browserActorTarget is the muster endpoint the browser proof targets: the
+// one destination of the actor's egress policy that carries its actor JWT
+// to muster, which kagent compiles from the RemoteMCPServer with actorJwt.
+func browserActorTarget(ctx context.Context, client ateapi.ControlClient, actor string) (string, error) {
+	policy, err := client.GetActorEgressPolicy(ctx, &ateapi.GetActorEgressPolicyRequest{Actor: &ateapi.ObjectRef{Atespace: kagentNamespace, Name: actor}, Name: actorEgressPolicyName})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read the browser actor's egress policy: %w", err)
 	}
-	for _, provider := range session.GetProviders() {
-		if provider.GetAudience() == componentMuster && strings.EqualFold(provider.GetScheme(), "Bearer") {
-			endpoint.Host = net.JoinHostPort(provider.GetHostname(), endpoint.Port())
-			return endpoint.String(), nil
-		}
-	}
-	return "", fmt.Errorf("the browser Session has no muster bearer provider")
+	return browserMusterTarget(policy)
 }
 
-func (p *codingProof) browserProtocolTurn(ctx context.Context, client ateapi.ControlClient, session *apiv1alpha1.Session, target, command string) (codingTurn, error) {
+func (p *codingProof) browserProtocolTurn(ctx context.Context, client ateapi.ControlClient, session *apiv1.Session, target, command string) (codingTurn, error) {
 	turnContext, cancel := context.WithTimeout(ctx, p.turnTimeout)
 	defer cancel()
 	done := make(chan struct{})
@@ -206,7 +194,7 @@ func waitBrowserPolicy(ctx context.Context, client ateapi.ControlClient, actor, 
 			return fmt.Errorf("the browser turn ended without an observed actor-JWT rule for %s", target)
 		default:
 		}
-		policy, err := client.GetActorEgressPolicy(ctx, &ateapi.GetActorEgressPolicyRequest{Actor: &ateapi.ObjectRef{Atespace: kagentNamespace, Name: actor}})
+		policy, err := client.GetActorEgressPolicy(ctx, &ateapi.GetActorEgressPolicyRequest{Actor: &ateapi.ObjectRef{Atespace: kagentNamespace, Name: actor}, Name: actorEgressPolicyName})
 		if err != nil {
 			return fmt.Errorf("read the browser actor's policy during its turn: %w", err)
 		}

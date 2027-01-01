@@ -12,7 +12,7 @@ import (
 
 	a2a "github.com/a2aproject/a2a-go/v2/a2a"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -20,7 +20,7 @@ import (
 // The sign-in proof (docs/platform.md "The sign-in proof"): an agent that
 // calls a tool of a server the person has not signed in to gets muster's
 // sign-in link as an MCP URL elicitation, its runtime pauses the turn at
-// input-required with the link (kagent's url_elicitation_request), and the
+// auth-required with the link (kagent's url_elicitation_request), and the
 // person's answer resumes the same task: accept once signed in runs the call,
 // decline ends it without the call, and the conversation goes on either way.
 // The server is the OAuth fixture (oauthfixture.go), whose sign-in the proof
@@ -190,7 +190,7 @@ func (p *signInProof) prove(harness string) error {
 		}
 	}
 
-	step("Declined: the turn pauses at input-required on muster's sign-in link; decline ends it without the call, and the conversation goes on")
+	step("Declined: the turn pauses at auth-required on muster's sign-in link; decline ends it without the call, and the conversation goes on")
 	session, paused, err := p.pausedOnSignIn(name)
 	if err != nil {
 		return err
@@ -211,7 +211,7 @@ func (p *signInProof) prove(harness string) error {
 	if err := p.followUp(session); err != nil {
 		return fmt.Errorf("after decline: %w", err)
 	}
-	p.pass("%s — declined: paused at input-required on %s's link (%s), the decline completed the task without the call, the next turn completed", harness, paused.signIn.Server, linkPath(paused.signIn.URL))
+	p.pass("%s — declined: paused at auth-required on %s's link (%s), the decline completed the task without the call, the next turn completed", harness, paused.signIn.Server, linkPath(paused.signIn.URL))
 
 	step("Accepted: the same pause, the sign-in completed as %s, accept runs the call once", p.user.Email)
 	session, paused, err = p.pausedOnSignIn(name)
@@ -256,8 +256,8 @@ func (p *signInProof) prove(harness string) error {
 
 // pausedOnSignIn starts a conversation of agent the way Slack and the
 // portal do (startBoundSession) and asks for the fixture's tool: the turn
-// must pause at input-required on muster's sign-in link.
-func (p *signInProof) pausedOnSignIn(agent string) (*apiv1alpha1.Session, *turn, error) {
+// must pause at auth-required on muster's sign-in link.
+func (p *signInProof) pausedOnSignIn(agent string) (*apiv1.Session, *turn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.opts.Timeout)
 	defer cancel()
 	session, err := startBoundSession(ctx, p.muster, p.api, p.sessions, agent)
@@ -268,18 +268,18 @@ func (p *signInProof) pausedOnSignIn(agent string) (*apiv1alpha1.Session, *turn,
 	if err != nil {
 		return nil, nil, err
 	}
-	if t.state() != a2a.TaskStateInputRequired || t.signIn == nil {
-		return nil, nil, fmt.Errorf("the turn ended %s (%s), not paused at input-required on a url_elicitation_request: %s", stateName(t.state()), t.statesString(), excerpt(t.text(), 300))
+	if t.state() != a2a.TaskStateAuthRequired || t.signIn == nil {
+		return nil, nil, fmt.Errorf("the turn ended %s (%s), not paused at auth-required on a url_elicitation_request: %s", stateName(t.state()), t.statesString(), excerpt(t.text(), 300))
 	}
 	if path := linkPath(t.signIn.URL); !strings.HasSuffix(path, oauthProxyStartPath) {
 		return nil, nil, fmt.Errorf("the sign-in link is %s, not muster's %s", path, oauthProxyStartPath)
 	}
-	note("Session %s paused at input-required on %s: %q, link %s", session.GetId(), t.signIn.Server, t.signIn.Message, linkPath(t.signIn.URL))
+	note("Session %s paused at %s on %s: %q, link %s", session.GetId(), stateName(t.state()), t.signIn.Server, t.signIn.Message, linkPath(t.signIn.URL))
 	return session, t.turn, nil
 }
 
 // answer resumes the paused task with action.
-func (p *signInProof) answer(session *apiv1alpha1.Session, paused *turn, action string) (*turn, error) {
+func (p *signInProof) answer(session *apiv1.Session, paused *turn, action string) (*turn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
 	defer cancel()
 	t, err := p.api.answerSignIn(ctx, session, paused, action)
@@ -294,7 +294,7 @@ func (p *signInProof) answer(session *apiv1alpha1.Session, paused *turn, action 
 }
 
 // followUp is one more turn of the conversation, which must complete.
-func (p *signInProof) followUp(session *apiv1alpha1.Session) error {
+func (p *signInProof) followUp(session *apiv1.Session) error {
 	t, err := p.api.turnOn(session, userMessage(signInTestFollowUp))
 	if err != nil {
 		return err

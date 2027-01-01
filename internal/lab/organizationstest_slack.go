@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -346,7 +346,7 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 		detail: fmt.Sprintf("%s and %s, asking at the same time, get their own rosters: each their organization's agent (labelled %q, %q), nothing of the other's", s.users[0].Email, s.users[1].Email, organizationTenant(s.names[0]), organizationTenant(s.names[1]))})
 
 	otherRef := s.namespaces[1] + "/" + organizationsTestAgent
-	otherAgent := &apiv1alpha1.ResourceReference{Namespace: s.namespaces[1], Name: organizationsTestAgent}
+	otherAgent := &apiv1.ResourceReference{Namespace: s.namespaces[1], Name: organizationsTestAgent}
 	step("[Slack] S2. %s submits the agent picker with %s, the other organization's agent: refused with a note naming its tenant, and nothing reaches it", s.users[0].Email, otherRef)
 	ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
 	defer cancel()
@@ -430,7 +430,7 @@ func (s *organizationsSlack) steps(rosterSets *[2]refSet) ([]organizationVerdict
 // controller refuses it (the surface asks, the controller decides), and the
 // gateway may resume the thread's suspended Session first, which reads the
 // credentials without a turn: there the Session's tasks are the evidence.
-func (s *organizationsSlack) nothingReached(ctx context.Context, p *slackProof, agent *apiv1alpha1.ResourceReference, before []*apiv1alpha1.Session, since time.Time, slackUser string, gatewayRefuses bool) error {
+func (s *organizationsSlack) nothingReached(ctx context.Context, p *slackProof, agent *apiv1.ResourceReference, before []*apiv1.Session, since time.Time, slackUser string, gatewayRefuses bool) error {
 	time.Sleep(organizationsTraceSettle)
 	logs, _ := p.logs()
 	for _, d := range gatewayRecords(logs, recordDispatch) {

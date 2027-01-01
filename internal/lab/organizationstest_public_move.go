@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -382,7 +382,7 @@ func (pub *organizationsPublic) moveToPublic() (string, error) {
 	if session, err = p.apis[0].awaitSessionReady(ctx, session); err != nil {
 		return "", err
 	}
-	if got := session.GetAgent(); got.GetNamespace() != publicB || got.GetName() != organizationsPublicMoveAgent || session.GetCreator() != alice.Email {
+	if got := session.GetAgent().GetRef(); got.GetNamespace() != publicB || got.GetName() != organizationsPublicMoveAgent || session.GetCreator() != alice.Email {
 		return "", fmt.Errorf("the Session %s runs %s/%s for %q, want %s/%s for %s", id, got.GetNamespace(), got.GetName(), session.GetCreator(), publicB, organizationsPublicMoveAgent, alice.Email)
 	}
 	return fmt.Sprintf("the dry run names %s's Session %s and %s; the move wrote %s/%s and deleted %s/%s; %s started Session %s on it with public: true, %s",
@@ -497,10 +497,10 @@ func (pub *organizationsPublic) noLiveSessionOf(ns, name string) error {
 
 // liveSessionsOf are the Sessions of the agent ns/name that are not
 // DELETED, as id (state).
-func liveSessionsOf(sessions []*apiv1alpha1.Session, ns, name string) []string {
+func liveSessionsOf(sessions []*apiv1.Session, ns, name string) []string {
 	var live []string
 	for _, s := range sessions {
-		if s.GetAgent().GetNamespace() != ns || s.GetAgent().GetName() != name || s.GetState() == apiv1alpha1.RuntimeState_RUNTIME_STATE_DELETED {
+		if s.GetAgent().GetRef().GetNamespace() != ns || s.GetAgent().GetRef().GetName() != name || s.GetState() == apiv1.RuntimeState_RUNTIME_STATE_DELETED {
 			continue
 		}
 		live = append(live, s.GetId()+" ("+sessionState(s)+")")

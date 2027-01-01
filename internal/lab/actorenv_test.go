@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
 )
 
 // Every container of every ActorTemplate keeps actorEnvReserve variables free;

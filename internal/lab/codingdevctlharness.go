@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // `agentlab coding-test --part devctl --harness codex|omp`: the devctl chain
@@ -256,7 +256,7 @@ func (hp *devctlHarnessProof) waitArguments() (string, error) {
 // session defines the workspace over the proof repository and starts a
 // Session of the agent on it with the admin's grant: the grant binds the
 // Session's actor to the person, whom the egress gateway names to muster.
-func (hp *devctlHarnessProof) session() (*apiv1alpha1.Session, error) {
+func (hp *devctlHarnessProof) session() (*apiv1.Session, error) {
 	if err := hp.workspace(); err != nil {
 		return nil, err
 	}
@@ -270,7 +270,7 @@ func (hp *devctlHarnessProof) session() (*apiv1alpha1.Session, error) {
 
 // sandbox runs the coding proof's sandbox check in the Session and judges
 // its credentials.
-func (hp *devctlHarnessProof) sandbox(session *apiv1alpha1.Session) error {
+func (hp *devctlHarnessProof) sandbox(session *apiv1.Session) error {
 	ctx, cancel := context.WithTimeout(context.Background(), hp.timeout)
 	defer cancel()
 	t, err := hp.api.turn(ctx, session, userMessage(codingSandboxPrompt(hp.rt)))
@@ -291,7 +291,7 @@ func (hp *devctlHarnessProof) sandbox(session *apiv1alpha1.Session) error {
 
 // wait runs the wait's turn and judges the agent's one call and devctl's log
 // of it.
-func (hp *devctlHarnessProof) wait(session *apiv1alpha1.Session) error {
+func (hp *devctlHarnessProof) wait(session *apiv1.Session) error {
 	note("turn on Session %s, deadline %s", session.GetId(), devctlTurnTimeout)
 	ctx, cancel := context.WithTimeout(context.Background(), devctlTurnTimeout)
 	defer cancel()

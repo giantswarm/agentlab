@@ -97,13 +97,13 @@ func TestCodexCoderDefinition(t *testing.T) {
 	if model.Spec.Provider != "OpenAI" {
 		t.Errorf("ModelConfig %s: provider %q, want OpenAI (a codex model on a ChatGPT login)", agent.ModelConfig, model.Spec.Provider)
 	}
-	for key, want := range map[string]string{"credentialType": "chatgptOAuth", "apiFormat": "responses"} { // #nosec G101 -- the ModelConfig's field values, no credential
+	for key, want := range map[string]string{"baseUrl": "https://chatgpt.com/backend-api/codex", "apiFormat": "responses"} {
 		if model.Spec.OpenAI[key] != want {
 			t.Errorf("ModelConfig %s: openAI.%s %q, want %q (a codex model on a ChatGPT login)", agent.ModelConfig, key, model.Spec.OpenAI[key], want)
 		}
 	}
-	if model.Spec.APIKeySecretKey != "" || model.Spec.APIKeySecret == "" {
-		t.Errorf("ModelConfig %s: a ChatGPT login names its Secret in apiKeySecret and carries no apiKeySecretKey", agent.ModelConfig)
+	if model.Spec.APIKeySecretKey != "" || model.Spec.APIKeySecret != "" {
+		t.Errorf("ModelConfig %s: a model on a ChatGPT login is keyless, got apiKeySecret %q and apiKeySecretKey %q", agent.ModelConfig, model.Spec.APIKeySecret, model.Spec.APIKeySecretKey)
 	}
 
 	var ws codexCoderWorkspace

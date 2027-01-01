@@ -1,6 +1,7 @@
 package lab
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -187,6 +188,43 @@ func trustBundleFile(cfg *config.Config) string {
 		return trustBundlePath
 	}
 	return caCertPath
+}
+
+// systemRootsFiles are the host's PEM bundles of public roots, in the order
+// Go's crypto/x509 reads them on Linux, the BSDs and macOS.
+var systemRootsFiles = []string{
+	"/etc/ssl/certs/ca-certificates.crt",
+	"/etc/pki/tls/certs/ca-bundle.crt",
+	"/etc/ssl/ca-bundle.pem",
+	"/etc/pki/tls/cacert.pem",
+	"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+	"/etc/ssl/cert.pem",
+}
+
+// egressCABundle is the PEM bundle Substrate's egress gateway trusts for the
+// actors' HTTPS origins: the host's public roots (the first readable of
+// rootsFiles), so public origins keep verifying, then the lab's trust
+// bundle, so the lab's own hosts do.
+func egressCABundle(cfg *config.Config, rootsFiles []string) (string, error) {
+	var roots []byte
+	for _, path := range rootsFiles {
+		raw, err := os.ReadFile(path) // #nosec G304 -- fixed system paths
+		if err == nil && len(raw) > 0 {
+			roots = raw
+			break
+		}
+	}
+	if roots == nil {
+		return "", fmt.Errorf("no public roots on this host for the egress gateway's CA bundle (looked in %s)", strings.Join(rootsFiles, ", "))
+	}
+	lab, err := os.ReadFile(trustBundleFile(cfg)) // #nosec G304 -- lab-owned cert path
+	if err != nil {
+		return "", fmt.Errorf("reading the lab trust bundle (run `agentlab certs` first?): %w", err)
+	}
+	if !bytes.HasSuffix(roots, []byte("\n")) {
+		roots = append(roots, '\n')
+	}
+	return string(roots) + string(lab), nil
 }
 
 // writeIssuerFiles writes what the issuer under the platform domain

@@ -14,7 +14,7 @@ import (
 //
 // An agent's AgentTemplate in the kagent namespace — model, prompt, skills,
 // tool bindings — is the portable half; the Agent named after it pairs the
-// template (spec.templateRef) with the Harness that runs it (spec.harnessRef,
+// template (spec.template.ref) with the Harness that runs it (spec.harnessRef,
 // the platform's Go ADK Harness kagentHarness). The controller compiles the
 // Agent into a golden snapshot per revision; its readiness is the Agent's
 // status: the conditions Accepted, ResolvedRefs, Compatible and Ready, the
@@ -40,6 +40,11 @@ const (
 	agentTemplateAPIVersion = kagentAPIVersion
 	// remoteMCPServerKind is the kind an AgentTemplate's MCP tool binding names.
 	remoteMCPServerKind = "RemoteMCPServer"
+	// agentTemplateKey is an Agent's spec.template; it holds the AgentTemplate
+	// by reference (templateRefKey) or inline (templateInlineKey).
+	agentTemplateKey  = "template"
+	templateRefKey    = "ref"
+	templateInlineKey = "inline"
 )
 
 // agentTemplate is the part of a kagent AgentTemplate the proofs read.
@@ -114,14 +119,15 @@ type agentObject struct {
 		Annotations map[string]string `json:"annotations"`
 	} `json:"metadata"`
 	Spec struct {
-		TemplateRef *struct {
-			Name string `json:"name"`
-		} `json:"templateRef"`
+		Template struct {
+			Ref *struct {
+				Name string `json:"name"`
+			} `json:"ref"`
+			Inline map[string]any `json:"inline"`
+		} `json:"template"`
 		HarnessRef *struct {
 			Name string `json:"name"`
 		} `json:"harnessRef"`
-		Template map[string]any `json:"template"`
-		Harness  map[string]any `json:"harness"`
 	} `json:"spec"`
 	Status agentStatus `json:"status"`
 }
@@ -155,37 +161,37 @@ func (c templateCondition) String() string {
 // templateName is the AgentTemplate the Agent references, "" for a template
 // written inline.
 func (a *agentObject) templateName() string {
-	if a.Spec.TemplateRef == nil {
+	if a.Spec.Template.Ref == nil {
 		return ""
 	}
-	return a.Spec.TemplateRef.Name
+	return a.Spec.Template.Ref.Name
 }
 
 // rendersTemplate reports whether the Agent carries the agent's template:
 // the AgentTemplate of that name by reference (the Generic chart 1.x render),
-// or the template inline in spec.template (the 2.x render, no AgentTemplate).
+// or the template inline in spec.template.inline (the 2.x render, no AgentTemplate).
 func (a *agentObject) rendersTemplate(name string) bool {
-	if a.Spec.TemplateRef != nil {
-		return a.Spec.TemplateRef.Name == name
+	if a.Spec.Template.Ref != nil {
+		return a.Spec.Template.Ref.Name == name
 	}
-	return a.Spec.Template != nil
+	return a.Spec.Template.Inline != nil
 }
 
-// inlineTemplate is the template an Agent carries inline (spec.template),
+// inlineTemplate is the template an Agent carries inline (spec.template.inline),
 // read as an AgentTemplate with the Agent's metadata — the Generic chart 2.x
 // stamps its labels and annotations on the Agent — and false for an Agent
 // that references its template.
 func (a *agentObject) inlineTemplate() (*agentTemplate, bool, error) {
-	if a.Spec.TemplateRef != nil || a.Spec.Template == nil {
+	if a.Spec.Template.Ref != nil || a.Spec.Template.Inline == nil {
 		return nil, false, nil
 	}
 	var t agentTemplate
-	raw, err := json.Marshal(a.Spec.Template)
+	raw, err := json.Marshal(a.Spec.Template.Inline)
 	if err != nil {
 		return nil, false, err
 	}
 	if err := json.Unmarshal(raw, &t.Spec); err != nil {
-		return nil, false, fmt.Errorf("parsing Agent %s's spec.template: %w", a.Metadata.Name, err)
+		return nil, false, fmt.Errorf("parsing Agent %s's spec.template.inline: %w", a.Metadata.Name, err)
 	}
 	t.Metadata.Name = a.Metadata.Name
 	t.Metadata.Generation = a.Metadata.Generation

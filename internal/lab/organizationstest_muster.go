@@ -55,11 +55,10 @@ func tenantServerKey(ns, name string) string {
 	return ns + "/" + name
 }
 
-// musterTenancy is what decides whether muster serves the proof's
-// MCPServers in the organization namespaces and signs in to them: the
-// selectors in its config.yaml (giantswarm/muster#1779) and its OAuth
-// server's redirect URI guard.
-type musterTenancy struct {
+// musterConfig is the part of muster's config.yaml the lab reads: the
+// selectors that decide which MCPServers muster serves (giantswarm/muster#1779),
+// its OAuth server's redirect URI guard and the audience of an Actor's JWT.
+type musterConfig struct {
 	// NamespaceSelector selects the namespaces besides muster's whose
 	// MCPServers muster serves; nil when unset.
 	NamespaceSelector *metav1.LabelSelector `json:"mcpServerNamespaceSelector"`
@@ -69,8 +68,17 @@ type musterTenancy struct {
 	// ServerSelector selects the served MCPServers by their own labels; nil
 	// when unset, which selects every one.
 	ServerSelector *metav1.LabelSelector `json:"mcpServerSelector"`
-	// Aggregator carries muster's OAuth server settings.
+	// Aggregator carries muster's credential provider and OAuth server
+	// settings.
 	Aggregator struct {
+		CredentialProvider struct {
+			// ActorBearer is how muster accepts an Actor's JWT as the bearer
+			// of an MCP request.
+			ActorBearer struct {
+				Enabled  bool   `json:"enabled"`
+				Audience string `json:"audience"`
+			} `json:"actorBearer"`
+		} `json:"credentialProvider"`
 		OAuth struct {
 			Server struct {
 				// AllowPrivateIPRedirectURIs lets a client register a
@@ -90,7 +98,7 @@ type musterTenancy struct {
 // privateHostProblem words why muster refuses an organization's MCPServer at
 // host, a Service of the cluster over plain http, "" when it does not: the
 // host is not in outbound.privateHosts, which muster reads when it starts.
-func (t musterTenancy) privateHostProblem(host string) string {
+func (t musterConfig) privateHostProblem(host string) string {
 	if slices.Contains(t.Outbound.PrivateHosts, host) {
 		return ""
 	}
@@ -104,7 +112,7 @@ func (t musterTenancy) privateHostProblem(host string) string {
 // lab muster's host resolves to the edge's cluster IP, so its redirect URI
 // is on a private address, which muster's OAuth server refuses unless
 // allowPrivateIPRedirectURIs is on.
-func (t musterTenancy) selfSignInProblem() string {
+func (t musterConfig) selfSignInProblem() string {
 	if t.Aggregator.OAuth.Server.AllowPrivateIPRedirectURIs {
 		return ""
 	}
@@ -114,7 +122,7 @@ func (t musterTenancy) selfSignInProblem() string {
 // problem words what keeps muster from serving the proof's MCPServer
 // (labelled serverLabels) in each of namespaces (name to labels), "" when
 // nothing does.
-func (t musterTenancy) problem(namespaces map[string]labels.Set, serverLabels labels.Set) string {
+func (t musterConfig) problem(namespaces map[string]labels.Set, serverLabels labels.Set) string {
 	configured := t.NamespaceSelectors
 	if t.NamespaceSelector != nil {
 		configured = append([]*metav1.LabelSelector{t.NamespaceSelector}, configured...)
@@ -154,24 +162,23 @@ func (t musterTenancy) problem(namespaces map[string]labels.Set, serverLabels la
 	return ""
 }
 
-// readMusterTenancy reads muster's config.yaml.
-func readMusterTenancy() (musterTenancy, error) {
+// readMusterConfig reads muster's config.yaml.
+func readMusterConfig() (musterConfig, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	cm, err := getObject(ctx, gvrConfigMaps, platformNamespace, musterConfigMap)
 	if err != nil {
-		return musterTenancy{}, fmt.Errorf("muster's ConfigMap %s/%s: %w", platformNamespace, musterConfigMap, err)
+		return musterConfig{}, fmt.Errorf("muster's ConfigMap %s/%s: %w", platformNamespace, musterConfigMap, err)
 	}
 	file, _, _ := unstructured.NestedString(cm.Object, "data", musterConfigKey)
-	return parseMusterTenancy(file)
+	return parseMusterConfig(file)
 }
 
-// parseMusterTenancy reads the MCPServer selectors and the OAuth server's
-// redirect URI guard of muster's config.yaml.
-func parseMusterTenancy(file string) (musterTenancy, error) {
-	var t musterTenancy
+// parseMusterConfig decodes muster's config.yaml.
+func parseMusterConfig(file string) (musterConfig, error) {
+	var t musterConfig
 	if err := sigsyaml.Unmarshal([]byte(file), &t); err != nil {
-		return musterTenancy{}, fmt.Errorf("muster's %s: %w", musterConfigKey, err)
+		return musterConfig{}, fmt.Errorf("muster's %s: %w", musterConfigKey, err)
 	}
 	return t, nil
 }
@@ -416,7 +423,7 @@ func (m *organizationsMuster) login(u *config.User) (*musterSession, error) {
 // own organization's, nothing of the other's; with their binding gone a
 // moment, their own goes too (the twin that the listing is RBAC's).
 func (m *organizationsMuster) listing() (string, error) {
-	tenancy, err := readMusterTenancy()
+	tenancy, err := readMusterConfig()
 	if err != nil {
 		return "", err
 	}

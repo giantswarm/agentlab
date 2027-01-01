@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
 )
 
 // Substrate takes at most actorEnvLimit environment variables per container of

@@ -62,9 +62,9 @@ func (f *rateLimitServer) seen() (auth []string, slept []time.Duration) {
 
 // TestAwaitGitHubWindow: one read, always unauthenticated — agentlab holds no
 // GitHub credential, a $GITHUB_TOKEN in its environment included; no wait
-// while the window has budget; one bounded wait until the reset when it is
-// exhausted, then a re-read; an error only when the window is still empty
-// after the wait.
+// while the window has budget; a wait bounded by the reset when it is
+// exhausted, re-reading it every gitHubWindowRecheck and ending once it has
+// room; an error only when the window is still short at the bound.
 func TestAwaitGitHubWindow(t *testing.T) {
 	reset := time.Unix(time.Now().Add(30*time.Minute).Unix(), 0)
 	f := newRateLimitServer(t, reset)
@@ -84,17 +84,43 @@ func TestAwaitGitHubWindow(t *testing.T) {
 		}
 	})
 
-	t.Run("exhausted waits once until the reset", func(t *testing.T) {
+	t.Run("exhausted ends the wait at the first re-read with room", func(t *testing.T) {
 		f.set(0)
 		if err := awaitGitHubWindow("the proof", 1, false); err != nil {
 			t.Fatal(err)
 		}
 		auth, slept := f.seen()
-		if len(slept) != 1 || slept[0] != 30*time.Minute+5*time.Second {
-			t.Errorf("slept %v, want one wait of 30m5s (until the reset plus a margin)", slept)
+		if len(slept) != 1 || slept[0] != gitHubWindowRecheck {
+			t.Errorf("slept %v, want one pause of %s: the window had room at the first re-read", slept, gitHubWindowRecheck)
 		}
 		if len(auth) != 2 {
-			t.Errorf("%d reads, want the read and the re-read after the wait", len(auth))
+			t.Errorf("%d reads, want the read and one re-read", len(auth))
+		}
+	})
+
+	t.Run("a window that refills only at the reset is waited for until then", func(t *testing.T) {
+		prev := gitHubSleep
+		var total time.Duration
+		gitHubSleep = func(d time.Duration) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.slept = append(f.slept, d)
+			total += d
+			if total >= 30*time.Minute {
+				f.remaining = 60
+			}
+		}
+		t.Cleanup(func() { gitHubSleep = prev })
+		f.set(0)
+		if err := awaitGitHubWindow("the proof", 1, false); err != nil {
+			t.Fatal(err)
+		}
+		auth, slept := f.seen()
+		if got := waitedFor(slept); got != 30*time.Minute {
+			t.Errorf("waited %s in %d pauses, want 30m: the first re-read after the reset ends it", got, len(slept))
+		}
+		if len(auth) != len(slept)+1 {
+			t.Errorf("%d reads for %d pauses, want one re-read after each", len(auth), len(slept))
 		}
 	})
 
@@ -133,25 +159,30 @@ func TestAwaitGitHubWindow(t *testing.T) {
 	})
 
 	t.Run("a reset beyond an hour is capped", func(t *testing.T) {
-		prev := gitHubNow
+		prevNow, prevSleep := gitHubNow, gitHubSleep
 		gitHubNow = func() time.Time { return reset.Add(-3 * time.Hour) }
-		t.Cleanup(func() { gitHubNow = prev })
-		f.set(0)
-		if err := awaitGitHubWindow("the proof", 1, false); err != nil {
-			t.Fatal(err)
+		gitHubSleep = func(d time.Duration) { // no refill
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.slept = append(f.slept, d)
 		}
-		if _, slept := f.seen(); len(slept) != 1 || slept[0] != gitHubWindowMaxWait {
-			t.Errorf("slept %v, want the %s cap", slept, gitHubWindowMaxWait)
+		t.Cleanup(func() { gitHubNow, gitHubSleep = prevNow, prevSleep })
+		f.set(0)
+		if err := awaitGitHubWindow("the proof", 1, false); err == nil {
+			t.Error("a window still empty at the cap passed")
+		}
+		if _, slept := f.seen(); waitedFor(slept) != gitHubWindowMaxWait {
+			t.Errorf("waited %s, want the %s cap", waitedFor(slept), gitHubWindowMaxWait)
 		}
 	})
 
-	t.Run("short of the need waits once", func(t *testing.T) {
+	t.Run("short of the need waits", func(t *testing.T) {
 		f.set(9)
 		if err := awaitGitHubWindow("the proof", backstageTestGitHubRequests, false); err != nil {
 			t.Fatal(err)
 		}
 		if _, slept := f.seen(); len(slept) != 1 {
-			t.Errorf("slept %v with 9 of the %d requests the proof needs, want one wait", slept, backstageTestGitHubRequests)
+			t.Errorf("slept %v with 9 of the %d requests the proof needs, want one pause", slept, backstageTestGitHubRequests)
 		}
 	})
 
@@ -190,4 +221,13 @@ func TestGitHubWindowPrint(t *testing.T) {
 	if strings.Contains(got, "$"+GitHubTokenEnv) {
 		t.Errorf("%q names $%s, which agentlab never reads", got, GitHubTokenEnv)
 	}
+}
+
+// waitedFor is the total of the pauses a wait took.
+func waitedFor(ds []time.Duration) time.Duration {
+	var total time.Duration
+	for _, d := range ds {
+		total += d
+	}
+	return total
 }

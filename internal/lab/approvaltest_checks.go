@@ -15,7 +15,7 @@ func (p *approvalProof) proveSingleUse(sessionID, prompt, usedLink, marker strin
 	if err != nil {
 		return err
 	}
-	if paused.Status.State != taskStateInputRequired || paused.Status.Message == nil {
+	if paused.Status.State != taskStateAuthRequired || paused.Status.Message == nil {
 		return fmt.Errorf("repeating the approved call did not ask for a fresh approval")
 	}
 	request, _ := paused.Status.Message.Metadata[hitlExtensionURI].(map[string]any)

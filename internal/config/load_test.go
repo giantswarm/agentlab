@@ -425,3 +425,20 @@ func TestRebasePathsLeavesANewerFile(t *testing.T) {
 		}
 	}
 }
+
+// An agentlab.yaml with the 1.x extraModels credentialType is refused with the
+// kagent 2.0 replacement, not a generic unknown-field error.
+func TestLoadRefusesExtraModelCredentialType(t *testing.T) {
+	t.Chdir(t.TempDir())
+	raw := "clusterName: lab\nplatform:\n  chartVersion: " + loadTestChart + "\n  extraModels:\n    - name: codex\n      provider: OpenAI\n      model: gpt-5.6-luna\n      credentialType: chatgptOAuth\n"
+	if err := os.WriteFile(File, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "credentialType is gone on kagent 2.0") || !strings.Contains(err.Error(), ChatGPTCodexBaseURL) {
+		t.Fatalf("want a refusal naming credentialType and baseUrl, got %v", err)
+	}
+	if strings.Contains(err.Error(), "does not know") {
+		t.Errorf("generic unknown-field error: %v", err)
+	}
+}

@@ -2,9 +2,9 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             (unknown)
-// source: kagent/api/v1alpha1/agents.proto
+// source: kagent/api/v1/agents.proto
 
-package apiv1alpha1
+package apiv1
 
 import (
 	context "context"
@@ -20,11 +20,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AgentService_ListAgents_FullMethodName  = "/kagent.api.v1alpha1.AgentService/ListAgents"
-	AgentService_GetAgent_FullMethodName    = "/kagent.api.v1alpha1.AgentService/GetAgent"
-	AgentService_CreateAgent_FullMethodName = "/kagent.api.v1alpha1.AgentService/CreateAgent"
-	AgentService_UpdateAgent_FullMethodName = "/kagent.api.v1alpha1.AgentService/UpdateAgent"
-	AgentService_DeleteAgent_FullMethodName = "/kagent.api.v1alpha1.AgentService/DeleteAgent"
+	AgentService_ListAgents_FullMethodName  = "/kagent.api.v1.AgentService/ListAgents"
+	AgentService_GetAgent_FullMethodName    = "/kagent.api.v1.AgentService/GetAgent"
+	AgentService_CreateAgent_FullMethodName = "/kagent.api.v1.AgentService/CreateAgent"
+	AgentService_UpdateAgent_FullMethodName = "/kagent.api.v1.AgentService/UpdateAgent"
+	AgentService_DeleteAgent_FullMethodName = "/kagent.api.v1.AgentService/DeleteAgent"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -249,7 +249,7 @@ func _AgentService_DeleteAgent_Handler(srv interface{}, ctx context.Context, dec
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var AgentService_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "kagent.api.v1alpha1.AgentService",
+	ServiceName: "kagent.api.v1.AgentService",
 	HandlerType: (*AgentServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
@@ -274,5 +274,5 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
-	Metadata: "kagent/api/v1alpha1/agents.proto",
+	Metadata: "kagent/api/v1/agents.proto",
 }

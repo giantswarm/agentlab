@@ -23,7 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
 )
 
 // The Substrate tunnel-close proof: a gRPC call through atenet-router to an
@@ -358,18 +358,13 @@ func (r *substrateTunnelRun) startActor(ctx context.Context, api *ateAPI) error 
 }
 
 // substrateTunnelTemplateFrom is the proof's template: on the runtime's worker
-// pool, in the chart's gVisor sandbox, with its snapshot storage, one
-// container running substrateTunnelActorScript.
+// pool, one container running substrateTunnelActorScript.
 func substrateTunnelTemplateFrom(rt workspacesActorRuntime) *ateapi.ActorTemplate {
 	return &ateapi.ActorTemplate{
 		Metadata:       &ateapi.ResourceMetadata{Atespace: kagentNamespace, Name: substrateTunnelTemplate},
-		WorkerSelector: &ateapi.Selector{MatchLabels: map[string]string{workspacesKagentWorkerPoolLabel: rt.workerPool}},
-		SandboxConfig:  &ateapi.SandboxConfig{SandboxClass: ateapi.SandboxClass_SANDBOX_CLASS_GVISOR, ConfigName: workspacesSandboxConfig},
-		SnapshotConfig: &ateapi.SnapshotConfig{
-			StorageLocation: rt.snapshotLocation,
-			OnPause:         ateapi.SnapshotContentScope_SNAPSHOT_CONTENT_SCOPE_FULL,
-			OnCommit:        ateapi.SnapshotContentScope_SNAPSHOT_CONTENT_SCOPE_FULL,
-		},
+		WorkerSelector: rt.workerSelector(),
+		SnapshotConfig: actorSnapshotConfig(),
+		Resources:      actorResources(),
 		Containers: []*ateapi.Container{{
 			Name:    "http1",
 			Image:   workspacesActorImage,
@@ -406,9 +401,7 @@ func waitSubstrateTunnelGolden(ctx context.Context, api *ateAPI, timeout time.Du
 func removeSubstrateTunnelActor(ctx context.Context, api *ateAPI, timeout time.Duration) {
 	ref := &ateapi.ObjectRef{Atespace: kagentNamespace, Name: substrateTunnelActor}
 	if _, err := api.GetActor(ctx, &ateapi.GetActorRequest{Actor: ref}); status.Code(err) != codes.NotFound {
-		_, _ = api.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref})
-		_ = waitWorkspacesActorState(ctx, api, substrateTunnelActor, ateapi.ActorState_ACTOR_STATE_SUSPENDED, timeout)
-		_, _ = api.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref, AnyState: true})
+		_, _ = api.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref})
 		_ = waitWorkspacesActorGone(ctx, api, substrateTunnelActor, timeout)
 	}
 	_, _ = api.DeleteActorTemplate(ctx, &ateapi.DeleteActorTemplateRequest{ActorTemplate: &ateapi.ObjectRef{Atespace: kagentNamespace, Name: substrateTunnelTemplate}})

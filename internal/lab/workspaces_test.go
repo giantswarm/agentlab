@@ -95,7 +95,7 @@ func TestPlatformValuesWorkspaces(t *testing.T) {
 }
 
 // The sessions' cleanup window reaches the workspace-manager as
-// sessions.cleanupAfter only when the lab sets one.
+// sessions.unknownTtl only when the lab sets one.
 func TestPlatformValuesSessionsCleanupAfter(t *testing.T) {
 	stubWorkspacesProbe(t, true)
 	cleanupAfter := func(t *testing.T, cfg *config.Config) any {
@@ -110,16 +110,16 @@ func TestPlatformValuesSessionsCleanupAfter(t *testing.T) {
 		}
 		wm, _ := values["workspace-manager"].(map[string]any)
 		sessions, _ := wm["sessions"].(map[string]any)
-		return sessions["cleanupAfter"]
+		return sessions["unknownTtl"]
 	}
 	cfg := config.Default()
 	cfg.Platform.Workspaces.Enabled = true
 	if got := cleanupAfter(t, cfg); got != nil {
-		t.Errorf("sessions.cleanupAfter = %v without the key, want the chart's", got)
+		t.Errorf("sessions.unknownTtl = %v without the key, want the chart's", got)
 	}
 	cfg.Platform.Workspaces.SessionsCleanupAfter = "7m"
 	if got := cleanupAfter(t, cfg); got != "7m" {
-		t.Errorf("sessions.cleanupAfter = %v, want 7m", got)
+		t.Errorf("sessions.unknownTtl = %v, want 7m", got)
 	}
 }
 

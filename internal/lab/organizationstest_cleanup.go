@@ -27,8 +27,8 @@ import (
 
 	"github.com/giantswarm/agentlab/internal/config"
 
-	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	ateapi "github.com/giantswarm/agentlab/internal/kagent/gen/api/ateapi/v1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 const (
@@ -129,18 +129,12 @@ func (p *organizationsProof) cleanupOrphanedOrganization() (detail string, resul
 		return "", err
 	}
 	defer api.Close()
-	session, err := p.apis[0].createSessionOf(ctx, &apiv1alpha1.ResourceReference{Namespace: p.namespaces[0], Name: organizationsTestAgent}, "organization-cleanup-"+string(organization.GetUID()))
+	session, err := p.apis[0].createSessionOf(ctx, &apiv1.ResourceReference{Namespace: p.namespaces[0], Name: organizationsTestAgent}, "organization-cleanup-"+string(organization.GetUID()))
 	if err != nil {
 		return "", err
 	}
 	p.sessions[0] = append(p.sessions[0], session.GetId())
-	if session.GetState() == apiv1alpha1.RuntimeState_RUNTIME_STATE_SUSPENDED {
-		session, err = p.apis[0].resumeSession(ctx, session.GetId())
-		if err != nil {
-			return "", err
-		}
-	}
-	if session.GetState() != apiv1alpha1.RuntimeState_RUNTIME_STATE_READY {
+	if session.GetState() != apiv1.RuntimeState_RUNTIME_STATE_READY {
 		return "", fmt.Errorf("member session %s is %s, want READY", session.GetId(), sessionState(session))
 	}
 	actors, err := organizationActors(ctx, api, p.namespaces[0])
@@ -245,11 +239,9 @@ func (p *organizationsProof) cleanupOrphanedOrganization() (detail string, resul
 // a loaded laptop. A variable so the tests wait in milliseconds.
 var endStateReadTimeout = 3 * time.Minute
 
-// The SessionService methods the cleanup proof's end-state reads call.
-const (
-	getSessionMethod    = "GetSession"
-	resumeSessionMethod = "ResumeSession"
-)
+// getSessionMethod is the SessionService method the cleanup proof's
+// end-state read calls.
+const getSessionMethod = "GetSession"
 
 // transportError is a gRPC answer that says nothing of the end state: the
 // connection to the server failed (Unavailable), as on its restart.
@@ -265,40 +257,22 @@ func endStateRead(ctx context.Context, method, id string, timeout time.Duration,
 }
 
 // requireSessionErased proves the session id erased with its organization:
-// GetSession answers NotFound or PermissionDenied, or the session DELETED,
-// and ResumeSession answers NotFound, FailedPrecondition or PermissionDenied
-// (not "not yet settled" after a retry). A transport error of either read is
-// tried again (endStateRead); any other answer, and a transport error past
-// the bound, fails the proof.
+// GetSession answers NotFound or PermissionDenied, or the session DELETED.
+// A transport error is tried again (endStateRead); any other answer, and a
+// transport error past the bound, fails the proof. That its actor is gone
+// the caller proves through ate-api.
 func requireSessionErased(ctx context.Context, api *kagentAPI, id string) error {
-	var session *apiv1alpha1.Session
+	var session *apiv1.Session
 	readErr := endStateRead(ctx, getSessionMethod, id, endStateReadTimeout, func() error {
-		response, err := api.sessions.GetSession(api.callCtx(ctx), &apiv1alpha1.GetSessionRequest{SessionId: id})
+		response, err := api.sessions.GetSession(api.callCtx(ctx), &apiv1.GetSessionRequest{SessionId: id})
 		session = response.GetSession()
 		return err
 	})
 	switch code := status.Code(readErr); {
-	case readErr == nil && session.GetState() != apiv1alpha1.RuntimeState_RUNTIME_STATE_DELETED:
+	case readErr == nil && session.GetState() != apiv1.RuntimeState_RUNTIME_STATE_DELETED:
 		return fmt.Errorf("deleted organization retains session %s in state %s", id, sessionState(session))
 	case readErr != nil && code != codes.NotFound && code != codes.PermissionDenied:
 		return readErr
-	}
-	attempts := 0
-	resumeErr := endStateRead(ctx, resumeSessionMethod, id, endStateReadTimeout, func() error {
-		attempts++
-		_, err := api.sessions.ResumeSession(api.callCtx(ctx), &apiv1alpha1.ResumeSessionRequest{SessionId: id})
-		return err
-	})
-	switch code := status.Code(resumeErr); {
-	case resumeErr == nil:
-		return fmt.Errorf("deleted session %s remains runnable: ResumeSession succeeded", id)
-	case attempts > 1 && notYetSettled(resumeErr):
-		// The Unavailable before may have been the controller's own answer
-		// to a resume it began: a session whose runtime work then runs is
-		// not erased.
-		return fmt.Errorf("deleted session %s is not proven unrunnable: a resume tried again found its runtime work running: %w", id, resumeErr)
-	case code != codes.NotFound && code != codes.FailedPrecondition && code != codes.PermissionDenied:
-		return fmt.Errorf("deleted session %s is not proven unrunnable: %w", id, resumeErr)
 	}
 	return nil
 }
@@ -306,8 +280,8 @@ func requireSessionErased(ctx context.Context, api *kagentAPI, id string) error 
 func organizationActors(ctx context.Context, api *ateAPI, namespace string) ([]*ateapi.Actor, error) {
 	var actors []*ateapi.Actor
 	pageToken := ""
-	for range substrateMaxPages {
-		response, err := api.ListActors(ctx, &ateapi.ListActorsRequest{Atespace: namespace, PageToken: pageToken})
+	for range maxListPages {
+		response, err := api.ListActors(ctx, &ateapi.ListActorsRequest{Atespace: namespace, Options: &ateapi.ListOptions{PageToken: pageToken}})
 		if err != nil {
 			return nil, err
 		}
@@ -317,7 +291,7 @@ func organizationActors(ctx context.Context, api *ateAPI, namespace string) ([]*
 			return actors, nil
 		}
 	}
-	return nil, fmt.Errorf("actors of %s still paging after %d pages", namespace, substrateMaxPages)
+	return nil, fmt.Errorf("actors of %s still paging after %d pages", namespace, maxListPages)
 }
 
 func requireSnapshotCount(ctx context.Context, client *s3.Client, bucket, prefix string, expected int) error {
@@ -426,7 +400,7 @@ func (p *organizationsProof) deleteRefusedWhileMissingFromGit(ctx context.Contex
 	if err != nil {
 		return "", fmt.Errorf("session %s after the refused delete: %w", sessionID, err)
 	}
-	if session.GetState() == apiv1alpha1.RuntimeState_RUNTIME_STATE_DELETED {
+	if session.GetState() == apiv1.RuntimeState_RUNTIME_STATE_DELETED {
 		return "", fmt.Errorf("session %s is DELETED after the refused delete", sessionID)
 	}
 	return fmt.Sprintf("%s refused by the ValidatingAdmissionPolicy %s; organization %s, namespace %s and session %s (%s) still there", what, organizationDeleteIntentPolicy, organization.GetName(), p.namespaces[0], sessionID, sessionState(session)), nil

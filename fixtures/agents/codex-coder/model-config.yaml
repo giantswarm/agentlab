@@ -1,8 +1,7 @@
 # The codex coder's model beside the codex Harness (platform.coding with codex
-# among platform.coding.harnesses): a ModelConfig on a ChatGPT subscription
-# login (docs/chatgpt-login.md in giantswarm/agent-platform), declared next to
-# the agents. The login Secret kagent-chatgpt-login is the installation's own,
-# never in this file.
+# among platform.coding.harnesses): a keyless OpenAI ModelConfig on the ChatGPT
+# Codex backend, which serves a person's own ChatGPT login, declared next to
+# the agents.
 apiVersion: api.kagent.dev/v1alpha3
 kind: ModelConfig
 metadata:
@@ -13,7 +12,6 @@ metadata:
 spec:
   provider: OpenAI
   model: gpt-5.6-luna
-  apiKeySecret: kagent-chatgpt-login
   openAI:
-    credentialType: chatgptOAuth
+    baseUrl: https://chatgpt.com/backend-api/codex
     apiFormat: responses

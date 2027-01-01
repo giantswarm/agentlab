@@ -23,7 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	sigsyaml "sigs.k8s.io/yaml"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -601,7 +601,7 @@ type organizationsPublic struct {
 	// closers stop the fixture's container and Service.
 	closers []func()
 	// session is alice's Session on agentlab-b's public agent, for the turn.
-	session *apiv1alpha1.Session
+	session *apiv1.Session
 	// commit is where the mode-commit checks write, nil until the first of
 	// them ran.
 	commit *publicCommit
@@ -651,7 +651,7 @@ func (p *organizationsProof) runPublic() error {
 // them during a run.
 func (pub *organizationsPublic) musterServesFixture() error {
 	_, _, _, nsB, _, publicB := pub.names()
-	tenancy, err := readMusterTenancy()
+	tenancy, err := readMusterConfig()
 	if err != nil {
 		return err
 	}
@@ -1173,7 +1173,7 @@ func (pub *organizationsPublic) startsSession() (string, error) {
 	if session, err = p.apis[0].awaitSessionReady(ctx, session); err != nil {
 		return "", err
 	}
-	if got := session.GetAgent(); got.GetNamespace() != publicB || got.GetName() != organizationsPublicAgent {
+	if got := session.GetAgent().GetRef(); got.GetNamespace() != publicB || got.GetName() != organizationsPublicAgent {
 		return "", fmt.Errorf("the Session %s runs %s/%s, want %s/%s", session.GetId(), got.GetNamespace(), got.GetName(), publicB, organizationsPublicAgent)
 	}
 	if session.GetCreator() != alice.Email {
@@ -1376,9 +1376,12 @@ func (pub *organizationsPublic) agentCallsPublicServer() (string, error) {
 	// proof's own delete_session as alice stays out of the turn's window.
 	sessions := &sessionSet{api: p.apis[0], manager: ms}
 	defer sessions.removeAll()
-	session, err := startSessionOf(ctx, ms, p.apis[0], sessions, a, &apiv1alpha1.ResourceReference{Namespace: nsA, Name: organizationsPublicToolsAgent}, uuid.NewString())
+	session, err := startSessionOf(ctx, ms, p.apis[0], sessions, a, &apiv1.ResourceReference{Namespace: nsA, Name: organizationsPublicToolsAgent}, uuid.NewString())
 	if err != nil {
 		return "", fmt.Errorf("%s's Session on %s/%s: %w", alice.Email, nsA, organizationsPublicToolsAgent, err)
+	}
+	if err := p.authorizationPrecheck(ctx, session.GetAgent().GetRef(), session.GetId()); err != nil {
+		return "", err
 	}
 	before, err := pub.fixtureCalls()
 	if err != nil {
@@ -1531,7 +1534,7 @@ func waitMusterWindow(email, subject string, since, until time.Time) (accepted, 
 	case calls == 0:
 		return accepted, 0, fmt.Errorf("muster's log from %s carries no tools/call request under %s's subject %.8s…", window, email, subject)
 	case accepted == 0:
-		return 0, calls, fmt.Errorf("muster's log from %s carries no %s record for %s and no %s record for subject %.8s…: the calls rode neither the person's id_token nor an actor bound to them", window, musterTokenAccepted, email, musterActorBearerAccepted, subject)
+		return 0, calls, fmt.Errorf("muster's log from %s carries no %s record for %s and no %s record for subject %.8s…: the calls rode neither the person's id_token nor an actor bound to them", window, musterTokenAcceptedLog, email, musterActorBearerAccepted, subject)
 	}
 	return accepted, calls, nil
 }
@@ -1941,7 +1944,7 @@ func (pub *organizationsPublic) slackStart() (string, error) {
 		return "", err
 	}
 	p.sessions[0] = append(p.sessions[0], session.GetId())
-	if got := session.GetAgent(); got.GetNamespace() != publicB || got.GetName() != organizationsPublicAgent || session.GetCreator() != alice.Email {
+	if got := session.GetAgent().GetRef(); got.GetNamespace() != publicB || got.GetName() != organizationsPublicAgent || session.GetCreator() != alice.Email {
 		return "", fmt.Errorf("the thread is bound to Session %s of %s/%s created by %q, want %s created by %s", session.GetId(), got.GetNamespace(), got.GetName(), session.GetCreator(), ref, alice.Email)
 	}
 	first, _, _ := strings.Cut(text, "\n")

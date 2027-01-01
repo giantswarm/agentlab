@@ -597,7 +597,7 @@ func TestPortalCreateAgentReport(t *testing.T) {
 		t.Errorf("written = %+v", written)
 	}
 
-	refusal, _ := json.Marshal(map[string]any{"error": map[string]any{"message": "invalid_request: toolset is required"}, "response": map[string]any{"statusCode": 500}})
+	refusal, _ := json.Marshal(map[string]any{"error": map[string]any{fieldMessage: "invalid_request: toolset is required"}, "response": map[string]any{"statusCode": 500}})
 	if _, err := portalCreateAgentReport(http.StatusInternalServerError, refusal); err == nil || !strings.Contains(err.Error(), "answered 500: invalid_request: toolset is required") {
 		t.Errorf("refusal error = %v", err)
 	}

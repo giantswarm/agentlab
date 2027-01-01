@@ -309,10 +309,11 @@ metadata: {name: %[8]s, namespace: %[9]s, labels: {%[3]s: %[4]s}}
 spec:
   harnessRef: {name: %[11]s}
   template:
-    description: The A2A entry proof's relay agent.
-    modelConfig: {name: %[12]s}
-    systemPrompt: Use call_tool to call the requested tool exactly once, then return its text without adding anything.
-    tools: [{mcp: {server: {kind: RemoteMCPServer, name: %[8]s}}}]
+    inline:
+      description: The A2A entry proof's relay agent.
+      modelConfig: {name: %[12]s}
+      systemPrompt: Use call_tool to call the requested tool exactly once, then return its text without adding anything.
+      tools: [{mcp: {server: {kind: RemoteMCPServer, name: %[8]s}}}]
 `, a2aEntryRelayServer, platformNamespace, a2aEntryLabel, a2aEntryTestLabelValue, a2aEntryMCPService, a2aEntryMCPPath,
 		kagentAPIVersion, a2aEntryRelayAgent, p.nsOf(defaultOrganization), musterInClusterURL, kagentHarness, organizationModel)
 }
@@ -324,9 +325,10 @@ metadata: {name: %s, namespace: %s, labels: {%s: %s}}
 spec:
   harnessRef: {name: %s}
   template:
-    description: The A2A entry proof's agent of %s.
-    modelConfig: {name: %s}
-    systemPrompt: Answer every message with exactly the word pong and nothing else.
+    inline:
+      description: The A2A entry proof's agent of %s.
+      modelConfig: {name: %s}
+      systemPrompt: Answer every message with exactly the word pong and nothing else.
 `, kagentAPIVersion, a2aEntryPongAgent, ns, a2aEntryLabel, a2aEntryTestLabelValue, kagentHarness, org, organizationModel)
 }
 

@@ -97,12 +97,16 @@ func AgentsGitOpsTest(cfg *config.Config, email string) error {
 	if err := applyGitOpsRelease(agentsGitOpsAgent, composed.Manifests.HelmRelease); err != nil {
 		return err
 	}
-	if err := expectManaged(platform, gitOpsManaged); err != nil {
-		return err
-	}
-
 	live, err := readHelmReleaseObject(agentsGitOpsAgent)
 	if err != nil {
+		return err
+	}
+	removeKustomization, err := applyGitOpsFixture(live)
+	if err != nil {
+		return err
+	}
+	defer removeKustomization()
+	if err := expectManaged(platform, gitOpsManaged); err != nil {
 		return err
 	}
 	edit := map[string]any{nameKey: agentsGitOpsAgent, validateModeUpdate: true, descriptionKey: agentsGitOpsDescription}
@@ -150,8 +154,8 @@ func AgentsGitOpsTest(cfg *config.Config, email string) error {
 
 // applyGitOpsRelease applies the composed HelmRelease of agent name and
 // stamps the Flux provenance on it: what a Kustomization leaves on every
-// object it applies, and what makes agent-manager report the agent managed:
-// gitops.
+// object it applies. agent-manager reports the agent managed: gitops once the
+// Kustomization lists it in its inventory (applyGitOpsFixture).
 func applyGitOpsRelease(name, helmRelease string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()

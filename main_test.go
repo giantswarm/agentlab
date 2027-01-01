@@ -394,3 +394,31 @@ func TestUndrivenLabIsLeftAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckTurnTarget(t *testing.T) {
+	for name, tc := range map[string]struct {
+		list                                  bool
+		namespace, template, harness, session string
+		prompts                               int
+		wantErr                               bool
+	}{
+		"roster":                        {list: true},
+		"new session":                   {template: "a", prompts: 1},
+		"new session in a namespace":    {template: "a", namespace: "ns", prompts: 1},
+		"kept session":                  {session: "s", prompts: 1},
+		"kept session without a prompt": {session: "s", wantErr: true},
+		"kept session with a template":  {session: "s", template: "a", prompts: 1, wantErr: true},
+		"kept session with a harness":   {session: "s", harness: "h", prompts: 1, wantErr: true},
+		"kept session with a namespace": {session: "s", namespace: "ns", prompts: 1, wantErr: true},
+		"roster with a session":         {list: true, session: "s", wantErr: true},
+		"new session without a prompt":  {template: "a", wantErr: true},
+		"no target":                     {prompts: 1, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := checkTurnTarget(tc.list, tc.namespace, tc.template, tc.harness, tc.session, tc.prompts)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("checkTurnTarget() error = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}

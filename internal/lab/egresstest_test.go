@@ -3,6 +3,7 @@ package lab
 import (
 	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -77,7 +78,7 @@ var egressVerdicts = []struct {
 	names   string
 }{
 	{"declared", egressGatewayRecord.declared, DefaultEgressOrigin},
-	{"undeclared", egressGatewayRecord.undeclared, egressTestUndeclaredURL},
+	{"undeclared", func(rec egressGatewayRecord, t egressProbeTarget) (string, error) { return rec.undeclared(t, "") }, egressTestUndeclaredURL},
 	{"muster answer", egressGatewayRecord.muster, testEgressTarget.muster},
 	{"raw tcp", egressGatewayRecord.rawTCP, "140.82.121.4:22"},
 }
@@ -142,11 +143,34 @@ func TestEgressJudgeIgnoresALyingReply(t *testing.T) {
 	}
 }
 
+// TestEgressUndeclaredUnresolved: a name the actor's DNS denies leaves no
+// record, so the probe's line must say so beside a record of the actor's other
+// requests; a forwarded request fails whatever the line says.
+func TestEgressUndeclaredUnresolved(t *testing.T) {
+	const unresolved = "rc1 status= wget: bad address 'proxy.golang.org"
+	rec := readEgressGatewayRecord(gatedEgressLog, egressTestActor)
+	rec.requests = slices.DeleteFunc(rec.requests, func(r egressGatewayRequest) bool { return r.host == "proxy.golang.org" })
+	if v, err := rec.undeclared(testEgressTarget, unresolved); err != nil || !strings.Contains(v, "not resolved") {
+		t.Errorf("an unresolved name = %q, %v", v, err)
+	}
+	for _, line := range []string{"", "rc0 status=200"} {
+		if v, err := rec.undeclared(testEgressTarget, line); err == nil {
+			t.Errorf("no record and the probe line %q passed: %s", line, v)
+		}
+	}
+	if v, err := readEgressGatewayRecord("", egressTestActor).undeclared(testEgressTarget, unresolved); err == nil {
+		t.Errorf("no record of the actor passed: %s", v)
+	}
+	if v, err := readEgressGatewayRecord(openEgressLog, egressTestActor).undeclared(testEgressTarget, unresolved); err == nil {
+		t.Errorf("a forwarded request passed: %s", v)
+	}
+}
+
 // TestEgressUndeclaredOtherReason: a refusal for another reason than the
 // policy's fails the undeclared stage.
 func TestEgressUndeclaredOtherReason(t *testing.T) {
 	rec := readEgressGatewayRecord(strings.Replace(gatedEgressLog, "actor egress policy denied TLS destination", "actor identity check failed", 1), egressTestActor)
-	if _, err := rec.undeclared(testEgressTarget); err == nil || !strings.Contains(err.Error(), "another reason") {
+	if _, err := rec.undeclared(testEgressTarget, ""); err == nil || !strings.Contains(err.Error(), "another reason") {
 		t.Errorf("another reason: %v", err)
 	}
 }

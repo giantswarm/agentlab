@@ -2,6 +2,7 @@ package lab
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,16 +89,16 @@ func TestJudgeSetupFetches(t *testing.T) {
 	}
 }
 
-func TestJudgeFreshAndMirrorsKept(t *testing.T) {
+func TestJudgeResumedAndMirrorsKept(t *testing.T) {
 	want := map[string]string{proofPushed: "h"}
-	fresh := sessionsTurnValues{pwd: workspacesTestMountPath, heads: map[string]string{proofPushed: "h"}}
-	if err := judgeFresh(fresh, "tok", want); err != nil {
+	kept := sessionsTurnValues{pwd: workspacesTestMountPath, heads: map[string]string{proofPushed: "h"}, own: []string{sessionsOwnFilePrefix + "tok"}}
+	if err := judgeResumed(kept, "tok", want); err != nil {
 		t.Fatal(err)
 	}
-	stale := fresh
-	stale.own = []string{sessionsOwnFilePrefix + "tok"}
-	if err := judgeFresh(stale, "tok", want); err == nil || !strings.Contains(err.Error(), "not fresh") {
-		t.Fatalf("a directory kept: %v", err)
+	fresh := kept
+	fresh.own = nil
+	if err := judgeResumed(fresh, "tok", want); err == nil || !strings.Contains(err.Error(), "not the one it had") {
+		t.Fatalf("a directory set up again: %v", err)
 	}
 	before := map[string]map[string]string{proofPushed: {probeHeadKey: "a"}}
 	if err := judgeMirrorsKept(before, before); err != nil {
@@ -105,6 +106,16 @@ func TestJudgeFreshAndMirrorsKept(t *testing.T) {
 	}
 	if err := judgeMirrorsKept(before, map[string]map[string]string{proofPushed: {probeHeadKey: "b"}}); err == nil {
 		t.Fatal("a moved mirror judged kept")
+	}
+}
+
+func TestDirectoriesOf(t *testing.T) {
+	dirs := map[string]sessionDirectory{"a": {}, "c": {}}
+	if got := directoriesOf(dirs, []string{"a", "b", "c"}); !slices.Equal(got, []string{"a", "c"}) {
+		t.Fatalf("directoriesOf = %v", got)
+	}
+	if got := directoriesOf(dirs, []string{"b"}); len(got) != 0 {
+		t.Fatalf("directoriesOf a gone directory = %v", got)
 	}
 }
 

@@ -106,16 +106,16 @@ spec:
 
 // TestAgentTemplateOnBothLines reads an agent's template the way each chart
 // line renders it: an Agent referencing its AgentTemplate (1.x) carries no
-// inline one, an Agent with spec.template (2.x) is its own template, the
+// inline one, an Agent with spec.template.inline (2.x) is its own template, the
 // Agent's labels and annotations included.
 func TestAgentTemplateOnBothLines(t *testing.T) {
 	var byRef, inline agentObject
 	for raw, into := range map[string]*agentObject{
-		`{"metadata": {"name": "a"}, "spec": {"templateRef": {"name": "a"}, "harnessRef": {"name": "kagent"}}}`: &byRef,
+		`{"metadata": {"name": "a"}, "spec": {"template": {"ref": {"name": "a"}}, "harnessRef": {"name": "kagent"}}}`: &byRef,
 		`{"metadata": {"name": "a", "generation": 3, "labels": {"helm.toolkit.fluxcd.io/name": "a"}, "annotations": {"ui.giantswarm.io/display-name": "A"}},
-		  "spec": {"harnessRef": {"name": "kagent"}, "template": {"systemPrompt": "hi", "modelConfig": {"name": "m"},
+		  "spec": {"harnessRef": {"name": "kagent"}, "template": {"inline": {"systemPrompt": "hi", "modelConfig": {"name": "m"},
 		    "skills": [{"name": "s", "source": {"git": {"url": "u", "commit": "c"}, "path": "p"}}],
-		    "tools": [{"mcp": {"server": {"kind": "RemoteMCPServer", "name": "a"}, "requireApproval": true}}]}}}`: &inline,
+		    "tools": [{"mcp": {"server": {"kind": "RemoteMCPServer", "name": "a"}, "requireApproval": true}}]}}}}`: &inline,
 	} {
 		if err := json.Unmarshal([]byte(raw), into); err != nil {
 			t.Fatal(err)

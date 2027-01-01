@@ -3,12 +3,12 @@
 # which brings the ModelConfig CRD and the kagent namespace:
 # - the agents' default model, annotated the kagent namespace's default, on
 #   the lab's aiModel and the Secret anthropic.go places (never an inline key);
-# - with platform.chatgptSubscription, a person's own ChatGPT login: no
-#   apiKeySecret, so the chart wires muster's provider App chatgpt and
-#   kagent's installation provider chatgpt, and a codex turn on it runs on the
-#   login the Session's person connected in muster.
-# Neither carries a baseUrl: the chart's LLM routing policy sets the listener
-# on admission where it routes the provider, and keeps the ChatGPT login off it.
+# - with platform.chatgptSubscription, a person's own ChatGPT login: a keyless
+#   OpenAI model on the ChatGPT Codex backend; the chart's EgressPolicy chatgpt
+#   serves the login muster's provider App chatgpt keeps for the Session's
+#   person, to an Agent that names that policy.
+# The default model carries no baseUrl: the chart's LLM routing policy sets
+# the listener on admission where it routes the provider.
 {{- if .ModelObjects }}
 {{- with .DefaultModel }}
 ---
@@ -46,6 +46,6 @@ spec:
   model: {{ .Model }}
   openAI:
     apiFormat: responses
-    credentialType: chatgptOAuth
+    baseUrl: {{ $.ChatGPTCodexBaseURL }}
 {{- end }}
 {{- end }}

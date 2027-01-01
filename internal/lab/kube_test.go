@@ -62,8 +62,10 @@ const (
 	fieldMetadata    = "metadata"
 	fieldMessage     = "message"
 	fieldNamespace   = "namespace"
+	fieldBaseURL     = "baseUrl"
+	fieldMCPServers  = "mcpServers"
+	fixtureName      = "fixture"
 	retriesExhausted = "install retries exhausted"
-	verbCreate       = "create"
 )
 
 var (

@@ -139,6 +139,9 @@ func ToolsetsTest(cfg *config.Config, email string, opts ToolsetsTestOptions) er
 	if err := admin.callServerJSON(toolPrefix+"get_info", nil, &struct{}{}); err != nil {
 		return fmt.Errorf("agent-manager is not reachable through muster (%w); check `kubectl -n %s get mcpservers.muster.giantswarm.io %s`", err, platformNamespace, agentManagerMCPServer)
 	}
+	if err := ensureKubernetesSignIn(cfg, admin, user); err != nil {
+		return err
+	}
 	if opts.ModelConfig == "" {
 		if opts.ModelConfig, err = agentManagerModelConfig(admin); err != nil {
 			return err
@@ -918,4 +921,31 @@ func proveAgentRuntimeToolsets(cfg *config.Config, token, modelConfig string, re
 	}
 	note("answered: %s", excerpt(reply, 60))
 	return nil
+}
+
+// ensureKubernetesSignIn signs user in to the lab's mcp-kubernetes when
+// muster answers its list tool with auth_required: the proof's read-only
+// Kubernetes call needs the person's own sign-in, which an earlier
+// platform-test leaves only until it expires.
+func ensureKubernetesSignIn(cfg *config.Config, s *musterSession, user *config.User) error {
+	env, err := s.callToolEnvelope(kubernetesTool(cfg, "list"), kubernetesArgs(cfg, map[string]any{resourceTypeKey: resourceNamespaces}))
+	if err != nil {
+		return err
+	}
+	if !answersAuthRequired(env) {
+		return nil
+	}
+	return signInToKubernetesMCP(context.Background(), cfg, s, user)
+}
+
+// answersAuthRequired says whether a tool's answer is muster's auth_required
+// for a server the person has not signed in to.
+func answersAuthRequired(env *toolEnvelope) bool {
+	if !env.IsError {
+		return false
+	}
+	if status, _ := env.StructuredContent[crStatus].(string); status == statusAuthRequired {
+		return true
+	}
+	return len(env.Content) > 0 && strings.HasPrefix(env.Content[0].Text, statusAuthRequired+":")
 }

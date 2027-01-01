@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // coding-test's turn gap: what the sandbox's processes may do outside a
@@ -165,7 +165,7 @@ func tickStatuses(ticks []heartbeatTick) string {
 }
 
 // proveTurnGap is the turn gap stage on the Session.
-func (p *codingProof) proveTurnGap(ctx context.Context, session *apiv1alpha1.Session) error {
+func (p *codingProof) proveTurnGap(ctx context.Context, session *apiv1.Session) error {
 	started, err := p.turn(ctx, session, codingHeartbeatPrompt(p.rt))
 	if err != nil {
 		return err

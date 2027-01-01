@@ -13,13 +13,16 @@ import (
 
 // The lines and charts the tests judge.
 const (
-	testOldLine      = "1.2"
-	testOldRange     = ">=1.2.0 <1.3.0"
-	testOldChart     = "agent-platform " + sessionlessChart
-	testCurLine      = "1.31"
-	testCurRange     = ">=1.31.0 <1.32.0"
-	testCurChart     = "agent-platform 4.175.1"
-	testFirstSession = "4.121.0"
+	testOldLine       = "1.2"
+	testOldRange      = ">=1.2.0 <1.3.0"
+	testOldChart      = "agent-platform " + sessionlessChart
+	testV1alpha1Line  = "1.34"
+	testV1alpha1Range = ">=1.34.0 <1.35.0"
+	testV1alpha1Chart = "agent-platform 4.209.1"
+	testCurLine       = "2.0"
+	testCurRange      = ">=2.0.0 <2.1.0"
+	testCurChart      = "agent-platform 5.0.0"
+	testFirstSession  = "4.121.0"
 )
 
 // TestLineOfRange: the line is the floor's major.minor, an exact pin's too;
@@ -42,22 +45,23 @@ func TestLineOfRange(t *testing.T) {
 	}
 }
 
-// TestDrivenHere: on 4.x the Session API lines are this agentlab's, the
-// lines before them (kagent 0.11 included) sessionlessAgentlab's; the 3.x
-// chart is driven here whatever its kagent.
-func TestDrivenHere(t *testing.T) {
+// TestDrivingAgentlab: on 4.x the lines from kagent 2.0 on are this
+// agentlab's and each earlier line an earlier release's; the 3.x chart is
+// driven here whatever its kagent.
+func TestDrivingAgentlab(t *testing.T) {
 	for _, tc := range []struct {
 		line   string
 		legacy bool
-		want   bool
+		want   string
 	}{
-		{"1.0", false, false}, {testOldLine, false, false}, {"0.11", false, false}, {sessionlessLine, false, false},
-		{sessionAPILine, false, true}, {testCurLine, false, true}, {"2.0", false, true},
-		{"0.10", true, true}, {sessionlessLine, true, true},
-		{"", false, true}, {"garbage", false, true},
+		{"0.11", false, sessionlessAgentlab}, {"1.0", false, sessionlessAgentlab}, {testOldLine, false, sessionlessAgentlab}, {sessionlessLine, false, sessionlessAgentlab},
+		{sessionAPILine, false, v1alpha1Agentlab}, {testV1alpha1Line, false, v1alpha1Agentlab}, {"1.99", false, v1alpha1Agentlab},
+		{firstDrivenLine, false, ""}, {"2.1", false, ""}, {"3.0", false, ""},
+		{"0.10", true, ""}, {sessionlessLine, true, ""},
+		{"", false, ""}, {"garbage", false, ""},
 	} {
-		if got := drivenHere(tc.line, tc.legacy); got != tc.want {
-			t.Errorf("drivenHere(%q, legacy %v) = %v, want %v", tc.line, tc.legacy, got, tc.want)
+		if got := drivingAgentlab(tc.line, tc.legacy); got != tc.want {
+			t.Errorf("drivingAgentlab(%q, legacy %v) = %q, want %q", tc.line, tc.legacy, got, tc.want)
 		}
 	}
 }
@@ -123,48 +127,55 @@ func TestKagentLineRecord(t *testing.T) {
 	}
 }
 
-// TestRefuseUndrivenLab: turn and the proofs stop on a recorded 1.2 line,
-// naming the release that drives it; a seed and a Session API line pass.
+// TestRefuseUndrivenLab: turn and the proofs stop on a recorded line another
+// agentlab drives, naming that release; a seed and a 2.0 line pass.
 func TestRefuseUndrivenLab(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
+	t.Chdir(t.TempDir())
 	cfg := config.Default()
 	if err := RefuseUndrivenLab(cfg); err != nil {
 		t.Errorf("a lab with no record is refused: %v", err)
 	}
-	if err := recordKagentLine(".", KagentLine{Line: testOldLine, Range: testOldRange, Chart: testOldChart}); err != nil {
-		t.Fatal(err)
-	}
-	err := RefuseUndrivenLab(cfg)
-	if err == nil {
-		t.Fatal("a 1.2 lab is not refused")
-	}
-	for _, want := range []string{testOldChart, "the 1.2 line", "agentlab " + sessionlessAgentlab, "--chart-version " + config.DefaultChartVersion} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal lacks %q:\n%v", want, err)
+	for _, tc := range []struct {
+		line     KagentLine
+		agentlab string
+	}{
+		{KagentLine{Line: testOldLine, Range: testOldRange, Chart: testOldChart}, sessionlessAgentlab},
+		{KagentLine{Line: testV1alpha1Line, Range: testV1alpha1Range, Chart: testV1alpha1Chart}, v1alpha1Agentlab},
+	} {
+		if err := recordKagentLine(".", tc.line); err != nil {
+			t.Fatal(err)
 		}
+		err := RefuseUndrivenLab(cfg)
+		if err == nil {
+			t.Fatalf("a %s lab is not refused", tc.line.Line)
+		}
+		for _, want := range []string{tc.line.Chart, "the " + tc.line.Line + " line", "agentlab " + tc.agentlab + ",", "kagent " + firstDrivenLine + " or later"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("refusal lacks %q:\n%v", want, err)
+			}
+		}
+		cfg.Platform.UpgradeSeed = true
+		if err := RefuseUndrivenLab(cfg); err != nil {
+			t.Errorf("an upgrade seed is refused: %v", err)
+		}
+		cfg.Platform.UpgradeSeed = false
 	}
-	cfg.Platform.UpgradeSeed = true
-	if err := RefuseUndrivenLab(cfg); err != nil {
-		t.Errorf("an upgrade seed is refused: %v", err)
-	}
-	cfg.Platform.UpgradeSeed = false
 	if err := recordKagentLine(".", KagentLine{Line: testCurLine, Range: testCurRange, Chart: testCurChart}); err != nil {
 		t.Fatal(err)
 	}
 	if err := RefuseUndrivenLab(cfg); err != nil {
-		t.Errorf("a 1.31 lab is refused: %v", err)
+		t.Errorf("a %s lab is refused: %v", testCurLine, err)
 	}
 }
 
 // TestListKagentLine: two labs side by side, one on the 1.2 line and one on
-// the 1.31 line, and one whose line is not recorded yet; the 1.2 lab names
+// the 2.0 line, and one whose line is not recorded yet; the 1.2 lab names
 // the agentlab that drives it, in text and JSON.
 func TestListKagentLine(t *testing.T) {
 	old := writeLab(t, "clusterName: line12\n")
-	cur := writeLab(t, "clusterName: line131\n")
+	cur := writeLab(t, "clusterName: line20\n")
 	fresh := writeLab(t, "clusterName: unrecorded\n")
-	stubListProbes(t, map[string]string{"line12": stateRunning, "line131": stateRunning, "unrecorded": stateNotCreated}, map[string]string{})
+	stubListProbes(t, map[string]string{"line12": stateRunning, "line20": stateRunning, "unrecorded": stateNotCreated}, map[string]string{})
 	for dir, line := range map[string]KagentLine{
 		old: {Line: testOldLine, Range: testOldRange, Chart: testOldChart},
 		cur: {Line: testCurLine, Range: testCurRange, Chart: testCurChart},
@@ -173,7 +184,7 @@ func TestListKagentLine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	listed := ListLabs([]labs.Lab{{Name: "line12", Dir: old}, {Name: "line131", Dir: cur}, {Name: "unrecorded", Dir: fresh}}, cur)
+	listed := ListLabs([]labs.Lab{{Name: "line12", Dir: old}, {Name: "line20", Dir: cur}, {Name: "unrecorded", Dir: fresh}}, cur)
 	byName := map[string]ListedLab{}
 	for _, l := range listed {
 		byName[l.Name] = l
@@ -181,8 +192,8 @@ func TestListKagentLine(t *testing.T) {
 	if l := byName["line12"]; l.KagentLine == nil || l.KagentLine.Line != testOldLine || l.Driven {
 		t.Errorf("old = %+v, want the 1.2 line, not driven here", l)
 	}
-	if l := byName["line131"]; l.KagentLine == nil || l.KagentLine.Line != testCurLine || !l.Driven {
-		t.Errorf("cur = %+v, want the 1.31 line, driven here", l)
+	if l := byName["line20"]; l.KagentLine == nil || l.KagentLine.Line != testCurLine || !l.Driven {
+		t.Errorf("cur = %+v, want the 2.0 line, driven here", l)
 	}
 	if l := byName["unrecorded"]; l.KagentLine != nil || !l.Driven {
 		t.Errorf("new = %+v, want no line", l)
@@ -250,7 +261,7 @@ func TestRefuseUndrivenLineChart(t *testing.T) {
 	}
 	overlay := map[string]any{valuesComponents: map[string]any{componentKagent: map[string]any{valuesVersionRange: testCurRange}}}
 	if line, err := refuseUndrivenLine(cfg, chart, overlay); err != nil || line.Line != testCurLine {
-		t.Errorf("with the overlay = %+v, %v; want the 1.31 line", line, err)
+		t.Errorf("with the overlay = %+v, %v; want the 2.0 line", line, err)
 	}
 	cfg.Platform.UpgradeSeed = true
 	if _, err := refuseUndrivenLine(cfg, chart, map[string]any{}); err != nil {

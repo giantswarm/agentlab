@@ -12,7 +12,10 @@ import (
 )
 
 func (flow *consentProofFlow) checkInvalidBearers(ctx context.Context, configuration *config.Config, user *config.User, base string) error {
-	identityToken, err := passwordGrant(configuration, config.AgentPlatformClientID, config.AgentPlatformClientSecret, user.Email, user.Password, consentProofScopes)
+	// The portal's client: muster trusts the agent-platform client's ID token
+	// as a forwarded sign-in (oauth.server.trustedAudiences), so that one is
+	// no invalid bearer.
+	identityToken, err := passwordGrant(configuration, config.BackstageClientID, config.BackstageClientSecret, user.Email, user.Password, consentProofScopes)
 	if err != nil {
 		return err
 	}

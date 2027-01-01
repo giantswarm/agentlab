@@ -81,7 +81,7 @@ func TestBackstageOverlayBaseURLFollowsGatewayPort(t *testing.T) {
 			}
 			appConfig := backstageOverlayAppConfig(t, cfg)
 			for _, path := range [][]string{
-				{"app", "baseUrl"},
+				{"app", fieldBaseURL},
 				{"backend", "baseUrl"},
 				{"backend", "cors", "origin"},
 			} {

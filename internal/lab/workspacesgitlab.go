@@ -16,7 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/giantswarm/agentlab/internal/config"
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // `agentlab workspaces-test --part gitlab`: the workspace-manager's provider
@@ -525,7 +525,7 @@ func (gp *gitlabProof) gitlabTurn(id string) (map[string]string, error) {
 // firstTurnDone waits for the turn start_session's first message began: the
 // Session takes the next message only after it, kagent answering a message
 // sent during it with a resource conflict.
-func (gp *gitlabProof) firstTurnDone(ctx context.Context, session *apiv1alpha1.Session) error {
+func (gp *gitlabProof) firstTurnDone(ctx context.Context, session *apiv1.Session) error {
 	for {
 		tasks, err := gp.adminAPI.listTasks(ctx, session)
 		if err != nil {

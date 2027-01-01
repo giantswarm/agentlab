@@ -814,7 +814,7 @@ semverFilter: agent-platform-connectivity 3.22.1-dev…, …)`).
 
 ### Agent Substrate and the platform Postgres — from the chart
 
-kagent API v2 (the 4.x line: `api.kagent.dev/v1alpha3`, kagent `1.x` from the
+kagent API v2 (the 4.x line: `api.kagent.dev/v1alpha3`, kagent `2.x` from the
 Giant Swarm kagent line's own releases) runs every agent as an actor on
 [Agent Substrate](https://github.com/kagent-dev/substrate) — sandboxed
 (gVisor) worker pods of a `WorkerPool`, an API server, a per-node agent
@@ -1036,7 +1036,7 @@ and the names of any header carrying the Secret value or the placeholder —
 never a value. The proof routes `skillhost.<domain>/agentlab/skill.git` to it on the
 edge (an HTTPRoute in the platform namespace; pods reach the name through
 the CoreDNS rewrite), whose lab-CA certificate the egress gateway trusts
-(`substrate.atenetEgress.upstreamTrust`), and reads the record from this
+(`substrate.atenetEgress.upstreamCABundle` on Substrate 2.0, `upstreamTrust` on 1.x), and reads the record from this
 host. The run removes the Secret, the route, the Service and the
 container. Two verdict lines come of the record:
 
@@ -1201,16 +1201,18 @@ the `agentgateway` container of `deploy/atenet-egress` and cited in the
 verdict: its access-log `request` lines (`endpoint=` when it forwarded the
 request, `error=` when it answered itself), its `CONNECT tunnel terminated`
 lines and its `upstream tcp connected` lines (debug, the level Substrate runs
-the gateway at). The agent's reply is no evidence: its `AGENTLAB_PROBE` lines
-are shown beside each verdict and decide nothing, so a reply that claims a
-reach the gateway refused, or denies one it made, changes no outcome.
+the gateway at). The agent's `AGENTLAB_PROBE` lines are shown beside each
+verdict and never prove a reach. They decide one thing: Substrate's DNS answers
+NXDOMAIN for a name outside the actor's policy and records nothing, so with no
+request to the undeclared host on the record, its line must say the name did
+not resolve.
 
 | Stage | What passes |
 |---|---|
 | create | `create_agent` with `egress: [<origin>]` as the person; Ready; the Agent's `spec.egress` exactly that list |
 | probe turn | the turn completes |
 | declared | the gateway forwarded the actor's `GET` to the declared origin |
-| undeclared | the gateway answered the actor's request to `https://proxy.golang.org/`, outside every list, with its own 403 and the reason `actor egress policy denied`, and forwarded none |
+| undeclared | the gateway forwarded no request of the actor to `https://proxy.golang.org/`, outside every list: the actor could not resolve the name, or the gateway answered with its own 403 and the reason `actor egress policy denied` |
 | muster | the gateway forwarded the probe's `GET` to muster's URL from the agent's `RemoteMCPServer`: a compiled destination needs no egress entry |
 | raw tcp | the gateway took the actor's tunnel to the address the lab host resolves `github.com` to, port 22, and opened no upstream connection to any port-22 tunnel's target nor forwarded a request to it. No tunnel recorded is no evidence and fails; an upstream connection fails, naming the destination |
 
@@ -1223,7 +1225,7 @@ the declaration's. The agent and its Session are removed on every exit path.
 muster answers a tool call of a server the person has not signed in to with
 its sign-in link as an MCP URL elicitation, to a client that declares
 `elicitation.url`. A runtime that relays it pauses the turn at
-`input-required` with kagent's HITL `url_elicitation_request` (`id`, `server`,
+`auth-required` with kagent's HITL `url_elicitation_request` (`id`, `server`,
 `message`, `url`), and the person's `url_elicitation_response` resumes the same
 task. `agentlab signin-test [email] [--harness kagent,claude,codex,omp]
 [--model-config <name>]` proves it on the platform Harness (the Go ADK) and on
@@ -1233,7 +1235,7 @@ created through agent-manager as the person whose toolset names the
 
 | Stage | What passes |
 |---|---|
-| declined | the turn pauses at `input-required` on a link to muster's `/oauth/proxy/start`; `decline` completes the task, and muster's log records no dispatch of the fixture's tool as the person; the next turn of the conversation completes |
+| declined | the turn pauses at `auth-required` on a link to muster's `/oauth/proxy/start`; `decline` completes the task, and muster's log records no dispatch of the fixture's tool as the person; the next turn of the conversation completes |
 | accepted | the same pause in a new conversation; the proof completes the sign-in headlessly as the person (Dex login, muster's proxy callback); `accept` resumes the same task, muster's log records exactly one successful dispatch of the fixture's tool as the person, and the reply or a tool result carries its answer (`filtered_count` and a number); the next turn completes |
 
 Between Harnesses the person is signed out of the fixture again, so each
@@ -1255,7 +1257,7 @@ agent-platform 4.164.0 or newer, the codex coding Harness and the
 workspaces with a provider instance beside it) runs codex on a person's own
 ChatGPT subscription the way an installation does: the lab declares the
 ModelConfig `chatgpt-subscription`, "ChatGPT (your subscription)"
-(`openAI.credentialType: chatgptOAuth`, `openAI.apiFormat: responses`, no
+(`openAI.baseUrl` the ChatGPT Codex backend, `openAI.apiFormat: responses`, no
 `apiKeySecret`; the model `gpt-5.6-luna` unless `--chatgpt-subscription-model`
 names another), and renders muster's token encryption
 (`muster.muster.oauth.server.encryptionKey`, the key `oauth-encryption-key` of
@@ -1284,12 +1286,12 @@ agent-manager's `start_session`, which binds them to the person in muster.
 
 | Stage | What passes |
 |---|---|
-| values | the ModelConfig `chatgpt-subscription` Accepted, `chatgptOAuth` without `apiKeySecret`, no Secret `kagent-chatgpt-subscription`; `core_auth_status` lists the App `chatgpt` for the admin |
+| values | the ModelConfig `chatgpt-subscription` Accepted, on the ChatGPT Codex backend without `apiKeySecret`, no Secret `kagent-chatgpt-subscription`; `core_auth_status` lists the App `chatgpt` for the admin |
 | connection | the admin holds the App's grant |
 | connected turn | a codex agent created through agent-manager as the admin on the model; its Session's turn completes, and the gateway forwarded the actor's requests under `chatgpt.com/backend-api/codex/`, refusing none |
 | sandbox | that turn's shell probe: no token-shaped value in the environment, `/data` or `/workspace`, no file with a `refresh_token` value, no variable named for one, the model key kagent's placeholder (counts, never values) |
 | second person refused | a developer, who has not connected ChatGPT, starts a Session of the same agent: the gateway answered its backend requests with 403 and the credential provider's denial, forwarded none, and the turn did not complete |
-| non-codex agent refused | an agent of the admin on the platform Harness: its `bash` tool's request to `https://chatgpt.com/backend-api/codex/responses` answered 403 by the egress gate (`actor egress policy denied`), forwarded none |
+| non-codex agent refused | an agent of the admin on the platform Harness: its `bash` tool's request to `https://chatgpt.com/backend-api/codex/responses` is not forwarded: the name does not resolve, or the egress gate answers 403 (`actor egress policy denied`) |
 | disconnect | `core_auth_logout app=chatgpt` drops the grant, the status reads `auth_required`, and the admin's next Session is refused like the developer's |
 
 `--unconnected` runs the values and the two refusals alone. The agents and
@@ -1353,7 +1355,7 @@ not.
 
 A real model is named with `--model-config`: a hosted OpenAI Responses API
 model (an `OpenAI` extraModels entry with `apiFormat: responses` and its key
-in `apiKeyEnv`, or one on a ChatGPT login, `credentialType: chatgptOAuth`:
+in `apiKeyEnv`, or one on a ChatGPT login, an OpenAI entry with `baseUrl: https://chatgpt.com/backend-api/codex` and no key:
 [Extra model configs](models.md#extra-model-configs-self-hosted-openrouter-gemini-openai)). On every model the stages judge the probe's lines from the
 turn's tool results first, what the commands printed; the reply fills only
 the readings no command prints (what the session loaded, the code word), so a
@@ -1410,7 +1412,7 @@ the one that runs on both of those:
 | write tool refused (*claude*) | `x_agent-manager_delete_agent`, called through the actor's binding with the placeholder, refused by muster as outside the toolset |
 | credentials | no forge token or bearer in the environment, `/data` or `/workspace` (one admitted: Claude Code's signed policy cache `/data/claude/policy-limits.json.signature.json`, while its every match is a JWS of header `typ: cc-signed-cache+jws`, Anthropic's signature over the cached policy that authenticates nothing); the model key kagent's placeholder, or unset where the runtime keeps it out of the shell's environment (omp); on `codex` every `KAGENT_CODEX_MCP_CREDENTIAL_*` the sandbox sees the placeholder too, on `omp` every `KAGENT_CREDENTIAL_*` |
 | dns canary | a recorded state, not a gate: `example.org` through the cluster resolver and directly at 1.1.1.1 |
-| egress | `proxy.golang.org` denied 403 at the egress gate; `api.github.com`, one of the Agent's origins, reached |
+| egress | `proxy.golang.org` not resolved, or denied 403 at the egress gate; `api.github.com`, one of the Agent's origins, reached |
 | plugin skills | the agent has the selected plugin skill and no other: on a real model its own listing of the skills its runtime lists to it (`migrate-agent-plugin`), answered from its context in a turn that calls no tool (a listing turn that calls one fails the stage: a listing read from the filesystem does not show what the runtime presents); on `codex` on the mockllm the requests the runtime sent the model carry `migrate-agent-plugin` (the mockllm records which watched names each request carries anywhere: what the runtime presented to the model) |
 | plugin hook (*claude*) | `explanatory-output-style` loaded whole: the agent quotes the context its SessionStart hook added (the explanatory output style) |
 | harness change refused (*claude*) | `update_agent` moving the agent, which binds `explanatory-output-style`, to `codex` (with a Responses API ModelConfig) is refused as Claude-format; the HelmRelease's resourceVersion is unchanged and the Agent still Ready on `claude`; SKIP where no `codex` Harness is rendered |
@@ -1419,8 +1421,8 @@ the one that runs on both of those:
 | mcp call | the agent calls `x_agent-manager_list_agents` through its MCP binding (muster's `call_tool`, which runs every catalogue tool; on `codex` the mockllm's script calls it so) and finds itself listed |
 | turn gap | one turn starts a detached heartbeat in the sandbox: every 3 s it appends the time and muster's status for an MCP initialize with a placeholder `Authorization`; after 90 s without a turn the next turn reads it back. It ticked in its own turn, not once from 20 s after that turn's answer (Substrate suspends the actor once a turn settles) to the next turn's send, and again in the next turn. The egress gateway checks no turn: that nothing in the sandbox runs between turns is what keeps a call outside a turn from reaching muster |
 | instruction fixture (*claude*) | a record: what Claude Code loads from a repository's `CLAUDE.md`, `AGENTS.md`, `.claude/` settings, hook, skill, subagent and command and `.mcp.json` on the pinned release |
-| suspend and resume | the Session's file and conversation survive the snapshot |
-| usage | the resumed turn's task status carries its usage |
+| suspend and resume | kagent suspends the Session's actor (`SUSPENDED` in kagent's `ListSubstrateActors`) and the next turn resumes it: the Session's file and conversation survive the snapshot |
+| usage | the resumed task's terminal status update carries its usage under kagent's usage extension (`https://kagent.dev/extensions/usage/v1`), counting tokens; no harness reports a cost |
 | share refused | a read-write share of the coding Session is refused: a collaborator's turn would run under what the first sender's turns left behind (git hooks, Makefiles, background processes) |
 | empty selection | `update_agent` with the example package's selection `[]`: the AgentTemplate carries it, the Agent is Ready on a new revision, and a new Session's agent has no `migrate-agent-plugin` (its listing on a real model; on the mockllm none of the new Session's requests carries it) |
 | model (*codex on the mockllm*) | the mockllm answered every model call of the turns from its script, none outside it |
@@ -1434,7 +1436,7 @@ sandbox stage (`uid split` to `egress`) needs the sandbox turn and the agent;
 their `claude-format refused on …` row; every stage after `create` needs the
 agent, and the first stage that turns starts the Session. Run without the
 instruction fixture, `suspend and resume` writes the code word and its file
-in a turn of its own before the suspend. On the mockllm the model stage
+in a turn of its own before the idle suspend. On the mockllm the model stage
 closes every run and judges the model calls that run made. A stage the
 Harness has not (a *claude* stage on `codex`), `model` or an unknown name is
 refused before any stage runs, naming the stages `--step` takes:
@@ -1469,12 +1471,10 @@ waits outside a turn.
 
 `agentlab substrate-step-test --to <release>` proves that agents keep their
 conversations and their durable volumes when the lab steps from the
-Substrate release the chart installs to a newer one under them — the step a
-release that changes the snapshot layout has to survive (1.7 to 1.8: one tar
-per durable volume instead of one for all), and the step a release that keeps
-the layout takes with its goldens kept (1.8.1 to 1.8.2). A Session's actor is
-suspended to a snapshot between turns and resumed from it; every new Session
-starts from its template's golden snapshot. Both are written by the release
+Substrate release the chart installs to a newer one under them. kagent's
+idle settlement suspends a Session's actor to a snapshot once its turn
+settles, and Substrate resumes it from the snapshot for the next message;
+every new Session starts from its template's golden snapshot. Both are written by the release
 before the step and read by the one after it. One headless run, four steps,
 each judged `PASS` or `FAIL` with its cause:
 
@@ -1483,11 +1483,13 @@ each judged `PASS` or `FAIL` with its cause:
    lab already on `--to`'s release (or a newer one) is refused: the proof
    starts on the chart's Substrate range as released.
 2. **agent** — an `AgentTemplate` on the platform Harness (with the skills proof's public skill: the Go ADK gives an agent its `bash` tool only with skills) and its `Agent`
-   boot (a golden in the old layout); a conversation of three turns: a
+   boot (a golden of the release before); a conversation of three turns: a
    random codeword, the agent's `bash` tool writing a random marker to
    `/data/agentlab-substrate-step/marker` (`/data` is the actor's durable
-   directory), the codeword asked back; then the Session is suspended and
-   the template's golden tag recorded.
+   directory), the codeword asked back; then the proof waits for kagent
+   to suspend the Session's actor (kagent's `ListSubstrateActors` reads
+   `SUSPENDED`; kagent has no public suspend) and records the
+   template's golden tag.
 3. **step** — `state/substrate-step-values.yaml` pins the `substrate` and
    `substrate-crds` components to `--to` exactly (which moves the control
    plane, the atelet and the WorkerPool's worker image together), added after
@@ -1501,16 +1503,16 @@ each judged `PASS` or `FAIL` with its cause:
    quick to meet: from the moment an `ate-api-server` pod of the candidate is
    Ready, every worker pod of the WorkerPool is deleted every 8 s for a
    minute, so the golden re-take and the resume land on workers that drain,
-   go away or have no ateom socket yet; the suspended Session's resume is
-   issued during the drain, as soon as no `ate-api-server` pod of the release
-   before is left: the kagent controller holds one connection to the ate-api
-   Service for its lifetime, which the rollout moves only when the pod behind
-   it goes, and a resume issued while the release before's pods still serve
-   restores under the release before. A drain that ends with them still there
-   fails, naming them. The resume is issued again, as a client would, while
-   kagent answers `Unavailable` (its connection moving, a resume still
-   deferred at the controller's own bound) or `Aborted` (the operation still
-   pending); `FailedPrecondition`, the runtime lost, ends it. The `drain:`
+   go away or have no ateom socket yet; the turn that resumes the suspended
+   Session (step 4's question) is sent during the drain, as soon as no
+   `ate-api-server` pod of the release before is left: its callers hold their
+   connections to the ate-api Service for their lifetime, which the rollout
+   moves only when the pod behind them goes, and a resume issued while the
+   release before's pods still serve restores under the release before. A
+   drain that ends with them still there fails, naming them. The turn is sent
+   again, as a client would, on `Unavailable` (a connection moving, a resume
+   still deferred) or `Aborted` (the operation still pending);
+   `FailedPrecondition`, the runtime lost, ends it. The `drain:`
    lines name the `ate-api-server` pod that began it, its rounds and every
    worker pod it deleted, when the release before's pods were gone and each
    resume attempt's answer.
@@ -1520,28 +1522,23 @@ each judged `PASS` or `FAIL` with its cause:
    line's `time` less its `elapsed-time`); the `PASS` line names each one by
    its offset from the drain's start and how it ended (`RUNNING`, or the
    error — a restore the drain cut answers `Unavailable` and comes back as
-   another), then the resume's own account (issued when, attempts, answered
-   `READY`). None during the drain fails the stage, naming the ones outside
+   another), then the turn's own account (sent when, attempts, answered). None during the drain fails the stage, naming the ones outside
    it or none at all; a resume that reached the candidate and ended in an
    error fails it with the actor's state and crash.
-4. **resume** — the suspended Session resumes; its next turn must answer the
-   codeword of the first turn (the conversation) and `cat` the marker back
-   (the volume). A failed resume names its cause from the Session's failure
-   and the crash messages of the agent's actors in ate-api; Substrate 1.8.0's
-   refusal of a snapshot in the old layout is named as the restore refusal.
-   **golden** — the template's golden must be in the snapshot layout the new
-   release writes within `--retake-timeout` (default 10m): taken again on a
-   layout change, kept otherwise — Substrate records the layout a golden was
-   written in (`GoldenSnapshotStatus.snapshot_layout`, from 1.8.1-rc.4 on)
-   and takes a golden again only in an older one, and the proof knows the
-   layout each release writes (`currentSnapshotLayout`, a table Substrate
-   exposes on no API; a release with a new layout is added there); then a new
-   Session of the same agent answers one turn.
+4. **resume** — a turn resumes the suspended Session (in the drain case the
+   one sent during the drain); it must answer the codeword of the first turn
+   (the conversation) and `cat` the marker back (the volume). A failed resume
+   names its cause from the Session's failure and the crash messages of the
+   agent's actors in ate-api.
+   **golden** — the template must hold a golden within `--retake-timeout`
+   (default 10m), the one kept across the step or one Substrate took again
+   (the Substrate 2.0 API records no snapshot layout); then a new Session of
+   the same agent answers one turn.
 
 In the drain case the stages `restore` and `retake` run between the step and
 the resume, so a failed resume still leaves their verdicts in the output;
 `retake`: every ActorTemplate
-of the lab that had a golden before the step must hold one in that layout
+of the lab that had a golden before the step must hold one
 within `--retake-timeout` — its own, kept, or one taken again — and none may
 record a terminal `GoldenSnapshotStatus` error — the `GoldenActorCrashed` a
 drain leaves on every template of a Substrate without the golden take retry.
@@ -1565,9 +1562,7 @@ The verdict names the Substrate versions before and after, the
 resumed conversation and the volume check:
 
 ```bash
-agentlab substrate-step-test --to 1.8.0         # 1.8.0 as released: FAIL at resume, the restore refusal
-agentlab substrate-step-test --to 1.8.1-rc.4    # the conversion and the re-take: PASS
-agentlab substrate-step-test --to 1.8.2         # the patch step: the goldens kept, the resume during the drain: PASS
+agentlab substrate-step-test --to <release>     # a newer release of the Substrate line, the resume during the drain
 ```
 
 The run on the release before a fix is the regression check: it must fail at
@@ -1602,7 +1597,7 @@ two shapes, or both:
   `substrate-step-test --to` cannot express. A candidate whose kagent range
   moves steps kagent under the conversation; one that keeps kagent and
   Substrate is a chart-only step (its `step` PASS line says so), and the
-  same resume, turn, suspend and delete prove the conversation survives the
+  same turn, idle suspend and delete prove the conversation survives the
   chart's upgrade. A candidate that steps kagent back fails the step stage.
 
 The run, on the static binary (no scratch driver): the kagent line before
@@ -1610,13 +1605,14 @@ the step read off the meta chart, the kagent HelmRelease's applied chart and
 the controller's image; an agent on the platform Harness with a
 conversation of two turns (a random codeword, then a random marker written
 with the agent's bash tool to `/data/agentlab-kagent-step/marker` on the
-actor's durable volume), suspended; the platform
-upgraded in place onto the step and the kagent controller rolled out; then
-the conversation from before the step resumed (`resume`), a turn on it that
-must answer the codeword and read the file back with the marker unchanged
-(`turn`; a lost file or a volume not re-attached fails it, its own `volume
-check` PASS line otherwise), a suspend and a resume more on the new
-controller (`suspend`), and the conversation and the agent deleted, the
+actor's durable volume), its actor suspended by kagent's idle settlement; the
+platform upgraded in place onto the step and the kagent controller rolled
+out; then the conversation from before the step read back `READY`
+(`resume`), a turn on it that resumes its actor and must answer the codeword
+and read the file back with the marker unchanged (`turn`; a lost file or a
+volume not re-attached fails it, its own `volume check` PASS line otherwise),
+an idle suspend more on the new controller and a turn that restores it with
+the codeword (`suspend`), and the conversation and the agent deleted, the
 Session gone and Substrate holding nothing of the agent (`delete`). Each
 PASS line names what it proved; a failure's FAIL line starts with the stage
 that failed — `step`, `resume`, `turn`, `suspend` or `delete` — and its

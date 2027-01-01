@@ -100,7 +100,7 @@ func TestDevctlCalls(t *testing.T) {
 	}
 	// A nested object opens before "command" (encoding/json sorts the keys):
 	// the call is the document's, not the check's.
-	nested := devctlDoc(t, map[string]any{"checks": []map[string]any{{nameKey: "ci/circleci: slow-ci", "state": "failure"}}, testDevctlCommand: "pr wait", testDevctlExitCode: 1, testDevctlVerdict: testDevctlRed})
+	nested := devctlDoc(t, map[string]any{"checks": []map[string]any{{nameKey: "ci/circleci: slow-ci", fieldState: "failure"}}, testDevctlCommand: "pr wait", testDevctlExitCode: 1, testDevctlVerdict: testDevctlRed})
 	if c := devctlCalls([]harnessToolResult{{output: nested}}); len(c) != 1 || c[0] != (devctlCall{command: devctlCommandPRWait, exitCode: 1, verdict: testDevctlRed}) {
 		t.Errorf("a document with a nested object before its command: %+v", c)
 	}

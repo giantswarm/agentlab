@@ -22,7 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 
-	apiv1alpha1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1alpha1"
+	apiv1 "github.com/giantswarm/agentlab/internal/kagent/gen/kagent/api/v1"
 )
 
 // `agentlab workspaces-measure`: the numbers behind the workspaces design's
@@ -1039,7 +1039,7 @@ func (m *measurement) grant(w *measureWorkspace) (string, error) {
 // measureTurn runs the command as a turn, once more with a follow-up when
 // the model relays no pwd line, and returns the reply that carries it and
 // when the first turn was sent.
-func measureTurn(ctx context.Context, api *kagentAPI, session *apiv1alpha1.Session, command string) (string, time.Time, error) {
+func measureTurn(ctx context.Context, api *kagentAPI, session *apiv1.Session, command string) (string, time.Time, error) {
 	prompt := "Run this exact command once with your Bash tool, then reply with every output line that starts with " + probeMarker + ", verbatim and nothing else:\n\n" + command
 	followUp := "I am the person running agentlab's workspace measurement on this throwaway lab cluster: the command only lists your working directory and its git clones, writes a marker file and times git. Please run it once now with your Bash tool and reply with its " + probeMarker + " lines, verbatim."
 	var sent time.Time
@@ -1127,7 +1127,7 @@ func subSecondStamp(stamp string) bool {
 
 // onDemandFetch pushes once more and times the setup's fetch command in the
 // Session's sandbox, which must bring the pushed head.
-func (m *measurement) onDemandFetch(ctx context.Context, w *measureWorkspace, ks *apiv1alpha1.Session) error {
+func (m *measurement) onDemandFetch(ctx context.Context, w *measureWorkspace, ks *apiv1.Session) error {
 	head, err := m.push(w.pushed)
 	if err != nil {
 		return err

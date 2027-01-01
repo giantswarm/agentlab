@@ -102,7 +102,7 @@ func fakeLemonade(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"all_models_loaded": []any{}, "status": "ok", "version": lemonadeVersion})
+		_ = json.NewEncoder(w).Encode(map[string]any{"all_models_loaded": []any{}, fieldStatus: "ok", "version": lemonadeVersion})
 	})
 	mux.HandleFunc("/api/v1/models", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", fieldData: []map[string]any{

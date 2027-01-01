@@ -2,6 +2,7 @@ package lab
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -321,7 +322,7 @@ func streamFixture(state string) string {
 		{frameArtifact: map[string]any{fieldTaskID: testTaskID, fieldArtifact: map[string]any{fieldArtifactID: testArtifactID, fieldParts: []map[string]any{{fieldText: "ong"}}}, "append": true}},
 		{frameArtifact: map[string]any{fieldTaskID: testTaskID, fieldArtifact: map[string]any{fieldArtifactID: testArtifactID, fieldParts: []map[string]any{{fieldText: testPong}}}, "lastChunk": true}},
 		{"statusUpdate": map[string]any{fieldTaskID: testTaskID, fieldContextID: testContextID,
-			fieldStatus: map[string]any{fieldState: state, "message": map[string]any{fieldMessageID: "m-2", fieldRole: "ROLE_AGENT", fieldParts: []map[string]any{{fieldText: testPong}}}}}},
+			fieldStatus: map[string]any{fieldState: state, fieldMessage: map[string]any{fieldMessageID: "m-2", fieldRole: "ROLE_AGENT", fieldParts: []map[string]any{{fieldText: testPong}}}}}},
 	}
 	var b strings.Builder
 	for _, f := range frames {
@@ -481,8 +482,12 @@ func TestSessionsRoutes(t *testing.T) {
 	instance := map[string]any{"id": testSessionID, "creator": testPortalUser, fieldState: instanceStateReady, nameKey: portalSessionName, fieldContextID: testContextID,
 		"agent": map[string]any{fieldNamespace: kagentNamespace, nameKey: testAgentName}}
 	deleted := false
-	// kagent refuses the first delete while the turn's quiescence settles.
-	unsettledDeletes := 1
+	// kagent refuses the delete while the turn's quiescence settles, in the
+	// 1.x wording, then in the 2.0 one.
+	unsettledDeletes := []string{
+		"begin Session operation: runtime cleanup or lifecycle work is " + notYetSettledMessage + ": precondition failed",
+		"runtime " + suspensionUnsettledMessage,
+	}
 	fp.tools[startSessionTool] = func(map[string]any) (string, bool) {
 		raw, _ := json.Marshal(map[string]any{fieldSession: instance, "turn": map[string]any{"task": map[string]any{"id": fakeTaskID}}})
 		return string(raw), false
@@ -496,9 +501,10 @@ func TestSessionsRoutes(t *testing.T) {
 	})
 	fp.mux.HandleFunc(portalKagentAPI+kagentSessionsPath+"/"+testSessionID, func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodDelete && unsettledDeletes > 0:
-			unsettledDeletes--
-			writeJSON(w, http.StatusConflict, map[string]any{fieldError: map[string]any{fieldMessage: "begin Session operation: runtime cleanup or lifecycle work is " + kagentUnsettledAnswer + ": precondition failed"}})
+		case r.Method == http.MethodDelete && len(unsettledDeletes) > 0:
+			message := unsettledDeletes[0]
+			unsettledDeletes = unsettledDeletes[1:]
+			writeJSON(w, http.StatusConflict, map[string]any{fieldError: map[string]any{fieldMessage: message}})
 		case r.Method == http.MethodDelete:
 			deleted = true
 			writeJSON(w, http.StatusOK, map[string]any{})
@@ -540,8 +546,8 @@ func TestSessionsRoutes(t *testing.T) {
 	if err := ps.deleteSession(testSessionID); err != nil {
 		t.Fatal(err)
 	}
-	if unsettledDeletes != 0 || !deleted {
-		t.Errorf("the delete was not sent again after the unsettled 409 (refusals left %d, deleted %v)", unsettledDeletes, deleted)
+	if len(unsettledDeletes) != 0 || !deleted {
+		t.Errorf("the delete was not sent again after the unsettled 409s (refusals left %q, deleted %v)", unsettledDeletes, deleted)
 	}
 	if status, _, err := ps.getSession(testSessionID); err != nil || status != http.StatusNotFound {
 		t.Errorf("after the delete: %d %v", status, err)
@@ -552,7 +558,7 @@ func TestSessionsRoutes(t *testing.T) {
 func rosterTemplate(name, binds string) map[string]any {
 	spec := map[string]any{"modelConfig": map[string]any{nameKey: testModelConfig}}
 	if binds != "" {
-		spec["tools"] = []any{map[string]any{"mcp": map[string]any{"server": map[string]any{fieldKind: remoteMCPServerKind, nameKey: binds}}}}
+		spec["tools"] = []any{map[string]any{"mcp": map[string]any{serverKey: map[string]any{fieldKind: remoteMCPServerKind, nameKey: binds}}}}
 	}
 	return map[string]any{
 		fieldAPIVersion: agentTemplateAPIVersion, fieldKind: kindAgentTemplate,
@@ -578,7 +584,7 @@ func rosterAgent(name, harness string, ready, unresolved bool) map[string]any {
 		fieldAPIVersion: kagentAPIVersion, fieldKind: kindAgent,
 		fieldMetadata: map[string]any{nameKey: name, fieldNamespace: kagentNamespace, "generation": 1,
 			"labels": map[string]any{fluxHelmReleaseNameLabel: name}},
-		fieldSpec:   map[string]any{"templateRef": map[string]any{nameKey: name}, "harnessRef": map[string]any{nameKey: harness}},
+		fieldSpec:   map[string]any{agentTemplateKey: map[string]any{templateRefKey: map[string]any{nameKey: name}}, "harnessRef": map[string]any{nameKey: harness}},
 		fieldStatus: map[string]any{"observedGeneration": 1, "desiredRevision": "r1", "latestSuccessfulRevision": "r1", fieldConditions: conditions},
 	}
 }
@@ -603,7 +609,7 @@ func TestRoster(t *testing.T) {
 	carriers := map[string]any{listItemsKey: []any{map[string]any{
 		fieldAPIVersion: agentTemplateAPIVersion, fieldKind: remoteMCPServerKind,
 		fieldMetadata: map[string]any{nameKey: testRosterRelease, fieldNamespace: kagentNamespace},
-		fieldSpec:     map[string]any{"url": testMusterURL, "headersFrom": []any{map[string]any{nameKey: toolsetHeader, "value": presetReadOnly + "," + workflowIncidentTriage}}},
+		fieldSpec:     map[string]any{urlKey: testMusterURL, "headersFrom": []any{map[string]any{nameKey: toolsetHeader, "value": presetReadOnly + "," + workflowIncidentTriage}}},
 	}}}
 	fp.mux.HandleFunc(portalKubeProxyAPI+"/apis/"+kagentAPIVersion+"/agents", func(w http.ResponseWriter, r *http.Request) {
 		fp.headers[r.URL.Path] = r.Header.Clone()
@@ -740,5 +746,60 @@ func TestKagentPath(t *testing.T) {
 	}
 	if got := kagentPath("/x?y=1"); got != portalKagentAPI+"/x?y=1&installation="+platformRelease {
 		t.Errorf("kagentPath with a query = %q", got)
+	}
+}
+
+// TestMusterServerState: the state of the named server in the portal's
+// muster server list, and "" for a server the list does not name.
+func TestMusterServerState(t *testing.T) {
+	payload := map[string]any{fieldMCPServers: []any{
+		map[string]any{nameKey: "agentlab-mcp-kubernetes", fieldState: mcpServerStateAuthRequired},
+		map[string]any{nameKey: "devctl-proof", fieldState: mcpServerStateConnected},
+	}}
+	for server, want := range map[string]string{"agentlab-mcp-kubernetes": mcpServerStateAuthRequired, "devctl-proof": mcpServerStateConnected, "skill-manager": ""} {
+		if got := musterServerState(payload, server); got != want {
+			t.Errorf("musterServerState(%s) = %q, want %q", server, got, want)
+		}
+	}
+}
+
+// TestEnsureMCPKubernetesSignInKeepsAnExistingGrant: a server list that shows
+// the server Auth Required for the portal's session, while muster already
+// holds the person's subject-scoped grant (/auth/login answers connected), is
+// no failure: the agent's calls use that grant.
+func TestEnsureMCPKubernetesSignInKeepsAnExistingGrant(t *testing.T) {
+	fp := newFakePortal(t)
+	ps := fp.session("admin@lab.local")
+	server := ps.cfg.MCPServerName()
+	fp.handle(portalMusterAPI+"/servers", http.StatusOK, map[string]any{"mcpServers": []any{map[string]any{nameKey: server, fieldState: mcpServerStateAuthRequired}}})
+	fp.handle(portalMusterAPI+"/auth/login", http.StatusOK, map[string]any{fieldStatus: statusConnected, "message": "Server '" + server + "' is already authenticated."})
+
+	if _, err := signInChallengeViaPortal(ps, server); !errors.Is(err, errAlreadySignedIn) {
+		t.Fatalf("signInChallengeViaPortal: %v, want errAlreadySignedIn", err)
+	}
+	if err := ps.ensureMCPKubernetesSignIn(); err != nil {
+		t.Fatalf("ensureMCPKubernetesSignIn: %v", err)
+	}
+}
+
+// TestHITLAgentManifestKeepsTheMusterAudience: requireApproval joins the
+// direct writer's muster block; the actor JWT's audience muster accepts stays,
+// or the actor's MCP session is refused and the agent runs without muster's
+// tools.
+func TestHITLAgentManifestKeepsTheMusterAudience(t *testing.T) {
+	spec := testSpec()
+	spec.MusterAudience = "https://muster.example.com"
+	manifest, err := hitlAgentManifest(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := yaml.Unmarshal([]byte(manifest), &got); err != nil {
+		t.Fatalf("%v\n%s", err, manifest)
+	}
+	muster, _ := got[fieldSpec].(map[string]any)["values"].(map[string]any)["muster"].(map[string]any)
+	audiences, _ := muster["actorJwt"].(map[string]any)["audiences"].([]any)
+	if muster[musterRequireApprovalKey] != true || len(audiences) != 1 || audiences[0] != spec.MusterAudience {
+		t.Errorf("values.muster = %v", muster)
 	}
 }

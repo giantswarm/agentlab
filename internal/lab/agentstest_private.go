@@ -1,10 +1,14 @@
 package lab
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
 	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -134,9 +138,45 @@ func harnessRuntimeImage() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("reading Harness %s for its runtime image: %w", kagentHarness, err)
 	}
-	image := nestedString(h.Object, "spec", "workload", "image")
+	if image := nestedString(h.Object, "spec", "workload", "image"); image != "" {
+		return image, nil
+	}
+	// A built-in Harness of kagent 2 names no image: the controller's
+	// configuration does (harnessImages.<harness>).
+	image, err := controllerHarnessImage(kagentHarness)
+	if err != nil {
+		return "", err
+	}
 	if image == "" {
-		return "", fmt.Errorf("the Harness %s names no spec.workload.image", kagentHarness)
+		return "", fmt.Errorf("the Harness %s names no spec.workload.image and %s/%s carries no harnessImages.%s", kagentHarness, kagentNamespace, kagentControllerConfigMap, kagentHarness)
 	}
 	return image, nil
+}
+
+// controllerHarnessImage is the image the kagent controller runs a built-in
+// Harness on, "" when its configuration names none.
+func controllerHarnessImage(harness string) (string, error) {
+	k, err := labKube()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+	defer cancel()
+	cm, err := k.clientset.CoreV1().ConfigMaps(kagentNamespace).Get(ctx, kagentControllerConfigMap, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("reading ConfigMap %s/%s: %w", kagentNamespace, kagentControllerConfigMap, err)
+	}
+	return harnessImageFromControllerConfig(cm.Data["controller.yaml"], harness)
+}
+
+// harnessImageFromControllerConfig reads harnessImages.<harness> from the
+// controller's controller.yaml.
+func harnessImageFromControllerConfig(raw, harness string) (string, error) {
+	var cfg struct {
+		HarnessImages map[string]string `json:"harnessImages"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &cfg); err != nil {
+		return "", fmt.Errorf("parsing the kagent controller's controller.yaml: %w", err)
+	}
+	return cfg.HarnessImages[harness], nil
 }

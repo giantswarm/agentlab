@@ -124,7 +124,7 @@ func proveWorkspaceManager(cfg *config.Config) (*workspaceManagerProof, error) {
 	if err := judgeKagentAddress(flags); err != nil {
 		return nil, err
 	}
-	note("the session directories' cleanup lists kagent's Sessions at %s, a directory going %s after its last turn", flagValue(flags, sessionsKagentArg), cmp.Or(flagValue(flags, sessionsCleanupArg), "the manager's default"))
+	note("the session directories' cleanup lists kagent's Sessions at %s, the directory of a Session it does not list going after %s", flagValue(flags, sessionsKagentArg), cmp.Or(flagValue(flags, sessionsCleanupArg), "the manager's default"))
 
 	// What the install configured: the instances the values rendered, read
 	// the way the install reads them (the github instance's Secret keys

@@ -1,14 +1,14 @@
 syntax = "proto3";
 
-package kagent.api.v1alpha1;
+package kagent.api.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
-import "kagent/api/v1alpha1/common.proto";
-import "kagent/api/v1alpha1/runtime.proto";
+import "kagent/api/v1/common.proto";
+import "kagent/api/v1/runtime.proto";
 
-option go_package = "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1alpha1;apiv1alpha1";
+option go_package = "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1;apiv1";
 
 // Lifecycle mutations execute inline. After a retryable error, repeat the same
 // mutation; CreateSession retries must keep the same request_id and input.
@@ -20,20 +20,12 @@ service SessionService {
   rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
   rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
   rpc UpdateSessionName(UpdateSessionNameRequest) returns (UpdateSessionNameResponse);
-  rpc SuspendSession(SuspendSessionRequest) returns (SuspendSessionResponse);
-  rpc ResumeSession(ResumeSessionRequest) returns (ResumeSessionResponse);
+  // Restores a crashed runtime to its last snapshot without replaying its turn.
+  rpc RevertSession(RevertSessionRequest) returns (RevertSessionResponse);
   rpc DeleteSession(DeleteSessionRequest) returns (DeleteSessionResponse);
   rpc CreateSessionShare(CreateSessionShareRequest) returns (CreateSessionShareResponse);
   rpc ListSessionShares(ListSessionSharesRequest) returns (ListSessionSharesResponse);
   rpc RevokeSessionShare(RevokeSessionShareRequest) returns (RevokeSessionShareResponse);
-}
-
-enum SessionSharePermission {
-  SESSION_SHARE_PERMISSION_UNSPECIFIED = 0;
-  // Allows A2A get, list, and subscribe operations.
-  SESSION_SHARE_PERMISSION_READ_ONLY = 1;
-  // Also allows A2A send and cancel operations.
-  SESSION_SHARE_PERMISSION_READ_WRITE = 2;
 }
 
 message Failure {
@@ -44,55 +36,62 @@ message Failure {
 message Session {
   string id = 1;
   string creator = 2;
-  reserved 3, 4;
-  reserved "harness", "agent_template";
-  ResourceReference agent = 15;
+  // Output only. Agent identity captured from this Session's pinned revision.
+  AgentProvenance agent = 15;
   string prepared_revision = 5;
   string a2a_authority = 6;
   RuntimeState state = 7;
   RuntimeOperation operation = 8;
+  // Output only. With state FAILED, reason RuntimeCrashed and operation REVERT
+  // mean a crash recovery is pending; reason RuntimeLost and operation NONE mean
+  // the recorded runtime is gone and the Session can only be deleted.
   Failure failure = 9;
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp updated_at = 11;
-  reserved 12;
-  reserved "labels";
-  // Reader-supplied display name for the conversation. Empty means unnamed,
-  // which is the state every session created before this field existed is in.
+  // Reader-supplied display name for the conversation. Empty means unnamed.
   string name = 13;
   // Output only. A2A conversation ID, equal to this session's ID.
   // Forks receive a new conversation ID and new task IDs.
   string context_id = 14;
-  // Output only. Why the runtime boundary after a turn was released without a
-  // pause or a snapshot, once the suspend or pause and its retry failed or the
-  // runtime was gone. A later turn's snapshot clears it.
-  QuiescenceFailure last_quiescence_failure = 16;
-  // The workspace volume this session works in and how its actor mounts it,
-  // as given on create. Unset for a session created without one.
-  SessionVolumeSource volume_source = 17;
-  // Output only. The hosts whose credential this session gets, as the
-  // installation's admission admitted them with the volume source.
-  repeated SessionProvider providers = 18;
-  // Output only. The repositories, relative to the session's working
-  // directory, whose origin moved since the volume's last sync, as admitted.
-  repeated string changed = 19;
-  // Output only. When the session's last turn was dispatched to its runtime;
-  // every turn moves it. Unset until the first turn. The owner of a volume
-  // source cleans up the session's directory a while after it.
-  google.protobuf.Timestamp last_turn_time = 20;
+  reserved "last_quiescence_failure";
+  // Giant Swarm line field: the workspace volume this session works in and how its
+  // actor mounts it, as given on create. Unset for a session created without one.
+  SessionVolumeSource volume_source = 10001;
+  // Output only, a Giant Swarm line field. The repositories (owner/repository)
+  // of the workspace that changed since the volume's last sync, as the
+  // session's admission grant named them; the runtime fetches them into the
+  // session's directory.
+  repeated string changed = 10002;
+  // Output only, a Giant Swarm line field. The tool images the session was
+  // created with, mounted after its Harness's.
+  repeated SessionToolImage tool_images = 10003;
 }
 
-// SessionProvider is a host whose credential a session gets: the egress
-// gateway sets it on requests to hostname with scheme, from a token the named
-// broker exchanges for audience. No credential is part of it.
-message SessionProvider {
-  string hostname = 1;
-  string audience = 2;
-  // "Bearer" or "Basic".
-  string scheme = 3;
-  // The user name of the Basic scheme; empty for Bearer.
-  string username = 4;
-  // The token broker that exchanges the person's token for audience.
-  string broker = 5;
+// SessionToolImage is a digest-pinned OCI image mounted read-only into one
+// session's runtime at /opt/kagent/tools/<name>, its bin directory added to
+// the runtime's PATH after the Harness's tool images (Giant Swarm line).
+message SessionToolImage {
+  string name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 58
+    pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+  }];
+  string oci = 2 [(buf.validate.field).string = {
+    max_len: 512
+    pattern: "^[^\\s@]+@sha256:[a-f0-9]{64}$"
+  }];
+  // The origins (scheme://host[:port]) the tools reach, added to the
+  // session's egress. The controller admits only the origins it is configured
+  // with.
+  repeated string egress_destinations = 3 [(buf.validate.field).repeated = {
+    max_items: 32
+    items: {
+      string: {
+        min_len: 1
+        max_len: 2048
+      }
+    }
+  }];
 }
 
 // SessionVolumeSource names an existing read-write-many volume and how the
@@ -164,21 +163,12 @@ message SessionVolumeMount {
   bool read_only = 3;
 }
 
-// QuiescenceFailure explains a turn whose runtime could not be paused or
-// suspended after it settled. The turn is stored; without a snapshot it cannot
-// be checkpointed, and the next turn takes the runtime as it is.
-message QuiescenceFailure {
-  // The turn whose boundary was released.
-  string task_id = 1;
-  // SuspendFailed, PauseFailed or RuntimeUnavailable.
-  string reason = 2;
-  string message = 3;
-  google.protobuf.Timestamp failed_at = 4;
+message AgentProvenance {
+  ResourceReference ref = 1;
+  string uid = 2;
 }
 
 message CreateSessionRequest {
-  reserved 1, 2;
-  reserved "harness", "agent_template";
   ResourceReference agent = 5 [(buf.validate.field).required = true];
   string request_id = 3 [(buf.validate.field).string = {
     min_len: 1
@@ -189,16 +179,30 @@ message CreateSessionRequest {
     max_len: 200
     pattern: "^(?:$|[^\\p{Z}\\p{Cc}](?:[^\\p{Cc}]*[^\\p{Z}\\p{Cc}])?)$"
   }];
-  // Optional. The workspace volume the session works in and how its actor
-  // mounts it. The controller's configured admission must admit it; without
-  // an admission every request that names one is refused FailedPrecondition.
-  // Shown on the session.
-  SessionVolumeSource volume_source = 6;
-  // Optional. The proof the admission verifies for volume_source, opaque to
-  // kagent. Never stored and never shown.
-  string admission_token = 7 [(buf.validate.field).string = {
+  // Optional, a Giant Swarm line field. The workspace volume the session
+  // works in and how its actor mounts it. The controller's configured
+  // admission must admit it; without an admission every request that names
+  // one is refused FailedPrecondition. Shown on the session.
+  SessionVolumeSource volume_source = 10002;
+  // Optional, a Giant Swarm line field. The proof the admission verifies for
+  // volume_source, opaque to kagent. Never stored and never shown.
+  string admission_token = 10003 [(buf.validate.field).string = {
     max_len: 16384
     pattern: "^[^\\p{Z}\\p{Cc}]*$"
+  }];
+  // Optional, a Giant Swarm line field. Tool images mounted into this
+  // session's runtime. The controller admits them only from the repositories
+  // it is configured with; without any every request that names one is
+  // refused InvalidArgument.
+  repeated SessionToolImage tool_images = 10001 [(buf.validate.field) = {
+    repeated: {max_items: 16}
+    cel: [
+      {
+        id: "session.tool_image_names_unique"
+        message: "tool image names must be unique"
+        expression: "this.map(t, t.name).unique()"
+      }
+    ]
   }];
 }
 
@@ -215,13 +219,9 @@ message GetSessionResponse {
 }
 
 message ListSessionsRequest {
-  reserved 1;
-  reserved "match_labels";
   // Includes sessions created by other users when authorized.
   bool all_creators = 2;
   PageRequest page = 3;
-  reserved 4, 5;
-  reserved "agent_template", "harness";
   // Filters by the Agent that produced each session's pinned revision.
   ResourceReference agent = 6;
 }
@@ -245,49 +245,54 @@ message UpdateSessionNameResponse {
   Session session = 1;
 }
 
-message SuspendSessionRequest {
+message RevertSessionRequest {
   string session_id = 1 [(buf.validate.field).string.uuid = true];
 }
 
-message SuspendSessionResponse {
-  Session session = 1;
-}
-
-message ResumeSessionRequest {
-  string session_id = 1 [(buf.validate.field).string.uuid = true];
-}
-
-message ResumeSessionResponse {
+message RevertSessionResponse {
   Session session = 1;
 }
 
 message DeleteSessionRequest {
   string session_id = 1 [(buf.validate.field).string.uuid = true];
+  // Terminate ongoing turns instead of rejecting deletion while they are active.
+  // Authorization and conflicting lifecycle operations are still checked.
+  bool force = 2;
 }
 
 message DeleteSessionResponse {
   Session session = 1;
 }
 
+// What a share's token lets its holder do in the shared session.
+enum SessionSharePermission {
+  // Read only.
+  SESSION_SHARE_PERMISSION_UNSPECIFIED = 0;
+  // Allows A2A get, list, and subscribe operations.
+  SESSION_SHARE_PERMISSION_READ_ONLY = 1;
+  // Also allows A2A send and cancel operations, run in the owner's session.
+  SESSION_SHARE_PERMISSION_READ_WRITE = 2;
+}
+
+// Grants access to a session, including A2A get, list, and subscribe; a
+// READ_WRITE share also A2A send and cancel.
 message SessionShare {
   string id = 1;
   string session_id = 2;
-  SessionSharePermission permission = 3;
-  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp created_at = 3;
   // When the share's token stops granting access. Unset means never.
-  google.protobuf.Timestamp expires_at = 5;
+  google.protobuf.Timestamp expires_at = 4;
+  SessionSharePermission permission = 10001;
 }
 
 message CreateSessionShareRequest {
   string session_id = 1 [(buf.validate.field).string.uuid = true];
-  SessionSharePermission permission = 2 [(buf.validate.field).enum = {
-    defined_only: true
-    not_in: 0
-  }];
   // How long the share's token grants access, from its creation. Unset takes the
   // controller's maximum share lifetime; without one, the share grants access
   // until it is revoked or the session deleted.
-  google.protobuf.Duration ttl = 3 [(buf.validate.field).duration.gt = {}];
+  google.protobuf.Duration ttl = 2 [(buf.validate.field).duration.gt = {}];
+  // Unset grants read only.
+  SessionSharePermission permission = 10001 [(buf.validate.field).enum.defined_only = true];
 }
 
 message CreateSessionShareResponse {
