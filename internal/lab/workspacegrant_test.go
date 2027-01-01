@@ -239,12 +239,15 @@ func TestSignGrantWithout(t *testing.T) {
 // difference is named.
 func TestAdmissionMatches(t *testing.T) {
 	rig := &workspaceAdmissionValues{JWKSURL: "http://wm/.well-known/jwks.json", Issuer: "https://wm", Audience: workspaceGrantAudience}
-	good := map[string]string{admissionJWKSURLKey: rig.JWKSURL, admissionIssuerKey: rig.Issuer, admissionAudienceKey: rig.Audience}
+	good, err := sessionAdmissionJWT("sessions:\n  admission:\n    jwt:\n      jwksUrl: " + rig.JWKSURL + "\n      issuer: " + rig.Issuer + "\n      audience: " + rig.Audience + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := admissionMatches(good, rig); err != nil {
 		t.Fatal(err)
 	}
-	if err := admissionMatches(map[string]string{admissionAudienceKey: workspaceGrantAudience}, rig); err == nil ||
-		!strings.Contains(err.Error(), admissionJWKSURLKey) || !strings.Contains(err.Error(), admissionIssuerKey) {
+	if err := admissionMatches(kagentAdmissionJWT{Audience: workspaceGrantAudience}, rig); err == nil ||
+		!strings.Contains(err.Error(), "jwt.jwksUrl") || !strings.Contains(err.Error(), "jwt.issuer") {
 		t.Errorf("err = %v, want both unset keys named", err)
 	}
 }

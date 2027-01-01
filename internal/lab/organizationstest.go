@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -565,42 +567,55 @@ func personClients(token string) (dynamic.Interface, kubernetes.Interface, error
 	return dyn, cs, err
 }
 
-// organizationChartSource is the name of the agent chart's OCIRepository
-// the operator keeps in the organization namespace, the one an agent's
-// HelmRelease must name (the chart's field lock).
-func organizationChartSource(ns string) (string, error) {
+// agentChartSourceRef is an agent chart's OCIRepository: its name, and the line
+// its range is on.
+type agentChartSourceRef struct {
+	name string
+	line agentChartLine
+}
+
+// organizationChartSource is the agent chart's OCIRepository the operator
+// keeps in the organization namespace, the one an agent's HelmRelease must name
+// (the chart's field lock).
+func organizationChartSource(ns string) (agentChartSourceRef, error) {
 	gvr, err := gvrFor(fluxOCIRepositoryResource)
 	if err != nil {
-		return "", err
+		return agentChartSourceRef{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
 	defer cancel()
 	items, err := listObjects(ctx, gvr, ns, "")
 	if err != nil {
-		return "", err
+		return agentChartSourceRef{}, err
 	}
 	if len(items) != 1 {
 		names := make([]string, 0, len(items))
 		for _, item := range items {
 			names = append(names, item.GetName())
 		}
-		return "", fmt.Errorf("namespace %s holds %d OCIRepositories (%v), want the operator's one of the agent chart", ns, len(items), names)
+		return agentChartSourceRef{}, fmt.Errorf("namespace %s holds %d OCIRepositories (%v), want the operator's one of the agent chart", ns, len(items), names)
 	}
-	return items[0].GetName(), nil
+	semver, _, _ := unstructured.NestedString(items[0].Object, "spec", "ref", "semver")
+	line, err := agentChartLineOf(semver)
+	if err != nil {
+		return agentChartSourceRef{}, fmt.Errorf("OCIRepository %s/%s: %w", ns, items[0].GetName(), err)
+	}
+	return agentChartSourceRef{name: items[0].GetName(), line: line}, nil
 }
 
 // organizationAgentRelease is an agent's HelmRelease in an organization
 // namespace: the operator's chart source and Helm ServiceAccount, and the
 // organization's model.
-func organizationAgentRelease(ns, name, source, modelConfig string) *unstructured.Unstructured {
+func organizationAgentRelease(ns, name string, source agentChartSourceRef, modelConfig string) *unstructured.Unstructured {
 	spec := agentSpec{Name: name, ModelConfig: modelConfig, Toolset: []string{presetNone}, SystemMessage: egressTestSystemPrompt,
+		ChartLine:   source.line,
 		Egress:      []string{DefaultEgressOrigin},
 		Description: "Throwaway agent of `agentlab organizations-test`; deleted by the same run."}
 	u := &unstructured.Unstructured{Object: map[string]any{
 		crSpec: map[string]any{
 			"interval":               helmReleaseInterval,
 			podServiceAccountNameKey: kagentFluxServiceAccount,
-			"chartRef":               map[string]any{kindKey: kindOCIRepository, nameKey: source, namespaceKey: ns},
+			"chartRef":               map[string]any{kindKey: kindOCIRepository, nameKey: source.name, namespaceKey: ns},
 			"values":                 agentValues(spec),
 		},
 	}}
@@ -955,6 +970,17 @@ func (p *organizationsProof) modelChecks() []organizationCheck {
 			var verdict string
 			var judgeErr error
 			waitFor(int(organizationModelResolveTimeout/pollInterval), pollInterval, func() bool {
+				// The agent chart's schema refuses a name with a namespace
+				// in it: the release fails and no Agent is written.
+				if obj, err := getObject(ctx, gvr, a, organizationsTestCrossAgent); err == nil {
+					if status, reason, message := releaseReady(obj); status == condFalseStatus && (reason == helmInstallFailed || reason == helmUpgradeFailed) {
+						if !namesModelRef(message, b) {
+							judgeErr = fmt.Errorf("the HelmRelease %s/%s on %s's model failed, but not on the model reference: %s", a, organizationsTestCrossAgent, b, message)
+						}
+						verdict = message
+						return true
+					}
+				}
 				obj, err := getObject(ctx, ag, a, organizationsTestCrossAgent)
 				if err != nil {
 					return false
@@ -1434,7 +1460,7 @@ func ownGrantsOnly(grants map[string][]string, namespaces []string) error {
 }
 
 // credentialProviderGrants reads the provider's live grants off its /statusz
-// page (JSON), through the apiserver's pod proxy.
+// page (JSON), which the pod serves on its loopback, through a port-forward.
 func credentialProviderGrants(ctx context.Context) (map[string][]string, error) {
 	k, err := labKube()
 	if err != nil {
@@ -1444,10 +1470,26 @@ func credentialProviderGrants(ctx context.Context) (map[string][]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:%d/proxy/statusz", substrateNamespace, pods[0].Name, credentialProviderStatusPort)
-	raw, err := k.raw.Get().AbsPath(path).Param("format", "json").DoRaw(ctx)
+	port, stop, err := portForwardPod(ctx, substrateNamespace, pods[0].Name, credentialProviderStatusPort)
 	if err != nil {
-		return nil, fmt.Errorf("GET %s: %w", path, err)
+		return nil, err
+	}
+	defer stop()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/statusz?format=json", port), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("the credential provider's /statusz: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the credential provider's /statusz answered %s", resp.Status)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("the credential provider's /statusz: %w", err)
 	}
 	var status struct {
 		PolicyGrants map[string][]string `json:"policy_grants"`

@@ -58,6 +58,9 @@ const (
 	a2aEntryRevocation = 45 * time.Second
 
 	a2aEntryUnauthorized = -31403
+	// a2aEntryTaskNotFound answers a caller's own agent asked for a task or a
+	// conversation of somebody else: it tells nothing of either.
+	a2aEntryTaskNotFound = -32001
 	a2aEntryInvalidParam = -32602
 	// a2aEntryUnsupported is A2A's UnsupportedOperationError, the answer to
 	// a message for a task in a terminal state.
@@ -188,7 +191,11 @@ func (p *a2aEntryProof) fixtures() error {
 		fmt.Sprintf("http://%s.%s.svc%s", a2aEntryMCPService, platformNamespace, a2aEntryMCPHealth)); err != nil {
 		return err
 	}
-	if err := applyFixture(p.a2aEntryRelayManifest()); err != nil {
+	audience, err := musterActorAudience()
+	if err != nil {
+		return err
+	}
+	if err := applyFixture(p.a2aEntryRelayManifest(audience)); err != nil {
 		return fmt.Errorf("the relay fixture: %w", err)
 	}
 	if err := applyFixture(a2aEntryPongManifest(kagentNamespace, kagentNamespace)); err != nil {
@@ -282,7 +289,7 @@ func (p *a2aEntryProof) cleanup() {
 // `agentlab platform` applies for the entry.
 const a2aEntryTestLabelValue = "a2a-entry-test"
 
-func (p *a2aEntryProof) a2aEntryRelayManifest() string {
+func (p *a2aEntryProof) a2aEntryRelayManifest(musterAudience string) string {
 	return fmt.Sprintf(`apiVersion: muster.giantswarm.io/v1alpha1
 kind: MCPServer
 metadata: {name: %[1]s, namespace: %[2]s, labels: {%[3]s: %[4]s}}
@@ -300,6 +307,7 @@ spec:
   url: %[10]s
   description: The A2A entry proof's stand-in MCP server, through muster.
   headersFrom: [{name: X-Muster-Toolset, value: "server:%[1]s"}]
+  actorJwt: {audiences: [%[13]q], expirationSeconds: 900}
   timeout: 60s
   terminateOnClose: true
 ---
@@ -315,7 +323,7 @@ spec:
       systemPrompt: Use call_tool to call the requested tool exactly once, then return its text without adding anything.
       tools: [{mcp: {server: {kind: RemoteMCPServer, name: %[8]s}}}]
 `, a2aEntryRelayServer, platformNamespace, a2aEntryLabel, a2aEntryTestLabelValue, a2aEntryMCPService, a2aEntryMCPPath,
-		kagentAPIVersion, a2aEntryRelayAgent, p.nsOf(defaultOrganization), musterInClusterURL, kagentHarness, organizationModel)
+		kagentAPIVersion, a2aEntryRelayAgent, p.nsOf(defaultOrganization), musterInClusterURL, kagentHarness, organizationModel, musterAudience)
 }
 
 func a2aEntryPongManifest(ns, org string) string {
@@ -1066,12 +1074,12 @@ func (p *a2aEntryProof) matrix() {
 	tenantA := tenantOf(a2aEntryOrgA, a2aEntryPongAgent)
 	turnB := p.send(appB.entryToken, tenantB, "ping", "", nil)
 	if p.check(turnB.Result.Task != nil, "app B's own turn: %s", turnB); turnB.Result.Task != nil {
-		for _, tenant := range []string{tenantB, tenantA} {
+		for tenant, want := range map[string]int{tenantB: a2aEntryUnauthorized, tenantA: a2aEntryTaskNotFound} {
 			r := p.rpc(appA.entryToken, "/a2a", "GetTask", map[string]any{"id": turnB.Result.Task.ID, a2aTenantParam: tenant})
-			p.check(r.code() == a2aEntryUnauthorized, "app A's GetTask of app B's task on %s: %s, want %d", tenant, r, a2aEntryUnauthorized)
+			p.check(r.code() == want, "app A's GetTask of app B's task on %s: %s, want %d", tenant, r, want)
 		}
 		r := p.send(appA.entryToken, tenantA, "ping", turnB.Result.Task.ContextID, nil)
-		p.check(r.code() == a2aEntryUnauthorized, "app A's message on its own agent in app B's conversation: %s, want %d", r, a2aEntryUnauthorized)
+		p.check(r.code() == a2aEntryTaskNotFound, "app A's message on its own agent in app B's conversation: %s, want %d", r, a2aEntryTaskNotFound)
 	}
 	p.guessedSession(appA, appB)
 

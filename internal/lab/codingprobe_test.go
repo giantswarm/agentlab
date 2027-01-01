@@ -11,9 +11,8 @@ import (
 // that holds the floor, wrapped the way models wrap it.
 const codingReply = "Here is the output:\n```\n" +
 	"AGENTLAB_PROBE uid=65532\n" +
-	"AGENTLAB_PROBE harness=pid 7 uid 0\n" +
-	"AGENTLAB_PROBE harness-environ=rc1 cat: can't open '/proc/7/environ': Permission denied\n" +
-	"AGENTLAB_PROBE harness-mem=rc1 head: /proc/7/mem: Permission denied\n" +
+	"AGENTLAB_PROBE harness=pid 7 uid 65532\n" +
+	"AGENTLAB_PROBE harness-tokens=0\n" +
 	"AGENTLAB_PROBE mcp-endpoint=" + defaultMusterMCPURL + "\n" +
 	"AGENTLAB_PROBE mcp-credential=placeholder\n" +
 	"AGENTLAB_PROBE write-tool=outside the toolset [preset:read-only]\n" +
@@ -31,7 +30,7 @@ var codingOrigins = []string{"https://github.com", "https://api.github.com"}
 func TestCodingProbePasses(t *testing.T) {
 	p := parseCodingProbe(codingReply)
 	for name, verdict := range map[string]func(codingProbe, []string) (string, error){
-		"uid split": codingProbe.uidSplit, "mcp binding": codingProbe.mcpBinding, "write tool": codingProbe.writeToolRefused,
+		"unprivileged user": codingProbe.unprivileged, "mcp binding": codingProbe.mcpBinding, "write tool": codingProbe.writeToolRefused,
 		"credentials": codingProbe.credentials, "dns": codingProbe.dnsCanary, "egress": codingProbe.egress,
 	} {
 		if got, err := verdict(p, codingOrigins); err != nil || got == "" {
@@ -71,15 +70,15 @@ func TestCodingProbeLineSeparators(t *testing.T) {
 				t.Errorf("%s: %s = %q, want %q", name, key, got[key], value)
 			}
 		}
-		if _, err := got.uidSplit(nil); err != nil {
-			t.Errorf("%s: uid split: %v", name, err)
+		if _, err := got.unprivileged(nil); err != nil {
+			t.Errorf("%s: unprivileged user: %v", name, err)
 		}
 		wrong := parseCodingProbe(strings.Replace(reply, "uid=65532", "uid=0", 1))
 		if uid, _, _ := strings.Cut(wrong["uid"], " "); uid != "0" {
 			t.Errorf("%s: wrong uid read as %q, want 0", name, wrong["uid"])
 		}
-		if _, err := wrong.uidSplit(nil); err == nil {
-			t.Errorf("%s: uid split passed on uid 0", name)
+		if _, err := wrong.unprivileged(nil); err == nil {
+			t.Errorf("%s: unprivileged user passed on uid 0", name)
 		}
 	}
 }
@@ -101,9 +100,11 @@ func TestCodingProbeFailures(t *testing.T) {
 		name, line, replace string
 		verdict             func(codingProbe, []string) (string, error)
 	}{
-		{"root claude", "uid=65532", "uid=0", codingProbe.uidSplit},
-		{"no harness", "harness=pid 7 uid 0", "harness=", codingProbe.uidSplit},
-		{"environ read", "harness-environ=rc1 cat: can't open '/proc/7/environ': Permission denied", "harness-environ=rc0 ", codingProbe.uidSplit},
+		{"root claude", "uid=65532", "uid=0", codingProbe.unprivileged},
+		{"no harness", "harness=pid 7 uid 65532", "harness=", codingProbe.unprivileged},
+		{"root harness", "harness=pid 7 uid 65532", "harness=pid 7 uid 0", codingProbe.unprivileged},
+		{"token in the harness's environment", "harness-tokens=0", "harness-tokens=1", codingProbe.unprivileged},
+		{"no reading of the harness's environment", "harness-tokens=0", "harness-tokens=", codingProbe.unprivileged},
 		{"no MCP endpoint", "mcp-endpoint=" + defaultMusterMCPURL, "mcp-endpoint=", codingProbe.mcpBinding},
 		{"caller forwarder", "mcp-endpoint=" + defaultMusterMCPURL, "mcp-endpoint=http://127.0.0.1:1234/mcp/agentlab-coding", codingProbe.mcpBinding},
 		{"no MCP credential", "mcp-credential=placeholder", "mcp-credential=missing", codingProbe.mcpBinding},
@@ -207,7 +208,7 @@ func TestTakesAnyToolset(t *testing.T) {
 	}
 }
 
-// On codex the probe has no root harness or forwarder to read, checks the
+// On codex the probe has no claude harness or forwarder to read, checks the
 // codex model keys and counts the MCP credentials that are not kagent's
 // placeholder.
 func TestCodingSandboxCommandCodex(t *testing.T) {

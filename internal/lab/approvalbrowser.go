@@ -13,6 +13,33 @@ import (
 	"github.com/giantswarm/agentlab/internal/config"
 )
 
+// approvalLinkPattern finds the approval page in a refusal of muster's.
+var approvalLinkPattern = regexp.MustCompile(`https://[^\s"]+/approvals/[A-Za-z0-9_-]+`)
+
+// approvalLinkOf is the approval page err names when muster asks the person
+// about a call, "" for any other error.
+func approvalLinkOf(err error) string {
+	if err == nil || !strings.Contains(err.Error(), "approval_required") {
+		return ""
+	}
+	return approvalLinkPattern.FindString(err.Error())
+}
+
+// callServerJSONApproved calls tool on the session; when muster asks the
+// person about the call, user approves it on muster's page and the same call
+// runs once more.
+func callServerJSONApproved(session *musterSession, user *config.User, tool string, arguments map[string]any, out any) error {
+	err := session.callServerJSON(tool, arguments, out)
+	link := approvalLinkOf(err)
+	if link == "" {
+		return err
+	}
+	if err := approveInBrowser(link, user); err != nil {
+		return fmt.Errorf("approving %s: %w", tool, err)
+	}
+	return session.callServerJSON(tool, arguments, out)
+}
+
 func approveInBrowser(link string, user *config.User) error {
 	transport, err := labTLSTransport()
 	if err != nil {

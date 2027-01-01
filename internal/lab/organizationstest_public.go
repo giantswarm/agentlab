@@ -827,7 +827,7 @@ func (pub *organizationsPublic) publish() error {
 	}
 	for _, target := range pub.publicProofConnectorTargets() {
 		ns := target.namespace
-		if err := createPublicProofConnector(s, b, target); err != nil {
+		if err := createPublicProofConnector(s, p.cfg.AdminUser(), b, target); err != nil {
 			return err
 		}
 		state, err := waitTenantMCPServerState(ns, organizationsPublicMCPServer, mcpServerStateConnected)
@@ -859,8 +859,8 @@ type connectorTarget struct {
 	public    bool
 }
 
-func createPublicProofConnector(session *musterSession, organization string, target connectorTarget) error {
-	return writePublicProofConnector(session, "create_connector", organization, target, map[string]any{
+func createPublicProofConnector(session *musterSession, admin *config.User, organization string, target connectorTarget) error {
+	return writePublicProofConnector(session, admin, "create_connector", organization, target, map[string]any{
 		modeArg:            modeApply,
 		connectorPresetArg: "allow-all",
 		crSpec: map[string]any{
@@ -873,11 +873,12 @@ func createPublicProofConnector(session *musterSession, organization string, tar
 }
 
 // writePublicProofConnector calls connector-manager's tool on the fixture
-// connector in organization's target, as a dry run and then for real, and
+// connector in organization's target, as a dry run and then for real, admin
+// approving each call muster asks about, and
 // refuses an answer of another dry run, one that names another connector or
 // namespace, and a delete's that does not say it deleted: delete_connector
 // answers deleted, not the connector.
-func writePublicProofConnector(session *musterSession, tool, organization string, target connectorTarget, arguments map[string]any) error {
+func writePublicProofConnector(session *musterSession, admin *config.User, tool, organization string, target connectorTarget, arguments map[string]any) error {
 	arguments[organizationArg] = organization
 	arguments[publicArg] = target.public
 	arguments[nameKey] = organizationsPublicMCPServer
@@ -891,7 +892,7 @@ func writePublicProofConnector(session *musterSession, tool, organization string
 				Namespace string `json:"namespace"`
 			} `json:"connector"`
 		}
-		if err := session.callServerJSON(connectorManagerToolPrefix+tool, arguments, &result); err != nil {
+		if err := callServerJSONApproved(session, admin, connectorManagerToolPrefix+tool, arguments, &result); err != nil {
 			return fmt.Errorf("%s %s/%s (dry run %t): %w", tool, target.namespace, organizationsPublicMCPServer, dryRun, err)
 		}
 		if tool == deleteConnectorTool {
@@ -925,7 +926,7 @@ func (pub *organizationsPublic) connectorManagerDeletes() (string, error) {
 	}
 	targets := pub.publicProofConnectorTargets()
 	for _, target := range targets {
-		if err := writePublicProofConnector(s, deleteConnectorTool, b, target, map[string]any{modeArg: modeApply}); err != nil {
+		if err := writePublicProofConnector(s, p.cfg.AdminUser(), deleteConnectorTool, b, target, map[string]any{modeArg: modeApply}); err != nil {
 			return "", err
 		}
 		gone := waitFor(int(organizationsMusterSettle/pollInterval), pollInterval, func() bool {

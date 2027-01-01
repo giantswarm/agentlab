@@ -1,17 +1,10 @@
 package lab
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/Masterminds/semver/v3"
-	"gopkg.in/yaml.v3"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -31,150 +24,6 @@ import (
 // call that pauses. It is also the second release of the chart E7 keeps the
 // shared source for.
 const backstageTestHITLAgent = backstageTestAgent + "-hitl"
-
-// The chart value that gates every muster tool call behind a human approval
-// (spec.tools[].mcp.requireApproval on the binding), and the first chart
-// release that carries it.
-const (
-	musterRequireApprovalKey = "requireApproval"
-	agentChartWithApproval   = "1.1.0"
-	agentChartCatchUpTimeout = 2 * time.Minute
-	fluxReconcileAnnotation  = "reconcile.fluxcd.io/requestedAt"
-)
-
-// hitlFixtureWriter writes an agent whose muster binding requires approval:
-// the direct writer's HelmRelease with values.muster.requireApproval set. The
-// manifest is the direct writer's, re-read and extended — one apply, one
-// Helm revision.
-type hitlFixtureWriter struct{}
-
-func (hitlFixtureWriter) String() string {
-	return "a HelmRelease of the agent chart applied directly, its muster binding requiring approval (muster.requireApproval)"
-}
-
-func (hitlFixtureWriter) createAgent(spec agentSpec) (*agentWritten, error) {
-	audience, err := musterActorAudience()
-	if err != nil {
-		return nil, err
-	}
-	spec.MusterAudience = audience
-	manifest, err := hitlAgentManifest(spec)
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
-	defer cancel()
-	written := &agentWritten{HelmRelease: true}
-	if _, _, _, err := agentChartSource(); apierrors.IsNotFound(err) {
-		written.OCIRepository = true
-		manifest = agentOCIRepositoryManifest(agentChartRangeInUse()) + "---\n" + manifest
-	} else if err != nil {
-		return nil, err
-	}
-	if _, err := applyManifests(ctx, []byte(manifest)); err != nil {
-		return nil, err
-	}
-	return written, nil
-}
-
-// hitlAgentManifest is the direct writer's HelmRelease for the spec with
-// values.muster.requireApproval, which the chart renders as requireApproval
-// on the template's binding of the agent's own RemoteMCPServer.
-func hitlAgentManifest(spec agentSpec) (string, error) {
-	var release map[string]any
-	if err := yaml.Unmarshal([]byte(agentHelmReleaseManifest(spec)), &release); err != nil {
-		return "", fmt.Errorf("re-reading the direct writer's HelmRelease: %w", err)
-	}
-	releaseSpec, _ := release["spec"].(map[string]any)
-	values, _ := releaseSpec["values"].(map[string]any)
-	if values == nil {
-		return "", fmt.Errorf("the direct writer's HelmRelease carries no spec.values:\n%s", agentHelmReleaseManifest(spec))
-	}
-	muster, _ := values["muster"].(map[string]any)
-	if muster == nil {
-		muster = map[string]any{}
-	}
-	muster[musterRequireApprovalKey] = true
-	values["muster"] = muster
-	out, err := yaml.Marshal(release)
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
-}
-
-// ensureAgentChartCarriesApproval makes sure the namespace's shared chart
-// source has fetched a release with muster.requireApproval before any agent
-// of this run renders: the OCIRepository tracks 1.x and polls on its
-// interval, so a release published since is asked for with Flux's reconcile
-// request and waited for, bounded. Nothing of the source's spec changes.
-func ensureAgentChartCarriesApproval() error {
-	version, exists, err := agentChartArtifactVersion()
-	if err != nil {
-		return err
-	}
-	if !exists {
-		note("no OCIRepository %s in %s yet: the first create makes it, tracking the newest %s release", agentChartOCIRepository, kagentNamespace, agentChartRangeInUse())
-		return nil
-	}
-	if !chartVersionBelow(version, agentChartWithApproval) {
-		return nil
-	}
-	note("OCIRepository %s holds chart %s; muster.%s needs %s — requesting a reconcile", agentChartOCIRepository, version, musterRequireApprovalKey, agentChartWithApproval)
-	gvr, err := gvrFor(fluxOCIRepositoryResource)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
-	defer cancel()
-	patch := fmt.Sprintf(`{"metadata":{"annotations":{%q:%q}}}`, fluxReconcileAnnotation, time.Now().UTC().Format(time.RFC3339Nano))
-	if err := patchObject(ctx, gvr, kagentNamespace, agentChartOCIRepository, types.MergePatchType, []byte(patch)); err != nil {
-		return err
-	}
-	caught := waitFor(int(agentChartCatchUpTimeout/pollInterval), pollInterval, func() bool {
-		version, _, err = agentChartArtifactVersion()
-		return err == nil && !chartVersionBelow(version, agentChartWithApproval)
-	})
-	if err != nil {
-		return err
-	}
-	if !caught {
-		return fmt.Errorf("OCIRepository %s still holds chart %s after %s; the HITL fixture needs >= %s (muster.%s)", agentChartOCIRepository, version, agentChartCatchUpTimeout, agentChartWithApproval, musterRequireApprovalKey)
-	}
-	note("OCIRepository %s now holds chart %s", agentChartOCIRepository, version)
-	return nil
-}
-
-// agentChartArtifactVersion is the chart version the shared OCIRepository
-// last fetched (status.artifact.revision, `<version>@sha256:…`), "" while it
-// has none, and whether the source exists at all (the first create makes it).
-func agentChartArtifactVersion() (version string, exists bool, err error) {
-	obj, err := readKagentFluxObject(fluxOCIRepositoryResource, agentChartOCIRepository)
-	if apierrors.IsNotFound(err) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	revision, _, _ := unstructured.NestedString(obj.Object, "status", "artifact", "revision")
-	version, _, _ = strings.Cut(revision, "@")
-	return version, true, nil
-}
-
-// chartVersionBelow reports whether the fetched version is older than the
-// floor; an empty or unparsable version counts as below (the source has not
-// fetched anything the proof can rely on).
-func chartVersionBelow(version, floor string) bool {
-	v, err := semver.NewVersion(version)
-	if err != nil {
-		return true
-	}
-	f, err := semver.NewVersion(floor)
-	if err != nil {
-		return true
-	}
-	return v.LessThan(f)
-}
 
 // proveAgentPlatform is the whole Agent Platform proof over the signed-in
 // sessions: with managed models the Models page's read and write
@@ -211,9 +60,6 @@ func proveAgentPlatform(cfg *config.Config, sessions []*portalSession, existing 
 		}
 		cleanup()
 		defer cleanup()
-		if err := ensureAgentChartCarriesApproval(); err != nil {
-			return err
-		}
 	}
 
 	var verdicts []string
@@ -257,10 +103,10 @@ func proveAgentPlatform(cfg *config.Config, sessions []*portalSession, existing 
 	hitlSpec := agentSpec{
 		Name: backstageTestHITLAgent, ModelConfig: spec.ModelConfig, DisplayName: backstageTestDisplayName + " (hitl)", Toolset: spec.Toolset,
 		Description:   "Throwaway agent of `agentlab backstage-test` whose muster binding requires approval; deleted by the same run.",
-		SystemMessage: skillsTestSystemPrompt,
+		SystemMessage: skillsTestSystemPrompt, RequireApproval: true,
 	}
-	writer := hitlFixtureWriter{}
-	step("The HITL fixture %s: %s", hitlSpec.Name, writer)
+	writer := helmReleaseWriter{}
+	step("The HITL fixture %s: %s, its muster binding requiring approval (%s.tools)", hitlSpec.Name, writer, extraAgentSpecKey)
 	hitl, _, err := readyAgent(writer, hitlSpec, agentReadyTimeout)
 	if err != nil {
 		return err
@@ -271,7 +117,7 @@ func proveAgentPlatform(cfg *config.Config, sessions []*portalSession, existing 
 	if approval, err := templateRequiresApproval(hitlSpec.Name, hitlSpec.Name); err != nil {
 		return err
 	} else if !approval {
-		return fmt.Errorf("AgentTemplate %s binds RemoteMCPServer %s without requireApproval — the escape hatch did not reach the binding", hitlSpec.Name, hitlSpec.Name)
+		return fmt.Errorf("AgentTemplate %s binds RemoteMCPServer %s without requireApproval: the chart did not merge %s.tools", hitlSpec.Name, hitlSpec.Name, extraAgentSpecKey)
 	}
 	note("Ready on Harness %s; the binding of RemoteMCPServer %s requires approval", kagentHarness, hitlSpec.Name)
 	interrupted, err := proveHITLAndStop(primary, portalAgentRef{Namespace: kagentNamespace, Name: hitlSpec.Name})

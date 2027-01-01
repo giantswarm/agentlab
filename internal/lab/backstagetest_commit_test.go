@@ -11,14 +11,14 @@ import (
 func TestCommitStageBranches(t *testing.T) {
 	listing := strings.Join([]string{
 		"1111\trefs/heads/agent-manager/create-kagent-agentlab-commit",
-		"2222\trefs/heads/agent-manager/update-kagent-agentlab-commit",
+		"2222\trefs/heads/agent-manager/update-kagent-agentlab-commit_0a1b2c3d4e5f",
 		"3333\trefs/heads/agent-manager/delete-kagent-agentlab-commit",
 		"4444\trefs/heads/agent-manager/create-kagent-someone-else",
-		"5555\trefs/heads/agent-manager/create-kagent-agentlab-commit-seed",
+		"5555\trefs/heads/agent-manager/create-kagent-agentlab-commit-seed_0a1b2c3d4e5f",
 		"6666\trefs/heads/main",
 	}, "\n")
 	got := commitStageBranches(listing)
-	want := []string{"agent-manager/create-kagent-agentlab-commit", "agent-manager/delete-kagent-agentlab-commit", "agent-manager/update-kagent-agentlab-commit"}
+	want := []string{"agent-manager/create-kagent-agentlab-commit", "agent-manager/delete-kagent-agentlab-commit", "agent-manager/update-kagent-agentlab-commit_0a1b2c3d4e5f"}
 	if !slices.Equal(got, want) {
 		t.Errorf("commitStageBranches = %v, want %v", got, want)
 	}

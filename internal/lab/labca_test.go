@@ -49,4 +49,7 @@ func TestPlatformValuesTrustTheLabCAAtTheEgress(t *testing.T) {
 	if got := values.Substrate.AtenetEgress.UpstreamTrust.CABundle; strings.TrimSpace(got) != strings.TrimSpace(string(want)) {
 		t.Fatalf("substrate.atenetEgress.upstreamTrust.caBundle = %q, want the lab CA", got)
 	}
+	if !strings.Contains(string(out), "      logLevel: debug\n") {
+		t.Error("substrate.atenetEgress.agentgateway.logLevel is not debug: egress-test reads debug lines")
+	}
 }

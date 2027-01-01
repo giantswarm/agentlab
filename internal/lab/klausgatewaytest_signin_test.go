@@ -2,6 +2,7 @@ package lab
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -158,5 +159,30 @@ func TestHeldCallIn(t *testing.T) {
 				t.Errorf("heldCallIn = %s, %t; want %s, %t", held, ok, tc.held, tc.ok)
 			}
 		})
+	}
+}
+
+func TestJudgeSignInLink(t *testing.T) {
+	const (
+		server = "https://muster.example.com/oauth/proxy/start?server=a&state=s"
+		page   = "http://127.0.0.1:8080" + gatewayReturnPath
+	)
+	for name, tc := range map[string]struct {
+		link string
+		want string
+	}{
+		"unchanged":           {server, ""},
+		"with the return":     {server + "&redirect=" + url.QueryEscape(page+"?prompt=v"), ""},
+		"another return page": {server + "&redirect=" + url.QueryEscape("https://evil.example.com/"), "not the gateway's return page"},
+		"a longer path":       {server + "&redirect=" + url.QueryEscape(page+"x"), "not the gateway's return page"},
+		"another link":        {"https://muster.example.com/oauth/proxy/start?server=b&state=s", "nothing else"},
+	} {
+		err := judgeSignInLink(tc.link, server, page)
+		if tc.want == "" && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
 	}
 }

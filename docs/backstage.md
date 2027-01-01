@@ -343,8 +343,7 @@ kagent answers 409 "not yet settled", the turn's quiescence still running,
 bounded by the quiescence a turn is given).
 
 **HITL and Stop**, on a second agent the lab writes itself with
-`muster.requireApproval: true` (chart ≥ 1.1.0; the proof asks the shared
-`OCIRepository` to fetch a newer release when it holds an older one): a tool
+`requireApproval: true` on its muster binding (`extraAgentSpec.tools`): a tool
 prompt pauses the task in `input-required` with a `tool_approval_request` under
 the HITL extension; `POST …/answer` approving it, naming the task, resumes the
 same task — rounds until it completes; then a long turn is cancelled

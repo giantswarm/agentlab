@@ -104,8 +104,8 @@ func TestAwaitActorState(t *testing.T) {
 }
 
 // TestTurnFinalUsage: the usage of kagent's extension is read off the
-// metadata of the status update that ended the task, not off its status
-// message; a payload that does not decode is none.
+// metadata of the status update or the task that ended the turn, not off its
+// status message; a payload that does not decode is none.
 func TestTurnFinalUsage(t *testing.T) {
 	var payload, early, malformed map[string]any
 	require.NoError(t, json.Unmarshal([]byte(`{"inputTokens":120,"outputTokens":30,"cachedInputTokens":100,"totalTokens":150,"models":[{"model":"claude-sonnet","inputTokens":120,"outputTokens":30}]}`), &payload))
@@ -122,6 +122,12 @@ func TestTurnFinalUsage(t *testing.T) {
 	require.Equal(t, int64(100), usage.CachedInputTokens)
 	require.Equal(t, int64(150), usage.TotalTokens)
 	require.Equal(t, []modelUsage{{Model: "claude-sonnet", tokenCounts: tokenCounts{InputTokens: 120, OutputTokens: 30}}}, usage.Models)
+
+	snapshot := &turn{}
+	snapshot.observe(&a2a.Task{ID: "t1", Status: a2a.TaskStatus{State: a2a.TaskStateWorking}, Metadata: map[string]any{usageExtensionURI: early}})
+	require.Nil(t, snapshot.finalMeta)
+	snapshot.observe(&a2a.Task{ID: "t1", Status: a2a.TaskStatus{State: a2a.TaskStateCompleted}, Metadata: map[string]any{usageExtensionURI: payload}})
+	require.Equal(t, tr.finalMeta, snapshot.finalMeta)
 
 	_, ok = usageOf(map[string]any{usageExtensionURI: malformed})
 	require.False(t, ok)

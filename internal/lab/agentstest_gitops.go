@@ -101,6 +101,11 @@ func AgentsGitOpsTest(cfg *config.Config, email string) error {
 	if err != nil {
 		return err
 	}
+	removeRepository, err := applyGitRepositoryFixture()
+	if err != nil {
+		return err
+	}
+	defer removeRepository()
 	removeKustomization, err := applyGitOpsFixture(live)
 	if err != nil {
 		return err
@@ -172,6 +177,24 @@ func applyGitOpsRelease(name, helmRelease string) error {
 	}
 	note("HelmRelease %s/%s applied, %s=%s", kagentNamespace, name, gitopsFluxName, gitopsFluxFixture)
 	return nil
+}
+
+// applyGitRepositoryFixture applies the suspended GitRepository the fixture's
+// Kustomization names: agent-manager follows an agent applied from git to its
+// commit target through it. remove deletes it.
+func applyGitRepositoryFixture() (remove func(), err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), kubeReadTimeout)
+	defer cancel()
+	if _, err := applyManifests(ctx, gitRepositoryManifest(DefaultDevctlProofRepository, "main")); err != nil {
+		return nil, fmt.Errorf("applying the GitRepository %s/%s: %w", platformNamespace, gitopsFluxFixture, err)
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), gitopsFixtureWait)
+		defer cancel()
+		if err := deleteObject(ctx, gitRepositoryGVR, platformNamespace, gitopsFluxFixture, gitopsFixtureWait); err != nil {
+			note("cleanup: deleting the GitRepository %s/%s: %v", platformNamespace, gitopsFluxFixture, err)
+		}
+	}, nil
 }
 
 // readHelmReleaseObject reads an agent's HelmRelease object back.

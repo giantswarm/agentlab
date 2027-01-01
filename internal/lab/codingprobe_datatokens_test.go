@@ -20,7 +20,7 @@ func fakeJWT(typ string) string {
 // Claude Code's signed cache, at its one path and with nothing else
 // token-shaped in it, is admitted.
 func TestDataTokensCommand(t *testing.T) {
-	for _, tool := range strings.Fields("sh timeout base64 grep") {
+	for _, tool := range strings.Fields("sh timeout base64 find grep tr wc") {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("no %s on this machine", tool)
 		}
@@ -43,6 +43,8 @@ func TestDataTokensCommand(t *testing.T) {
 		{"a JWT without typ at the cache's path", map[string]string{cacheFile: `{"jws":"` + fakeJWT("") + `"}`}, "1"},
 		{"the signed cache and a token in the workspace", map[string]string{cacheFile: signed, "workspace/repo/.git/config": "url = https://x:" + ghToken + "@github.com/"}, "1"},
 		{"a file name with a space", map[string]string{"workspace/a b.txt": ghToken, "workspace/c.txt": fakeJWT("JWT")}, "2"},
+		{"a token after binary bytes", map[string]string{"data/state.sqlite": "\x00\xffkey " + ghToken}, "1"},
+		{"a token after binary bytes in the signed cache", map[string]string{cacheFile: signed + "\x00\xff" + ghToken}, "1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()

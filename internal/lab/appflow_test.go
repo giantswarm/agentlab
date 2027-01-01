@@ -187,7 +187,7 @@ func createOrgAgent(t *testing.T, adminToken string) {
 	source, err := organizationChartSource(ns)
 	require.NoError(t, err)
 	spec := agentSpec{
-		Name: appFlowAgent, ModelConfig: organizationModel, Toolset: []string{"server:" + server},
+		Name: appFlowAgent, ModelConfig: organizationModel, Toolset: []string{"server:" + server}, ChartLine: source.line,
 		SystemMessage: "You change the signed-in customer's product data export configuration with your tools.",
 		Description:   "Throwaway agent of the app-flow proof.",
 	}
@@ -195,7 +195,7 @@ func createOrgAgent(t *testing.T, adminToken string) {
 		crSpec: map[string]any{
 			"interval":               helmReleaseInterval,
 			podServiceAccountNameKey: kagentFluxServiceAccount,
-			"chartRef":               map[string]any{kindKey: kindOCIRepository, nameKey: source, namespaceKey: ns},
+			"chartRef":               map[string]any{kindKey: kindOCIRepository, nameKey: source.name, namespaceKey: ns},
 			"values":                 agentValues(spec),
 		},
 	}}

@@ -4,8 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/giantswarm/agentlab/internal/config"
 )
@@ -89,6 +91,18 @@ func TestWorkspacesSessionHarnessFor(t *testing.T) {
 			t.Errorf("the codex manifest misses %q:\n%s", want, manifest)
 		}
 	}
+	if strings.Contains(manifest, "egressPolicyRefs") {
+		t.Errorf("the manifest without policies names one:\n%s", manifest)
+	}
+	agent := struct {
+		Spec struct {
+			EgressPolicyRefs []struct{ Name string }
+		}
+	}{}
+	documents := strings.Split(workspacesAgentManifest(codex.agent, codex.name, codex.modelConfig, "probe", config.WorkspaceProviderGitHub), "\n---\n")
+	require.NoError(t, yaml.Unmarshal([]byte(documents[len(documents)-1]), &agent))
+	require.Len(t, agent.Spec.EgressPolicyRefs, 1)
+	require.Equal(t, config.WorkspaceProviderGitHub, agent.Spec.EgressPolicyRefs[0].Name)
 	if !strings.Contains(workspacesHarnessProbePrompt(codex.shellTool), "with your shell tool,") {
 		t.Errorf("the codex prompt does not name its shell tool")
 	}

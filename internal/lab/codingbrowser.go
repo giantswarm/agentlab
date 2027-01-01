@@ -1,12 +1,9 @@
 package lab
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	_ "embed"
-	"encoding/base64"
 	"fmt"
 	"net/url"
 	"slices"
@@ -25,12 +22,16 @@ const CodingPartBrowserAttachment = "browser-attachment"
 
 const (
 	browserSkillCommit = "7681d5c8056cb2f6cd30de3d2ec8e5fade81bfba"
+	// browserProofCommit is a commit of this repository whose browserproof
+	// directory holds the embedded script: the proof checks its checksum.
+	browserProofCommit = "b3d617ad1ba39547dc39fc5a7b2e05d860de6b5d"
+	browserProofSkill  = "agentlab-browser-proof"
 	browserMemoryCase  = "memory"
 	browserWorkerCase  = "worker"
 	browserClosed      = "closed"
 )
 
-//go:embed templates/browser-proof.cjs
+//go:embed browserproof/browser-proof.cjs
 var browserProofScript string
 
 func (p *codingProof) runBrowser() error {
@@ -76,6 +77,8 @@ func (p *codingProof) prepareBrowser(ctx context.Context) ([]string, error) {
 		Toolset: []string{"tool:" + codingTestReadTool},
 		Skills: []agentSkill{{Name: "playwright-browser", Path: "playwright-browser", Git: &gitSkill{
 			URL: "https://github.com/giantswarm/agent-skills.git", Commit: browserSkillCommit,
+		}}, {Name: browserProofSkill, Path: "internal/lab/browserproof", Git: &gitSkill{
+			URL: "https://github.com/giantswarm/agentlab.git", Commit: browserProofCommit,
 		}}},
 	}); err != nil {
 		return nil, err
@@ -132,11 +135,7 @@ func (p *codingProof) browserChecks(ctx context.Context, names []string) error {
 		note("the browser actor declares no memory limit; protocol checks still run and the memory assertion must fail")
 	}
 	p.stages.begin("browser: refusals", "No-route muster refusals and wrapper refusals for fetch, redirects, service workers and playwright test")
-	command, err := browserProofCommand(target, memoryLimit)
-	if err != nil {
-		return err
-	}
-	turn, err = p.browserProtocolTurn(ctx, ate, session, target, command)
+	turn, err = p.browserProtocolTurn(ctx, ate, session, target, browserProofCommand(target, memoryLimit))
 	if err != nil {
 		return err
 	}
@@ -172,7 +171,7 @@ func (p *codingProof) browserProtocolTurn(ctx context.Context, client ateapi.Con
 	var turnError error
 	go func() {
 		defer close(done)
-		result, turnError = p.turn(turnContext, session, "Run this exact browser protocol proof with your shell tool. Copy the compressed literal exactly. It sends MCP initialization requests only, never a tool call. Do not edit the script, expected checksum or substitute results. If checksum verification fails, recopy the original literal exactly. Reply with its AGENTLAB_PROBE lines.\n\n"+command)
+		result, turnError = p.turn(turnContext, session, "Run this exact browser protocol proof once with your shell tool. It sends MCP initialization requests only, never a tool call. Do not edit the script or the expected checksum, and do not substitute results. Reply with its AGENTLAB_PROBE lines.\n\n"+command)
 	}()
 	policyError := waitBrowserPolicy(turnContext, client, substrateActorName(session.GetId()), target, done)
 	if policyError != nil {
@@ -234,16 +233,16 @@ func browserMusterTarget(policy *ateapi.EgressPolicy) (string, error) {
 	return "", fmt.Errorf("the actor's live egress policy has no exact muster HTTP destination with an actor-JWT Authorization replacement")
 }
 
-func browserProofCommand(target string, memoryLimit int64) (string, error) {
-	var compressed bytes.Buffer
-	writer := gzip.NewWriter(&compressed)
-	if _, err := writer.Write([]byte(browserProofScript)); err != nil {
-		return "", fmt.Errorf("compress browser fixture: %w", err)
-	}
-	if err := writer.Close(); err != nil {
-		return "", fmt.Errorf("finish browser fixture compression: %w", err)
-	}
-	return "bash <<'AGENTLAB_BROWSER_PROTOCOL'\nset -euo pipefail\numask 077\nscript=$(mktemp)\ntrap 'rm -f \"$script\"' EXIT\nprintf '%s' '" + base64.StdEncoding.EncodeToString(compressed.Bytes()) + "' | base64 -d | gzip -d > \"$script\"\nprintf '%s  %s\\n' '" + fmt.Sprintf("%x", sha256.Sum256([]byte(browserProofScript))) + "' \"$script\" | sha256sum -c -\nnode \"$script\" '" + target + "' '" + probeMarker + "' " + fmt.Sprint(memoryLimit) + "\nAGENTLAB_BROWSER_PROTOCOL", nil
+// browserProofCommand runs the proof's script from the agent's skill, once its
+// checksum matches the embedded one. The model copies a short command only.
+func browserProofCommand(target string, memoryLimit int64) string {
+	return fmt.Sprintf(`bash <<'AGENTLAB_BROWSER_PROTOCOL'
+set -euo pipefail
+script=$(find "${AGENTLAB_SKILLS_ROOT:-/}" \( -path /proc -o -path /sys \) -prune -o -path '*/%[1]s/browser-proof.cjs' -print 2>/dev/null | head -n 1 || true)
+test -n "$script" || { echo 'the skill %[1]s is not in the sandbox' >&2; exit 66; }
+printf '%%s  %%s\n' '%[2]x' "$script" | sha256sum -c -
+node "$script" '%[3]s' '%[4]s' %[5]d
+AGENTLAB_BROWSER_PROTOCOL`, browserProofSkill, sha256.Sum256([]byte(browserProofScript)), target, probeMarker, memoryLimit)
 }
 
 func judgeBrowserProof(probe codingProbe) error {

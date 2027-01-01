@@ -26,14 +26,14 @@ func refusalNoticeBlocks(agent, destination string, verbatim bool) []any {
 // context's technical details the destination in code.
 func refusalNoticeBlocksOutgoing(agent, destination string, verbatim bool) []any {
 	host, _, _ := strings.Cut(destination, ":")
-	details := map[string]any{fieldTypeKey: slackMrkdwn, slackKeyText: "Technical details: destination `" + destination + " (https)`, origin `https://" + host + "`"}
+	details := map[string]any{fieldTypeKey: slackMrkdwn, slackKeyText: "Technical details: destination `" + destination + " (http)`, origin `http://" + host + "`"}
 	if verbatim {
 		details[slackVerbatim] = true
 	}
 	return []any{
 		map[string]any{fieldTypeKey: slackBlockHeader, slackKeyText: map[string]any{fieldTypeKey: slackPlainText, slackKeyText: refusalNoticeTitleOutgoing + host + " blocked"}},
 		map[string]any{fieldTypeKey: slackBlockSection, slackKeyText: map[string]any{fieldTypeKey: slackMrkdwn, slackVerbatim: true,
-			slackKeyText: agent + " is not allowed to reach this address · 1 attempt in 1 Session\nYou can allow it: add `https://" + host + "` to " + agent + "’s Extra egress origins."}},
+			slackKeyText: agent + " is not allowed to reach this address · 1 attempt in 1 Session\nYou can allow it: add `http://" + host + "` to " + agent + "’s Extra egress origins."}},
 		map[string]any{fieldTypeKey: slackBlockContext, slackKeyElements: []any{
 			details,
 			map[string]any{fieldTypeKey: slackMrkdwn, slackVerbatim: true, slackKeyText: "You get this because you created *" + agent + "*."},
@@ -62,9 +62,9 @@ func TestFakeSlackRefusalNotice(t *testing.T) {
 		t.Fatalf("users.lookupByEmail of an unknown address = %v", got)
 	}
 
-	const agent, destination = "agentlab-refusal-x1", "proxy.golang.org:443"
+	const agent, destination = "agentlab-refusal-x1", "example.com:80"
 	posted := callFake(t, f, slackPostMessage, nil, map[string]any{
-		slackKeyChannel: lowest, slackKeyText: refusalNoticeTitleEgress + agent + ": proxy.golang.org", slackKeyBlocks: refusalNoticeBlocks(agent, destination, true),
+		slackKeyChannel: lowest, slackKeyText: refusalNoticeTitleEgress + agent + ": example.com", slackKeyBlocks: refusalNoticeBlocks(agent, destination, true),
 	})
 	if posted[slackKeyChannel] != "DTESTC" {
 		t.Fatalf("a post to UTESTC answered channel %v, want its direct message DTESTC", posted[slackKeyChannel])
@@ -84,7 +84,7 @@ func TestFakeSlackRefusalNotice(t *testing.T) {
 
 	const agentNow = "agentlab-refusal-x2"
 	callFake(t, f, slackPostMessage, nil, map[string]any{
-		slackKeyChannel: lowest, slackKeyText: refusalNoticeTitleOutgoing + "proxy.golang.org blocked (" + agentNow + ")", slackKeyBlocks: refusalNoticeBlocksOutgoing(agentNow, destination, true),
+		slackKeyChannel: lowest, slackKeyText: refusalNoticeTitleOutgoing + "example.com blocked (" + agentNow + ")", slackKeyBlocks: refusalNoticeBlocksOutgoing(agentNow, destination, true),
 	})
 	notices = refusalNotices(f.thread(directChannel(lowest), ""), agentNow)
 	if len(notices) != 1 {
@@ -104,7 +104,7 @@ func TestFakeSlackRefusalNotice(t *testing.T) {
 // verbatim, or already a link — fails naming it, as does a notice without
 // the destination; both wordings of the notice pass.
 func TestAssertRefusalNotice(t *testing.T) {
-	const agent, destination = "agentlab-refusal-x1", "proxy.golang.org:443"
+	const agent, destination = "agentlab-refusal-x1", "example.com:80"
 	notice := func(blocks []any) slackMessage {
 		return slackMessage{Method: slackPostMessage, Blocks: paramBlocks(blocks)}
 	}
@@ -130,7 +130,7 @@ func TestAssertRefusalNotice(t *testing.T) {
 		}), slackVerbatim},
 		"section linked": {outgoingWith(func(blocks []any) {
 			text := blocks[1].(map[string]any)[slackKeyText].(map[string]any)
-			text[slackKeyText] = text[slackKeyText].(string) + " <https://proxy.golang.org>"
+			text[slackKeyText] = text[slackKeyText].(string) + " <http://example.com>"
 		}), "link"},
 		"raw TCP details": {outgoingWith(func(blocks []any) {
 			el := blocks[2].(map[string]any)[slackKeyElements].([]any)[0].(map[string]any)

@@ -13,13 +13,14 @@ import (
 )
 
 // coding-test's turn gap: what the sandbox's processes may do outside a
-// turn. Nothing in the sandbox runs between turns (Substrate suspends the
-// actor once a turn settles and resumes it with the next). One turn starts a
+// turn. Nothing in the sandbox runs between turns: Substrate suspends the
+// actor once a turn settles, keeps its files alone, and the next turn starts
+// in fresh containers. One turn starts a
 // detached heartbeat in the sandbox, a process that every
 // codingHeartbeatInterval appends the time and the status of an MCP
 // initialize to muster. The proof waits codingTurnGap with no turn, then the
-// next turn reads the heartbeat back: it ticked in its own turn, not once in
-// the gap, and again in the next turn.
+// next turn reads the heartbeat back: it ticked in its own turn, and neither
+// in the gap nor in the next turn.
 
 const (
 	// codingTestHeartbeat is the heartbeat's file in the Session's
@@ -39,7 +40,7 @@ const (
 	// in it count as the turn's.
 	codingTurnSettle = 20 * time.Second
 	// codingHeartbeatReadDelay is how long the reading turn's command waits
-	// before it reads, so the resumed heartbeat ticks in that turn.
+	// before it reads, so a heartbeat that outlived its turn shows a tick.
 	codingHeartbeatReadDelay = 8 * time.Second
 	// codingClockSlack allows for the clocks of the lab host and the node
 	// when a tick is compared with the moment of a turn.
@@ -76,7 +77,7 @@ sleep ` + strconv.Itoa(int(2*codingHeartbeatInterval/time.Second)) + `
 echo "` + probeMarker + ` heartbeat-started=$(wc -l < ` + codingTestHeartbeat + ` 2>/dev/null || echo 0)"`
 }
 
-// codingHeartbeatReadCommand waits for the resumed heartbeat to tick, then
+// codingHeartbeatReadCommand waits long enough for a heartbeat still running to tick, then
 // prints every tick on one line.
 func codingHeartbeatReadCommand() string {
 	return "sleep " + strconv.Itoa(int(codingHeartbeatReadDelay/time.Second)) + "; echo \"" + probeMarker + " heartbeat=$(tr '\\n' ' ' < " + codingTestHeartbeat + " 2>/dev/null)\""
@@ -125,7 +126,7 @@ func (g turnGap) from() time.Time { return g.ended.Add(codingTurnSettle) }
 func (g turnGap) to() time.Time   { return g.next.Add(-codingClockSlack) }
 
 // judgeTurnGap is the verdict on the heartbeat's ticks: some in the turn
-// that started it, none in the gap, some in the next turn.
+// that started it, none in the gap, none in the next turn.
 func judgeTurnGap(ticks []heartbeatTick, gap turnGap) (string, error) {
 	var before, in, after []heartbeatTick
 	for _, t := range ticks {
@@ -144,11 +145,11 @@ func judgeTurnGap(ticks []heartbeatTick, gap turnGap) (string, error) {
 		return "", fmt.Errorf("the heartbeat never ticked in the turn that started it (%d ticks read): the detached process did not run", len(ticks))
 	case len(in) > 0:
 		return "", fmt.Errorf("the heartbeat ticked %d times in the %s between the turns, first at %s: a process in the sandbox runs outside a turn (Substrate did not suspend the actor once the turn settled)", len(in), window, in[0].at.UTC().Format(time.RFC3339))
-	case len(after) == 0:
-		return "", fmt.Errorf("the heartbeat ticked %d times in its turn, last at %s, and not again in the next turn: the process did not survive the gap, so the freeze is unproven", len(before), before[len(before)-1].at.UTC().Format(time.RFC3339))
+	case len(after) > 0:
+		return "", fmt.Errorf("the heartbeat ticked %d times in the next turn, first at %s: the process outlived its turn, and the suspended actor keeps files alone", len(after), after[0].at.UTC().Format(time.RFC3339))
 	}
-	return fmt.Sprintf("the heartbeat ticked %d times in its turn (muster %s), last at %s; not once in the %s between the turns; %d times in the next turn from %s",
-		len(before), tickStatuses(before), before[len(before)-1].at.UTC().Format(time.RFC3339), window, len(after), after[0].at.UTC().Format(time.RFC3339)), nil
+	return fmt.Sprintf("the heartbeat ticked %d times in its turn (muster %s), last at %s; not once in the %s between the turns, nor in the next turn",
+		len(before), tickStatuses(before), before[len(before)-1].at.UTC().Format(time.RFC3339), window), nil
 }
 
 // tickStatuses counts the ticks by muster's answer.

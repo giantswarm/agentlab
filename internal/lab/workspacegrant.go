@@ -394,7 +394,11 @@ func readSessionAdmission(ctx context.Context) string {
 		return ""
 	}
 	cm, err := k.clientset.CoreV1().ConfigMaps(kagentNamespace).Get(ctx, kagentControllerConfigMap, metav1.GetOptions{})
-	if err != nil || cm.Data[admissionJWKSURLKey] == "" {
+	if err != nil {
+		return "Session admission off (kagent's jwt admission unset)"
+	}
+	admission, err := sessionAdmissionJWT(cm.Data[kagentControllerConfigKey])
+	if err != nil || admission.JWKSURL == "" {
 		return "Session admission off (kagent's jwt admission unset)"
 	}
 	key := "no grant key Secret " + WorkspaceGrantSecretName
@@ -415,7 +419,7 @@ func readSessionAdmission(ctx context.Context) string {
 		}
 	}
 	return fmt.Sprintf("Session admission: kagent trusts %s (issuer %s), %s, %s",
-		cm.Data[admissionJWKSURLKey], cm.Data[admissionIssuerKey], key, harness)
+		admission.JWKSURL, admission.Issuer, key, harness)
 }
 
 // randomHex is n random bytes, hex-encoded.

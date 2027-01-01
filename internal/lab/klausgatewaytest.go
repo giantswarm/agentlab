@@ -353,7 +353,11 @@ func KlausGatewayTest(cfg *config.Config, email string, opts KlausGatewayTestOpt
 	}
 	step("Applying the fixtures in namespace %s: Agent %s on Harness %s (muster carrier %s with %s, requireApproval on the binding) and Agent %s on a Harness that does not exist (%s)",
 		kagentNamespace, klausGatewayTestAgent, opts.Harness, klausGatewayTestAgent, klausGatewayTestToolset, klausGatewayTestUnadmitted, klausGatewayNoHarness)
-	if _, err := applyManifests(context.Background(), []byte(klausGatewayFixtures(opts.ModelConfig, opts.Harness))); err != nil {
+	audience, err := musterActorAudience()
+	if err != nil {
+		return err
+	}
+	if _, err := applyManifests(context.Background(), []byte(klausGatewayFixtures(opts.ModelConfig, opts.Harness, audience))); err != nil {
 		return err
 	}
 	step("Waiting up to %s for %s Ready on Harness %s (the golden boot)", opts.ReadyTimeout, klausGatewayTestAgent, opts.Harness)
@@ -602,6 +606,10 @@ func KlausGatewayTest(cfg *config.Config, email string, opts KlausGatewayTestOpt
 			approvedAfter.rounds, approvedAfter.taskID, approvedAfter.finalState, excerpt(approvedAfter.answer, 80))
 	} else {
 		note("%s predates klaus-gateway %s, which keeps a parked message and a paused approval across a restart: steps 5c and 5d skipped", gw.version(), klausGatewayHeldSince)
+	}
+
+	if err := klausGatewayLostSessionProof(p, api, people.person); err != nil {
+		return err
 	}
 
 	// The component half (klausgatewaytest_component.go) while the meta
@@ -873,7 +881,7 @@ func seedBoltLink(path string, key []byte, slackUser string, link *musterlink.Li
 // decision, the Agent pairing the template with the named Harness — and a
 // second template and Agent whose Harness does not exist, so no Harness
 // runs it.
-func klausGatewayFixtures(modelConfig, harness string) string {
+func klausGatewayFixtures(modelConfig, harness, musterAudience string) string {
 	return fmt.Sprintf(`apiVersion: %[1]s
 kind: RemoteMCPServer
 metadata:
@@ -889,6 +897,9 @@ spec:
   headersFrom:
     - name: X-Muster-Toolset
       value: %[6]q
+  actorJwt:
+    audiences: [%[17]q]
+    expirationSeconds: 900
 ---
 apiVersion: %[1]s
 kind: AgentTemplate
@@ -931,9 +942,32 @@ spec:
 %[16]s`, agentTemplateAPIVersion, klausGatewayTestAgent, kagentNamespace, managedByLabel, managedByAgentlabValue,
 		klausGatewayTestToolset, klausGatewayMusterURL, klausGatewayTestDisplay, klausGatewayTestIcon,
 		modelConfig, klausGatewayTestPrompt, remoteMCPServerKind,
-		agentManifest(klausGatewayTestAgent, klausGatewayTestAgent, harness, map[string]string{displayNameAnnotation: klausGatewayTestDisplay, iconURLAnnotation: klausGatewayTestIcon}),
+		klausGatewayInlineAgent(modelConfig, harness),
 		klausGatewayTestUnadmitted, klausGatewayTestUnadmittedDisplay,
-		agentManifest(klausGatewayTestUnadmitted, klausGatewayTestUnadmitted, klausGatewayNoHarness, map[string]string{displayNameAnnotation: klausGatewayTestUnadmittedDisplay}))
+		agentManifest(klausGatewayTestUnadmitted, klausGatewayTestUnadmitted, klausGatewayNoHarness, map[string]string{displayNameAnnotation: klausGatewayTestUnadmittedDisplay}),
+		musterAudience)
+}
+
+// klausGatewayInlineAgent is the proof's Agent with its template inline, the
+// render of agent chart 4.x: agent-manager reads the tools a Session
+// is bound with from there, and binds an Agent that references its template to
+// preset:none.
+func klausGatewayInlineAgent(modelConfig, harness string) string {
+	manifest := agentManifest(klausGatewayTestAgent, klausGatewayTestAgent, harness, map[string]string{displayNameAnnotation: klausGatewayTestDisplay, iconURLAnnotation: klausGatewayTestIcon})
+	ref := fmt.Sprintf("    ref:\n      name: %s\n", klausGatewayTestAgent)
+	inline := fmt.Sprintf(`    inline:
+      description: "Throwaway agent of agentlab klaus-gateway-test (the Swarmgeist proof); deleted by the same run."
+      modelConfig:
+        name: %s
+      systemPrompt: %q
+      tools:
+        - mcp:
+            server:
+              kind: %s
+              name: %s
+            requireApproval: true
+`, modelConfig, klausGatewayTestPrompt, remoteMCPServerKind, klausGatewayTestAgent)
+	return strings.Replace(manifest, ref, inline, 1)
 }
 
 // klausGatewayNoHarness is the Harness the unadmitted fixture's Agent

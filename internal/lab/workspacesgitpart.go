@@ -36,7 +36,8 @@ import (
 //     the path, the setup record not set up again), the branch and the
 //     uncommitted file;
 //   - per Harness, a Session started without a workspace: gh api user and a
-//     git push to the repository refused, no GitHub token anywhere it looks.
+//     git push to the repository as the same person, through the Agent's
+//     EgressPolicy, no GitHub token anywhere it looks.
 //
 // The Sessions, the Agents, the workspace and every branch of the run are
 // removed on every path; a branch an interrupted run left is deleted first.
@@ -136,7 +137,7 @@ func workspacesGitPart(cfg *config.Config, opts WorkspacesTestOptions) error {
 		for _, r := range gp.runs {
 			done = append(done, fmt.Sprintf("%s (pull request %s by %s)", r.harness, r.pr, r.login))
 		}
-		fmt.Printf("\nWorkspaces git part passed on GitHub: from a Session in workspace %s on %s, git pushed and gh opened and closed a pull request on %s as the person, the push's actor and the pull request's author the person; no GitHub token in the sandbox beyond gh's placeholder; a Session paused on its question resumed in the same directory with its branch and uncommitted file; a Session without a workspace refused (gh api user and git push).\n",
+		fmt.Printf("\nWorkspaces git part passed on GitHub: from a Session in workspace %s on %s, git pushed and gh opened and closed a pull request on %s as the person, the push's actor and the pull request's author the person; no GitHub token in the sandbox beyond gh's placeholder; a Session paused on its question resumed in the same directory with its branch and uncommitted file; a Session without a workspace reached GitHub as the person too (gh api user and git push).\n",
 			gitWorkspace, strings.Join(done, " and "), gp.pr.pushed)
 	}
 	return p.close(err)
@@ -178,9 +179,9 @@ func (gp *gitProof) runStages(p *proofStages) error {
 		}
 	}
 
-	p.begin("git: no workspace", "Per Harness, a Session without a workspace: gh api user and a push to %s refused, no GitHub token", gp.pr.pushed)
-	for _, h := range gp.harnesses {
-		if err := gp.noWorkspace(h.name, h.agent); err != nil {
+	p.begin("git: no workspace", "Per Harness, a Session without a workspace: gh api user and a push to %s as the person, no GitHub token", gp.pr.pushed)
+	for i, h := range gp.harnesses {
+		if err := gp.noWorkspace(h.name, h.agent, gp.runs[i].login); err != nil {
 			return fmt.Errorf("on %s: %w", h.name, err)
 		}
 	}
@@ -226,7 +227,7 @@ func (gp *gitProof) preconditions(instance string) error {
 		return err
 	}
 	gp.set = &sessionSet{api: gp.api, manager: gp.admin.session}
-	if err := readyPartAgents(ctx, cfg, gp.admin.session, rig, gp.harnesses, gp.timeout); err != nil {
+	if err := readyPartAgents(ctx, cfg, gp.admin.session, rig, instance, gp.harnesses, gp.timeout); err != nil {
 		return err
 	}
 	if res := sideloadImages(cfg, hostPullImages([]string{workspacesTestGitImage})); res.n > 0 {
@@ -385,7 +386,7 @@ func gitWriteCommand(repo, branch string) string {
 }
 
 // gitBareCommand is the turn of a Session without a workspace: gh's user
-// and a push to repo from a repository of its own, both expected refused.
+// and a push to repo from a repository of its own, both as the person.
 func gitBareCommand(repo, branch string) string {
 	return gitShell +
 		`m pwd "$(pwd)"; ` +
@@ -474,17 +475,19 @@ func judgeGitTokenScan(v map[string]string) error {
 	return nil
 }
 
-// judgeGitBare is the verdict on a Session without a workspace: gh's user
-// and the push refused, no GitHub token anywhere it looked.
-func judgeGitBare(v map[string]string) error {
+// judgeGitBare is the verdict on a Session without a workspace: gh's user the
+// person login and the push accepted, no GitHub token anywhere it looked. The
+// Agent's EgressPolicy, not the workspace, gives a Session the person's
+// GitHub login.
+func judgeGitBare(v map[string]string, login string) error {
 	if err := judgeGitTokenScan(v); err != nil {
 		return err
 	}
 	switch {
-	case rcOK(v[gitProbeGHUser]):
-		return fmt.Errorf("gh api user answered %q: a Session without a workspace reached GitHub as someone", v[gitProbeGHUser])
-	case rcOK(v[gitProbePush]):
-		return fmt.Errorf("the push answered %q: a Session without a workspace pushed", v[gitProbePush])
+	case v[gitProbeGHUser] != "rc0 "+login+" User":
+		return fmt.Errorf("gh api user answered %q in a Session without a workspace, want the person %s", v[gitProbeGHUser], login)
+	case !rcOK(v[gitProbePush]):
+		return fmt.Errorf("the push of a Session without a workspace answered %q, want it accepted as the person", v[gitProbePush])
 	}
 	return nil
 }
@@ -581,7 +584,7 @@ func (gp *gitProof) setUp(id string) (time.Time, error) {
 
 // noWorkspace starts the Harness's Session without a grant and runs the
 // bare turn.
-func (gp *gitProof) noWorkspace(harness, agent string) error {
+func (gp *gitProof) noWorkspace(harness, agent, login string) error {
 	id, err := startAgentSession(gp.admin.session, agent, "", gp.toolchains...)
 	if err != nil {
 		return err
@@ -600,7 +603,7 @@ func (gp *gitProof) noWorkspace(harness, agent string) error {
 	if err != nil {
 		return err
 	}
-	if err := judgeGitBare(v); err != nil {
+	if err := judgeGitBare(v, login); err != nil {
 		return fmt.Errorf("the Session %s: %w", id, err)
 	}
 	note("%s on %s, no workspace: gh api user %s; push %s; GH_TOKEN %s; no GitHub token in the environment or %s files", id, harness, v[gitProbeGHUser], v[gitProbePush], v[gitProbeGHToken], v[gitProbeTokenScanned])

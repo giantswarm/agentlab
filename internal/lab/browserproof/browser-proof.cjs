@@ -64,7 +64,8 @@ async function noRoute(origin) {
         console.log(JSON.stringify({ case: name, result, ...readings }));
         if (status === null) {
           assert.equal(result, 'TypeError');
-          assert(readings.failures.includes('net::ERR_FAILED'));
+          // Playwright can append the CORS reason to the error.
+          assert(readings.failures.some(failure => /^net::ERR_FAILED( \(CORS: \w+\))?$/.test(failure)));
           assert(!readings.responses.some(response => response.method === 'POST'));
           report(name, 'blocked');
         } else {

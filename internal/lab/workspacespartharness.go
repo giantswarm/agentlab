@@ -87,8 +87,10 @@ func (h workspacesSessionHarness) harnessObject(rig *workspaceAdmissionValues) s
 }
 
 // readyPartAgents applies one Agent per Harness, on its ModelConfig or the
-// kagent namespace's default, and waits for each to be Ready.
-func readyPartAgents(ctx context.Context, cfg *config.Config, s *musterSession, rig *workspaceAdmissionValues, harnesses []workspacesSessionHarness, timeout time.Duration) error {
+// kagent namespace's default, and waits for each to be Ready. Each names the
+// forge instance's EgressPolicy, without which its Sessions do not reach the
+// forge as the person.
+func readyPartAgents(ctx context.Context, cfg *config.Config, s *musterSession, rig *workspaceAdmissionValues, instance string, harnesses []workspacesSessionHarness, timeout time.Duration) error {
 	defaultModelConfig := ""
 	for _, h := range harnesses {
 		if h.name != claudeHarness && h.name != kagentHarness && !cfg.CodingHarnessRendered(h.name) {
@@ -113,7 +115,7 @@ func readyPartAgents(ctx context.Context, cfg *config.Config, s *musterSession, 
 				return err
 			}
 		}
-		if _, err := applyManifests(ctx, []byte(workspacesAgentManifest(h.agent, harness, modelConfig, fmt.Sprintf(workspacesHarnessSystemPrompt, h.shellTool)))); err != nil {
+		if _, err := applyManifests(ctx, []byte(workspacesAgentManifest(h.agent, harness, modelConfig, fmt.Sprintf(workspacesHarnessSystemPrompt, h.shellTool), instance))); err != nil {
 			return fmt.Errorf("applying the Agent %s: %w", h.agent, err)
 		}
 		boot, err := waitAgentReadyOn(h.agent, harness, timeout)

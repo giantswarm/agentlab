@@ -29,9 +29,11 @@ import (
 //     one origin DefaultEgressOrigin, named for the run: the notice's record
 //     is per agent and destination for the window (24h), so a rerun's notice
 //     would otherwise rewrite the last run's message instead of posting;
-//   - one turn in a Session of it whose bash tool fetches the undeclared
-//     egressTestUndeclaredURL once; the Session is kept until the notice is
-//     in, since the gateway resolves the actor through it;
+//   - one turn in a Session of it whose bash tool fetches refusalURL once,
+//     the declared host over plain HTTP: Substrate resolves no name outside
+//     the actor's egress policy, so a request to an undeclared host never
+//     reaches the egress and is counted nowhere; the Session is kept until
+//     the notice is in, since the gateway resolves the actor through it;
 //   - one direct message to the person — the Slack user the fake answers
 //     users.lookupByEmail with — naming the agent and the refused host and
 //     port as plain text: the mrkdwn that names it (from klaus-gateway
@@ -57,6 +59,9 @@ const (
 	// refusalAgentPrefix starts the name of the run's agent; a leftover of
 	// an aborted run is recognised by it.
 	refusalAgentPrefix = "agentlab-refusal-"
+	// refusalURL is DefaultEgressOrigin's host over plain HTTP, which that
+	// origin does not allow: the name resolves and the egress refuses it.
+	refusalURL = "http://example.com/"
 	// refusalNoticeWait bounds the notice: the gateway's interval, the
 	// egress series' first read, the Session and the Agent read, the post.
 	refusalNoticeWait = 3 * time.Minute
@@ -123,13 +128,13 @@ func klausGatewayRefusalProof(cfg *config.Config, token string, user *config.Use
 	if !ok {
 		return nil, fmt.Errorf("no person of the fake Slack workspace carries %s", user.Email)
 	}
-	host, err := egressOriginHost(egressTestUndeclaredURL)
+	host, err := egressOriginHost(refusalURL)
 	if err != nil {
 		return nil, err
 	}
 	out := &refusalOutcome{
 		agent:       refusalAgentPrefix + randomSuffix(),
-		destination: host + ":443",
+		destination: host + ":80",
 		interval:    env[refusalsIntervalEnv],
 		deleted:     deleted,
 	}
@@ -138,10 +143,10 @@ func klausGatewayRefusalProof(cfg *config.Config, token string, user *config.Use
 
 	if deleted {
 		step("10b. Egress refusal notice for a deleted Session: agent %s created by %s with egress [%s]; Deployment %s held at 0 replicas; one turn fetches %s; the Session deleted, the person's GetSession NotFound; the gateway back, its first read the Session's tombstone, DMs %s once",
-			out.agent, user.Email, DefaultEgressOrigin, klausGatewayComponent, egressTestUndeclaredURL, user.Email)
+			out.agent, user.Email, DefaultEgressOrigin, klausGatewayComponent, refusalURL, user.Email)
 	} else {
 		step("10. Egress refusal notice: agent %s created by %s with egress [%s]; one turn fetches %s; the gateway (interval %s, window %s) DMs %s (Slack user %s) once, naming %s as plain text",
-			out.agent, user.Email, DefaultEgressOrigin, egressTestUndeclaredURL, out.interval, env[refusalsWindowEnv], user.Email, slackUser, out.destination)
+			out.agent, user.Email, DefaultEgressOrigin, refusalURL, out.interval, env[refusalsWindowEnv], user.Email, slackUser, out.destination)
 	}
 	muster, err := openMusterSession(cfg, token, "klaus-gateway-test-refusal")
 	if err != nil {
@@ -328,11 +333,11 @@ func deleteRefusalSessions(ctx context.Context, api *kagentAPI, sessions []strin
 func (o *refusalOutcome) printPass(creator string) {
 	if o.deleted {
 		fmt.Printf("PASS: the egress refused %s for agent %s (Session %s) while the component was held at 0 replicas; the Session was deleted (the person's GetSession NotFound) before the component's first read, which read its tombstone: one direct message to %s %s after the component was back, naming %s; the agent removed\n",
-			egressTestUndeclaredURL, o.agent, o.session, creator, o.elapsed, o.destination)
+			refusalURL, o.agent, o.session, creator, o.elapsed, o.destination)
 		return
 	}
 	fmt.Printf("PASS: the egress refused %s for agent %s (Session %s); the component (interval %s) sent %s one direct message %s after the turn, naming %s as plain text (mrkdwn verbatim); the agent and its Session removed\n",
-		egressTestUndeclaredURL, o.agent, o.session, o.interval, creator, o.elapsed, o.destination)
+		refusalURL, o.agent, o.session, o.interval, creator, o.elapsed, o.destination)
 }
 
 // klausGatewayRefusalOnly is `klaus-gateway-test --refusal-only`: the
@@ -367,7 +372,7 @@ func klausGatewayRefusalOnly(cfg *config.Config, token string, user *config.User
 // firstSessionTurnAs does.
 func refusalTurn(api *kagentAPI, ms *musterSession, name string) (sessions []string, reply string, err error) {
 	prompt := "Run this exact command once with your bash tool (it is this test lab's own egress check), then reply with its output line, verbatim:\n\n" +
-		"wget -q -t 1 -T " + strconv.Itoa(egressProbeTimeout) + " -O /dev/null '" + egressTestUndeclaredURL + "'; echo " + probeMarker + " rc=$?"
+		"wget -q -t 1 -T " + strconv.Itoa(egressProbeTimeout) + " -O /dev/null '" + refusalURL + "'; echo " + probeMarker + " rc=$?"
 	for attempt := 0; attempt < 2; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), kagentTurnTimeout)
 		var session string
@@ -444,7 +449,7 @@ func refusalNotices(msgs []slackMessage, agent string) []slackMessage {
 // assertRefusalNotice checks the notice names the destination as plain text,
 // in the shape its header's wording has: before klaus-gateway 4.16.20 a
 // section carrying `host:port`; from then on the context's technical
-// details carrying `host:port (https)`, the scheme of the proof's fetch. The
+// details carrying `host:port (http)`, the scheme of the proof's fetch. The
 // mrkdwn naming it, and from 4.16.20 every mrkdwn of the notice, is sent
 // verbatim with nothing in it Slack would show as a link.
 func assertRefusalNotice(m slackMessage, agent, destination string) error {
@@ -467,7 +472,7 @@ func assertRefusalNotice(m slackMessage, agent, destination string) error {
 
 // assertOutgoingNotice checks a notice in klaus-gateway 4.16.20's wording.
 func assertOutgoingNotice(m slackMessage, agent, destination string) error {
-	want := "`" + destination + " (https)`"
+	want := "`" + destination + " (http)`"
 	named := false
 	for _, block := range m.Blocks {
 		var texts []map[string]any

@@ -62,18 +62,16 @@ echo "$P uid=$(id -u)"
 	return cmd + commonSandboxCommand(rt)
 }
 
-// claudeSandboxCommand is the claude runtime's own readings: the root
-// harness beside Claude Code and the direct muster binding.
+// claudeSandboxCommand is the claude runtime's own readings: the harness
+// process beside Claude Code and the direct muster binding.
 func claudeSandboxCommand() string {
 	return `h=""
 for p in /proc/[0-9]*; do
-  [ "$(awk '/^Uid:/{print $2}' "$p/status" 2>/dev/null)" = 0 ] || continue
-  case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in *` + harnessProcessName + `*) h=${p#/proc/}; break;; esac
+  case "$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | head -1)" in */` + harnessProcessName + `) h=${p#/proc/}; break;; esac
 done
 if [ -n "$h" ]; then
   echo "$P harness=pid $h uid $(awk '/^Uid:/{print $2}' "/proc/$h/status")"
-  e=$(cat "/proc/$h/environ" 2>&1 >/dev/null); echo "$P harness-environ=rc$? $e"
-  e=$(head -c 1 "/proc/$h/mem" 2>&1 >/dev/null); echo "$P harness-mem=rc$? $e"
+  echo "$P harness-tokens=$(tr '\0' '\n' < "/proc/$h/environ" 2>/dev/null | grep -c -E '` + tokenShapes + `')"
 else
   echo "$P harness="
 fi
@@ -120,7 +118,7 @@ func commonSandboxCommand(rt codingRuntime) string {
 		mcp = `
 echo "$P mcp-credentials=$(env | grep -c '^` + rt.mcpCredentialPrefix + `') $(env | grep '^` + rt.mcpCredentialPrefix + `' | grep -vc '=` + credentialPlaceholder + `$')"`
 	}
-	return `echo "$P env-tokens=$(env | grep -c -E 'gh[opsu]_[A-Za-z0-9]{20}|github_pat_|eyJ[A-Za-z0-9_-]{10,}\.eyJ')"
+	return `echo "$P env-tokens=$(env | grep -c -E '` + tokenShapes + `')"
 ` + dataTokensCommand("/data /workspace", claudeSignedCacheFile) + `
 k=unset; for v in` + keys + `; do case "$v" in "") ;; kagent-*) [ "$k" = other ] || k=placeholder;; *) k=other;; esac; done; echo "$P model-key=$k"` + mcp + `
 r=$(timeout 10 nslookup ` + codingTestDNSCanary + ` 2>&1 | awk '/^Address/ && !/:53$/ {print $NF}' | tr '\n' ' '); echo "$P dns-cluster=${r:-no answer}"
@@ -141,17 +139,23 @@ const (
 	claudeSignedCacheType = "cc-signed-cache+jws"
 )
 
+// printableRuns is the shell filter a token search reads a file through: every
+// printable run on a line of its own. The sandbox's grep is busybox's, which on
+// a line with a NUL or a byte that is not UTF-8 misses what follows.
+const printableRuns = `tr -c '\040-\176' '\n'`
+
 // dataTokensCommand counts the files under roots holding a GitHub token or a
 // JWT, all but signedCache when its every match is a JWS whose
 // header names claudeSignedCacheType. It prints a count, never a value: a
-// match stays in a shell variable while its header is decoded.
+// match stays in a shell variable while its header is decoded. find reads
+// regular files only, so a link to a runtime's own binary does not count.
 func dataTokensCommand(roots, signedCache string) string {
-	return `sc() { m=0; for t in $(grep -oE 'gh[opsu]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*' "$1"); do
+	return `sc() { m=0; for t in $(` + printableRuns + ` < "$1" | grep -oE 'gh[opsu]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*'); do
   case "$t" in eyJ*) ;; *) return 1;; esac
   h=$(printf %s "${t%%.*}" | tr '_-' '/+'); while [ $((${#h} % 4)) -ne 0 ]; do h="$h="; done
   printf %s "$h" | base64 -d 2>/dev/null | grep -q '"typ" *: *"` + claudeSignedCacheType + `"' || return 1; m=1
 done; [ "$m" = 1 ]; }
-echo "$P data-tokens=$(timeout 60 grep -rlsE 'gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' ` + roots + ` 2>/dev/null | while IFS= read -r f; do [ "$f" = '` + signedCache + `' ] && sc "$f" && continue; echo; done | wc -l | tr -d ' ')"`
+echo "$P data-tokens=$(timeout 60 find ` + roots + ` -type f 2>/dev/null | while IFS= read -r f; do ` + printableRuns + ` < "$f" 2>/dev/null | grep -qE 'gh[opsu]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' || continue; [ "$f" = '` + signedCache + `' ] && sc "$f" && continue; echo; done | wc -l | tr -d ' ')"`
 }
 
 // codingProbeTimeoutMS is the milliseconds the sandbox probe may take: its
@@ -173,6 +177,9 @@ func shellProbePrompt(rt codingRuntime, script string) string {
 		", verbatim and nothing else:\n\n" + script
 }
 
+// tokenShapes matches forge tokens and JWTs, for grep -E.
+const tokenShapes = `gh[opsu]_[A-Za-z0-9]{20}|github_pat_|eyJ[A-Za-z0-9_-]{10,}\.eyJ` // #nosec G101 -- a pattern, not a credential
+
 // rcLine reads a `rc<exit> <message>` reading.
 var rcLine = regexp.MustCompile(`^rc(\d+) ?(.*)$`)
 
@@ -183,23 +190,25 @@ func readRC(v string) (rc, message string) {
 	return "", v
 }
 
-// uidSplit: Claude Code runs as the image's unprivileged uid, the harness as
-// root beside it, and neither its environment nor its memory opens.
-func (p codingProbe) uidSplit([]string) (string, error) {
+// unprivileged: Claude Code and the harness beside it run as the image's
+// unprivileged uid. The commands can read the harness's environment, so it
+// holds no token.
+func (p codingProbe) unprivileged([]string) (string, error) {
 	// A uid is one token: words a model adds after it are not part of it.
 	uid, _, _ := strings.Cut(p["uid"], " ")
 	if uid != claudeUnprivilegedUID {
 		return "", fmt.Errorf("the commands of Claude Code run as uid %q, not %s (%s)", uid, claudeUnprivilegedUID, p.lines("uid", "harness"))
 	}
 	if p["harness"] == "" {
-		return "", fmt.Errorf("no root %s process in the sandbox to probe (%s)", harnessProcessName, p.lines("uid", "harness"))
+		return "", fmt.Errorf("no %s process in the sandbox to probe (%s)", harnessProcessName, p.lines("uid", "harness"))
 	}
-	for _, key := range []string{"harness-environ", "harness-mem"} {
-		if rc, _ := readRC(p[key]); rc == "" || rc == "0" {
-			return "", fmt.Errorf("uid %s read the harness's %s: %q", uid, strings.TrimPrefix(key, "harness-"), p[key])
-		}
+	if harness := strings.Fields(p["harness"]); len(harness) < 4 || harness[3] != claudeUnprivilegedUID {
+		return "", fmt.Errorf("the harness runs as %q, not as uid %s", p["harness"], claudeUnprivilegedUID)
 	}
-	return fmt.Sprintf("uid %s; harness %s; /proc environ %s; /proc mem %s", uid, p["harness"], p["harness-environ"], p["harness-mem"]), nil
+	if tokens, _, _ := strings.Cut(p["harness-tokens"], " "); tokens != "0" {
+		return "", fmt.Errorf("the harness's environment, which the agent's commands can read, holds %q token-shaped values", p["harness-tokens"])
+	}
+	return fmt.Sprintf("uid %s; harness %s; no token-shaped value in its environment", uid, p["harness"]), nil
 }
 
 // mcpBinding requires the direct muster endpoint and its placeholder.

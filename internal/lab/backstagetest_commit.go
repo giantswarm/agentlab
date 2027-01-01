@@ -58,6 +58,9 @@ const (
 	commitDirectory = "agent-manager"
 	// commitBranchPrefix starts every branch agent-manager opens.
 	commitBranchPrefix = "agent-manager/"
+	// commitHeadSeparator stands between the branch name of a verb on an
+	// agent and the random suffix of one write.
+	commitHeadSeparator = "_"
 )
 
 // gitRepositoryGVR is Flux's GitRepository, the version agent-manager reads.
@@ -333,14 +336,14 @@ func (cp *commitProof) delete(branch string) (*commitAnswer, error) {
 // opened as a GitHub login, its branch on the repository.
 func (cp *commitProof) assertPullRequest(a *commitAnswer, verb, base string) error {
 	c := a.Commit
-	wantBranch := commitBranchPrefix + verb + "-" + kagentNamespace + "-" + commitTestAgent
+	wantBranch := commitBranchPrefix + verb + "-" + kagentNamespace + "-" + commitTestAgent + commitHeadSeparator
 	switch {
 	case a.DryRun:
 		return fmt.Errorf("%s in mode commit answered a dry run", verb)
 	case c.Repository != cp.repo || c.Base != base:
 		return fmt.Errorf("the %s's pull request is on %s@%s, want %s@%s", verb, c.Repository, c.Base, cp.repo, base)
-	case c.Branch != wantBranch:
-		return fmt.Errorf("the %s's pull request comes from branch %q, want %s", verb, c.Branch, wantBranch)
+	case !strings.HasPrefix(c.Branch, wantBranch) || c.Branch == wantBranch:
+		return fmt.Errorf("the %s's pull request comes from branch %q, want %s and a suffix", verb, c.Branch, wantBranch)
 	case !strings.HasPrefix(c.PullRequest, measureGitURL+"/"+cp.repo+"/pull/") || c.Number <= 0:
 		return fmt.Errorf("the %s returned no pull-request link on %s: %q (number %d)", verb, cp.repo, c.PullRequest, c.Number)
 	case c.Author == "":
@@ -482,7 +485,8 @@ func commitStageBranches(lsRemote string) []string {
 			continue
 		}
 		b := strings.TrimPrefix(ref, "refs/heads/")
-		if strings.HasPrefix(b, commitBranchPrefix) && strings.HasSuffix(b, suffix) {
+		object, _, _ := strings.Cut(b, commitHeadSeparator)
+		if strings.HasPrefix(object, commitBranchPrefix) && strings.HasSuffix(object, suffix) {
 			branches = append(branches, b)
 		}
 	}

@@ -102,7 +102,7 @@ func mockLLMScript(devctlArguments string) []mockLLMTurn {
 	}
 	return append(devctl, []mockLLMTurn{
 		{name: "sandbox", prompt: "own sandbox check", command: codingSandboxCommand(codex), reply: "The sandbox check ran; its readings are the command's output."},
-		{name: "mcp", prompt: "Do not use a shell for this", tool: musterCallTool, arguments: musterCallToolArguments(codingTestReadTool), reply: "The tool answered; its answer is the call's output."},
+		{name: "mcp", prompt: "Do not use a shell for this", tool: musterCallTool, arguments: musterCallToolArguments(codingTestReadTool), echo: true},
 		{name: "heartbeat", prompt: "Start this test lab's heartbeat", command: codingHeartbeatCommand(), reply: "The heartbeat runs."},
 		{name: "heartbeat-read", prompt: "Read this test lab's heartbeat", command: codingHeartbeatReadCommand(), reply: "The heartbeat's ticks are the command's output."},
 		{name: "codeword", prompt: "Remember the code word", command: codingCodeWordCommand(), reply: "The file is written."},
@@ -279,7 +279,8 @@ func mockLLMMessageOf(name, text string) mockLLMItem {
 
 // mockLLMMatch is the script's answer to a request offering tools, whose
 // message items' texts by role are texts: a wait for an exec_command still
-// running, else a step of the matrix's delegation, else the first entry
+// running, else a step of the matrix's delegation, else the output of a
+// call decided between turns echoed, else the first entry
 // whose match the last input item (as JSON; the input itself when it is a
 // string) contains, its shell call on the shell tool offered; false for
 // none.
@@ -289,6 +290,9 @@ func mockLLMMatch(script []mockLLMScriptEntry, last string, texts map[string]str
 	}
 	if step, ok := mockLLMDelegation(last, texts, tools); ok {
 		return step, true
+	}
+	if mockLLMStandaloneOutput(last) {
+		return mockLLMScriptEntry{response: mockLLMEntry("standalone", "", mockLLMMessageOf("standalone", "")).response}.echoed(last), true
 	}
 	for _, entry := range script {
 		if strings.Contains(last, entry.match) {
@@ -323,6 +327,19 @@ func (e mockLLMScriptEntry) onShellTool(tools []string) mockLLMResponse {
 	call.Name, call.Arguments = mockLLMExecTool, string(arguments)
 	response.Output = []mockLLMItem{call}
 	return response
+}
+
+// mockLLMStandaloneOutput reports whether an input item is a tool's output
+// that answers no call id: the kagent harness hands codex the result of a call
+// the person decided on as the next turn's toolOutput, which names the tool
+// alone.
+func mockLLMStandaloneOutput(last string) bool {
+	var item struct {
+		Type   string `json:"type"`
+		Name   string `json:"name"`
+		CallID string `json:"call_id"`
+	}
+	return json.Unmarshal([]byte(last), &item) == nil && item.Type == mockLLMFunctionCallOutput && item.CallID == "" && item.Name != ""
 }
 
 // mockLLMExecRunning is how codex's exec_command and write_stdin report a

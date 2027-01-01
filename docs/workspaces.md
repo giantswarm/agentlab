@@ -400,8 +400,9 @@ GitHub.
    finds the same volume, working directory, branch and untracked file, the
    setup record's time unchanged (not set up again).
 5. **No workspace**, per Harness: a Session started without a grant;
-   `gh api user` and a `git push` to the pushed repository are refused, and
-   no GitHub token is anywhere it looks.
+   `gh api user` and a `git push` to the pushed repository answer as the
+   person, whose GitHub login the Agent's EgressPolicy gives every Session,
+   and no GitHub token is anywhere it looks.
 
 `--toolchains github[@<version>],…` starts every Session of the part with
 those toolchains through `start_session` (agent-manager's toolchains, see

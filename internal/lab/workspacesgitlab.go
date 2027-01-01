@@ -265,7 +265,7 @@ func (gp *gitlabProof) preconditions(email string) error {
 		return err
 	}
 	gp.sessions = &sessionSet{api: gp.adminAPI, manager: gp.admin.session}
-	if err := readyPartAgents(context.Background(), cfg, gp.admin.session, rig, []workspacesSessionHarness{gp.harness}, gp.timeout); err != nil {
+	if err := readyPartAgents(context.Background(), cfg, gp.admin.session, rig, config.WorkspaceProviderGitLab, []workspacesSessionHarness{gp.harness}, gp.timeout); err != nil {
 		return err
 	}
 	note("GitLab %s, project %s; signed in to muster as %s (GitLab person %s) and %s; the Agent %s Ready on Harness %s", gp.gl.URL, gp.repo, gp.adminUser.Email, gp.gl.Person, email, gp.harness.agent, gp.harness.name)

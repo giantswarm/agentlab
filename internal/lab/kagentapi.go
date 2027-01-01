@@ -1012,8 +1012,8 @@ type turn struct {
 	artifactText  map[a2a.ArtifactID]string
 	// statusText is the text of the status message the stream ended on: the
 	// agent's hint on a pause, its words on a failure; statusMeta is that
-	// message's metadata. finalMeta is the metadata of the update that
-	// ended the task (the task's usage, for one).
+	// message's metadata. finalMeta is the metadata of the update or the
+	// task that ended the turn (the task's usage, for one).
 	statusText string
 	statusMeta map[string]any
 	finalMeta  map[string]any
@@ -1074,6 +1074,9 @@ func (t *turn) observe(ev a2a.Event) {
 			t.addArtifact(artifact, false)
 		}
 		t.setStatus(e.Status)
+		if e.Status.State.Terminal() {
+			t.finalMeta = e.Metadata
+		}
 	case *a2a.TaskStatusUpdateEvent:
 		t.taskID, t.contextID = e.TaskID, e.ContextID
 		t.setStatus(e.Status)

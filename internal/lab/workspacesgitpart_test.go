@@ -55,23 +55,24 @@ func TestJudgeGitWrite(t *testing.T) {
 }
 
 func TestJudgeGitBare(t *testing.T) {
-	refused := map[string]string{gitProbeGHUser: "rc1 HTTP 401: Bad credentials", gitProbePush: "rc128 fatal: Authentication failed", gitProbeTokenScanned: "3"}
-	if err := judgeGitBare(refused); err != nil {
-		t.Fatalf("judgeGitBare(refused) = %v", err)
+	accepted := map[string]string{gitProbeGHUser: "rc0 octo User", gitProbePush: "rc0", gitProbeTokenScanned: "3"}
+	if err := judgeGitBare(accepted, "octo"); err != nil {
+		t.Fatalf("judgeGitBare(accepted) = %v", err)
 	}
 	for _, tc := range []struct {
 		name    string
 		change  map[string]string
 		wantErr string
 	}{
-		{"gh as someone", map[string]string{gitProbeGHUser: "rc0 octo User"}, "reached GitHub as someone"},
-		{"the push accepted", map[string]string{gitProbePush: "rc0"}, "pushed"},
+		{"gh refused", map[string]string{gitProbeGHUser: "rc1 HTTP 401: Bad credentials"}, "want the person octo"},
+		{"gh as someone else", map[string]string{gitProbeGHUser: "rc0 other User"}, "want the person octo"},
+		{"the push refused", map[string]string{gitProbePush: "rc128 fatal: Authentication failed"}, "accepted as the person"},
 		{"a token", map[string]string{gitProbeTokenFiles: "/data/x"}, "a GitHub token"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v := maps.Clone(refused)
+			v := maps.Clone(accepted)
 			maps.Copy(v, tc.change)
-			if err := judgeGitBare(v); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			if err := judgeGitBare(v, "octo"); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("judgeGitBare() = %v, want an error with %q", err, tc.wantErr)
 			}
 		})

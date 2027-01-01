@@ -56,16 +56,16 @@ func TestCodingStagesNeedsOrdered(t *testing.T) {
 func TestCodingStepRefused(t *testing.T) {
 	codex := codingRuntimes[config.CodingRuntimeCodex]
 	for step, want := range map[string]string{
-		"uid split":    "runs on the claude Harness alone",
-		"no-such":      `no stage "no-such" of coding-test on codex`,
-		modelField:     `no stage "model"`,
-		"instructions": "--step takes harnesses, write-time checks",
+		"unprivileged user": "runs on the claude Harness alone",
+		"no-such":           `no stage "no-such" of coding-test on codex`,
+		modelField:          `no stage "model"`,
+		"instructions":      "--step takes harnesses, write-time checks",
 	} {
 		_, err := codingStepPlan(step, codex)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("--step %q on codex: %v, want an error with %q", step, err, want)
 		}
-		if err != nil && strings.Contains(err.Error(), "uid split,") {
+		if err != nil && strings.Contains(err.Error(), "unprivileged user,") {
 			t.Errorf("--step %q on codex lists a claude stage: %v", step, err)
 		}
 	}

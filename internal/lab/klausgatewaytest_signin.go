@@ -43,13 +43,18 @@ const (
 
 	slackActionConnect       = "connector_connect"
 	slackActionSignInDecline = "sign_in_decline"
-	gatewayContinuing        = "Opened the sign-in link"
+	slackActionDone          = "elicitation_done"
+	// signInRedirectParam names where muster's sign-in page sends the browser
+	// afterwards; gatewayReturnPath is the gateway's page for it.
+	signInRedirectParam = "redirect"
+	gatewayReturnPath   = "/auth/slack/return"
+	gatewayContinuing   = "Done. The agent continues."
 	// musterToolCallLog is muster's boundary line for a tool call, its
 	// duration_s covering the sign-in wait (internal/aggregator/logging.go).
 	musterToolCallLog        = "tool call"
-	gatewaySignedInLine      = " signed in."
-	gatewayNotSignedInLine   = " did not sign in."
-	gatewayNotSignedIn       = "Not signed in"
+	gatewaySignedInLine      = " is done."
+	gatewayNotSignedInLine   = " chose not now."
+	gatewayNotSignedIn       = "Not now. The agent continues without it."
 	gatewayAnsweredElsewhere = "This was already answered elsewhere, so this answer was not sent to the agent."
 	outcomePromptAnswered    = "prompt_answered"
 	// portalAnsweredByAnother is the portal's 409 for an answer to a request
@@ -90,16 +95,19 @@ func checkSignInHold(opts KlausGatewayTestOptions) error {
 
 // signInSurfaces is one run of the part.
 type signInSurfaces struct {
-	cfg      *config.Config
-	user     *config.User
-	token    string
-	subject  string
-	api      *kagentAPI
-	slack    *slackProof
-	portal   *portalSession
-	harness  string
-	hold     time.Duration
-	verdicts []string
+	cfg     *config.Config
+	user    *config.User
+	token   string
+	subject string
+	api     *kagentAPI
+	slack   *slackProof
+	portal  *portalSession
+	harness string
+	hold    time.Duration
+	// returnPage is the gateway's return page, the one redirect its sign-in
+	// button may add to the server's link.
+	returnPage string
+	verdicts   []string
 }
 
 // klausGatewaySignInTest is the part: the fixture, the gateway on the host,
@@ -128,7 +136,8 @@ func klausGatewaySignInTest(cfg *config.Config, user *config.User, opts KlausGat
 		return err
 	}
 	defer api.close()
-	s := &signInSurfaces{cfg: cfg, user: user, token: token, subject: identity.subject, api: api, harness: opts.Harness, hold: opts.Hold}
+	s := &signInSurfaces{cfg: cfg, user: user, token: token, subject: identity.subject, api: api, harness: opts.Harness, hold: opts.Hold,
+		returnPage: gatewayCallbackBase(opts.Port) + gatewayReturnPath}
 	s.cleanup()
 	defer s.cleanup()
 
@@ -308,15 +317,15 @@ func (s *signInSurfaces) paused(t *slackThread, turn *slackTurn, before int) (*s
 	if task.Status.State != a2a.TaskStateAuthRequired || elicitation == nil {
 		return nil, fmt.Errorf("the thread shows a sign-in prompt for task %s but the controller has it %s without a url_elicitation_request", task.ID, task.Status.State)
 	}
-	if link != elicitation.URL {
-		return nil, fmt.Errorf("the sign-in button opens %s, not the url_elicitation_request's %s: the gateway must open the server's link unchanged", linkPath(link), linkPath(elicitation.URL))
+	if err := judgeSignInLink(link, elicitation.URL, s.returnPage); err != nil {
+		return nil, err
 	}
 	if shown := signInLinkShown(link); !strings.Contains(prompt.Text, shown) {
 		return nil, fmt.Errorf("the sign-in prompt does not show %q before the link is opened: %s", shown, excerpt(prompt.Text, 300))
 	}
-	note("task %s of Session %s paused at auth-required (status message %s); the prompt went to %s alone, showing its link %s whole and opening it unchanged",
+	note("task %s of Session %s paused at auth-required (status message %s); the prompt went to %s alone, showing its link %s whole and opening it with no change but the gateway's return page",
 		task.ID, session.GetId(), task.Status.Message.ID, prompt.Recipient, linkPath(link))
-	return &signInPause{turn: turn, prompt: prompt, link: link, session: session, task: task, before: len(msgs)}, nil
+	return &signInPause{turn: turn, prompt: prompt, link: withoutRedirect(link), session: session, task: task, before: len(msgs)}, nil
 }
 
 func (s *signInSurfaces) task(session *apiv1.Session, id string) (*a2a.Task, error) {
@@ -531,13 +540,13 @@ func (s *signInSurfaces) slackFirst(t *slackThread) error {
 }
 
 func (s *signInSurfaces) accepted(t *slackThread) error {
-	step("Accepted: the click on Sign in is the consent and resumes the same task with accept before the person signed in; the runtime's retry parks in muster's sign-in wait for %s, the sign-in then completes through Dex and muster on muster's own page, and the call runs once in the same task", s.hold)
+	step("Accepted: the click on Done resumes the same task with accept before the person signed in; the runtime's retry parks in muster's sign-in wait for %s, the sign-in then completes through Dex and muster on muster's own page, and the call runs once in the same task", s.hold)
 	paused, err := s.pause(t, signInTestPrompt)
 	if err != nil {
 		return err
 	}
 	decided := time.Now()
-	if err := s.slack.driver.click(t.user, paused.prompt, slackActionConnect); err != nil {
+	if err := s.slack.driver.click(t.user, paused.prompt, slackActionDone); err != nil {
 		return err
 	}
 	if !waitFor(int(klausGatewayReplyWait/slackPoll), slackPoll, func() bool { return responded(s.slack.fake, gatewayContinuing) }) {
@@ -587,7 +596,7 @@ func (s *signInSurfaces) accepted(t *slackThread) error {
 	if _, ok := findMessage(turn.msgs, "<@"+t.user+">"+gatewaySignedInLine); !ok {
 		return fmt.Errorf("the thread does not say %q: %s", "<@"+t.user+">"+gatewaySignedInLine, threadLine(turn.msgs))
 	}
-	s.pass("the click on Sign in resumed task %s with accept before the sign-in; the task stayed %s on its retry for the %s hold, muster holding the call %s before the sign-in began; the sign-in from the link, unchanged, ended on muster's page; the call ran once in the same task and the answer carried the fixture's tools",
+	s.pass("the click on Done resumed task %s with accept before the sign-in; the task stayed %s on its retry for the %s hold, muster holding the call %s before the sign-in began; the sign-in from the link ended on muster's page; the call ran once in the same task and the answer carried the fixture's tools",
 		paused.task.ID, parked, s.hold, held.Round(time.Second))
 	s.signOut()
 	restartOAuthFixture()
@@ -794,4 +803,37 @@ func responded(fake slackWorkspace, needle string) bool {
 		}
 	}
 	return false
+}
+
+// judgeSignInLink is the verdict on the sign-in button's link: the server's
+// own, whose redirect may only be the gateway's return page.
+func judgeSignInLink(link, server, returnPage string) error {
+	if withoutRedirect(link) != withoutRedirect(server) {
+		return fmt.Errorf("the sign-in button opens %s, not the url_elicitation_request's %s: the gateway may add its return page and nothing else", linkPath(link), linkPath(server))
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return fmt.Errorf("the sign-in button's link: %w", err)
+	}
+	if !u.Query().Has(signInRedirectParam) {
+		return nil
+	}
+	to, _, _ := strings.Cut(u.Query().Get(signInRedirectParam), "?")
+	if to != returnPage {
+		return fmt.Errorf("the sign-in button's link returns to %s, not the gateway's return page %s", to, returnPage)
+	}
+	return nil
+}
+
+// withoutRedirect is link without the redirect parameter, which the gateway
+// sets on a link of muster's to its own return page.
+func withoutRedirect(link string) string {
+	u, err := url.Parse(link)
+	if err != nil {
+		return link
+	}
+	q := u.Query()
+	q.Del(signInRedirectParam)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
