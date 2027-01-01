@@ -158,7 +158,7 @@ const DefaultAPIServerPort = 6443
 // image is the major.minor components.substrate installs) — a chart that
 // leaves the kagent range open across a Substrate release boots no golden
 // actor (agentlab#187).
-const DefaultChartVersion = "4.207.1"
+const DefaultChartVersion = "4.210.0"
 
 // ChartRepository is where the agent-platform chart releases live.
 const ChartRepository = "oci://gsoci.azurecr.io/charts/giantswarm/agent-platform"
@@ -861,15 +861,16 @@ type Workspaces struct {
 	// workspace-manager's public base URL carries the gateway port
 	// (WorkspaceManagerBaseURL) and the chart routes its host.
 	Provider string `yaml:"provider,omitempty"`
-	// GrantProvider is the instance whose App muster pins the
-	// workspace-manager's registration to (WorkspaceGrantProvider): a person
-	// grants that App once in muster, and muster attaches the person's token
-	// for it to every call of the manager's tools. Empty is the first
+	// GrantProvider is the instance whose App a person grants once in muster
+	// for the workspace-manager (WorkspaceGrantProvider): muster attaches
+	// the person's token for it to every call of the manager's tools. The
+	// registration names the App as a provider App (workspace-manager
+	// 0.19.0 and newer) or is pinned to it (before). Empty is the first
 	// instance of Provider, in the order WorkspaceProviders gives them.
-	// WorkspaceGrantProviderApps pins nothing: muster keeps one provider
-	// App per instance, side by side (WorkspaceProviderApps), and a person
-	// grants each once (core_auth_login app=<instance>); it takes two or
-	// more instances.
+	// WorkspaceGrantProviderApps names every instance: muster keeps one
+	// provider App of each, side by side (WorkspaceProviderApps), and a
+	// person grants each once (core_auth_login app=<instance>); it takes two
+	// or more instances.
 	GrantProvider string `yaml:"grantProvider,omitempty"`
 	// GitHub is the App behind the provider instance github.
 	GitHub WorkspaceGitHub `yaml:"github,omitempty"`
@@ -3040,9 +3041,10 @@ func (c *Config) WorkspaceProviders() []string {
 	return names
 }
 
-// WorkspaceGrantProvider is the instance muster pins the workspace-manager's
-// registration to: platform.workspaces.grantProvider, or the first instance;
-// "" with workspaces off and with WorkspaceProviderApps, which pins none.
+// WorkspaceGrantProvider is the one instance whose App a person grants in
+// muster for the workspace-manager: platform.workspaces.grantProvider, or the
+// first instance; "" with workspaces off and with WorkspaceProviderApps,
+// which takes every instance's.
 func (c *Config) WorkspaceGrantProvider() string {
 	names := c.WorkspaceProviders()
 	if len(names) == 0 || c.WorkspaceProviderApps() {
@@ -3054,11 +3056,11 @@ func (c *Config) WorkspaceGrantProvider() string {
 	return names[0]
 }
 
-// WorkspaceProviderApps reports whether muster keeps one provider App per
-// instance, side by side, with the workspace-manager's registration pinned
-// to none (platform.workspaces.grantProvider: WorkspaceGrantProviderApps):
-// the meta chart derives the Apps, and a person grants each once
-// (core_auth_login app=<instance>).
+// WorkspaceProviderApps reports whether the workspace-manager receives the
+// grants of every instance's App, side by side
+// (platform.workspaces.grantProvider: WorkspaceGrantProviderApps): muster
+// keeps one provider App per instance, which the meta chart derives, and a
+// person grants each once (core_auth_login app=<instance>).
 func (c *Config) WorkspaceProviderApps() bool {
 	return c.Platform.Workspaces.GrantProvider == WorkspaceGrantProviderApps && len(c.WorkspaceProviders()) > 1
 }
@@ -3359,6 +3361,14 @@ func (c *Config) BackstageBaseURL() string { return c.gatewayURL(portalHostPrefi
 // chart's backstage.hostname in the rendered platform values.
 func (c *Config) PortalHostname() string {
 	return c.hostname(portalHostPrefix)
+}
+
+// OTLPGatewayEnabled reports whether the lab runs the OTLP receiver the
+// platform's exporters send to, and so whether agents carry the telemetry
+// settings of an installation: with platform.observability, on a chart that
+// takes the endpoint (not the 3.x line).
+func (c *Config) OTLPGatewayEnabled() bool {
+	return c.Platform.Enabled && c.Platform.Observability && !c.LegacyChart()
 }
 
 // ObservabilityBaseURL is the lab Prometheus's public query API through the

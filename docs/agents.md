@@ -259,8 +259,9 @@ All four managers use the workspace GitHub App's provider App `github`.
 Each has separate broker credentials and may exchange only for that target.
 Configure `platform.workspaces.github.appId` and `clientId`, and bind the
 existing App's private key and OAuth client secret through the workspace
-credential tooling. Enable `platform.devctl` to expose the pinned workspace
-App as provider App `github`, or use the workspace `providerApps` mode.
+credential tooling. muster keeps the App as provider App `github` with a
+workspace-manager of 0.19.0 or newer; for an earlier one enable
+`platform.devctl`, or use `platform.workspaces.grantProvider: apps`.
 Set `githubApp.installationId` to the App installation covering the proof
 repositories; its private-key source comes from `platform.workspaces.github`.
 These are references and public identifiers, never inline credentials.
@@ -288,8 +289,9 @@ The lab's agent-manager offers commit mode (`get_info` reports
 `capabilities.commit`) while the platform runs agents, the workspaces'
 `github` instance renders (`platform.workspaces.github`, its App's ids and
 Secret in place), muster keeps that instance's App as the provider App
-`github` (one provider App per instance, or the workspace-manager's pin with
-`platform.devctl` on; the pin alone keeps none) and the agent-manager the install
+`github` (with a workspace-manager of 0.19.0 or newer that receives its
+grants; before, one provider App per instance, or the pin with
+`platform.devctl` on, as the pin alone keeps none) and the agent-manager the install
 resolves is 3.0.0-rc.10 or newer (`components.agent-manager.versionRange` in
 `platform.valuesFiles` admits a release candidate). `agentlab platform`
 prints which.
@@ -1106,8 +1108,18 @@ with the actor's JWT in place of the runtime's placeholder. Lab deviations
 on the kagent side, same spirit as the [deviations
 table](platform.md#lab-specific-deviations-from-a-real-management-cluster):
 the JWKS source is the lab Dex, the snapshot store the bundled RustFS, the
-ServiceMonitor / OTel exporters are off (the line serves no /metrics, no
-OTLP gateway in kind). A git skill of an `AgentTemplate` is fetched during
+ServiceMonitor is off (the line serves no /metrics), and the OTel exporters
+send to a receiver that keeps nothing (off without `platform.observability`).
+
+Substrate takes 32 environment variables per container of an actor, and kagent
+refuses an agent that needs more. The Harness, the runtime, the telemetry and
+the agent each add theirs, so `agents-test` and `coding-test` count the
+variables of their agent's ActorTemplates and fail with fewer than 2 free: the
+room for a private skill's credential and the toolchains' `PATH`. Run them with
+`platform.observability` on; without it the telemetry's variables are missing
+from the count, which the proof says.
+
+A git skill of an `AgentTemplate` is fetched during
 the golden boot, which Substrate's egress gate has to let through;
 `agentlab skills-test` is that proof, see [The skills
 proof](platform.md#the-skills-proof-the-golden-boot).
@@ -1250,5 +1262,9 @@ by caller; agent-manager filters for organization labels and performs
 organization operations as the caller. Namespace or organization writes,
 watches, name-scoped variants and reads of Secrets are not part of that grant
 and fail the proof. With organizations disabled, neither discovery row is
-allowed. Older charts using
+allowed. With tool approval on (agent-manager runs with
+`--muster-approval-sender-token-file`) the proof requires exactly `get` on
+`helmreleases.helm.toolkit.fluxcd.io`: agent-manager reads an agent's approval
+settings in the agent's release before it starts a Session whose starter may
+not read that release. Older charts using
 `tenants.organizations.enabled` retain their separate reconciler checks.

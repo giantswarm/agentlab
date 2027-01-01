@@ -260,13 +260,17 @@ func installOCIChartWith(cfg *config.Config, namespace, release, chartRef, versi
 	return helmUpgradeInstall(namespace, release, chartRef, version, values, timeout, opts)
 }
 
-// observabilityDown removes what observabilityUp and mcpPrometheusUp
-// installed: the mcp-prometheus HelmRelease and its OCIRepository first,
-// while the engine that finalizes them still runs, then the kps release and
-// the observability namespace (the edge route and the lab-CA copy with it).
+// observabilityDown removes the OTLP receiver and what observabilityUp and
+// mcpPrometheusUp installed: the mcp-prometheus HelmRelease and its
+// OCIRepository first, while the engine that finalizes them still runs, then
+// the kps release and the observability namespace (the edge route and the
+// lab-CA copy with it).
 // The prometheus-operator CRDs stay, as platform-down keeps them. Nothing
 // installed is no work.
 func observabilityDown(ctx context.Context) error {
+	if err := otlpGatewayDown(ctx); err != nil {
+		return err
+	}
 	if mcpPrometheusReleaseExists(ctx) {
 		step("Uninstalling mcp-prometheus (platform.observability is off)")
 		gvr, err := gvrFor(fluxHelmReleaseResource)

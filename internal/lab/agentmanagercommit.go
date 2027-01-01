@@ -32,8 +32,9 @@ import (
 // (`agentlab backstage-test`, backstagetest_commit.go).
 //
 // The lab wires it while the platform runs agents, the github instance
-// renders, muster keeps that instance's App as the provider App github (one
-// provider App per instance, or the workspace-manager's pin with devctl on)
+// renders, muster keeps that instance's App as the provider App github
+// (always with a workspace-manager of 0.19.0 or newer that receives it;
+// before, one provider App per instance, or the pin with devctl on)
 // and the agent-manager the install resolves takes github.tokenExchange
 // (agentManagerCommitFloor and newer).
 
@@ -92,8 +93,8 @@ func (c *agentManagerCommitValues) BrokerClients() []managerGitHubClient {
 // musterKeepsProviderApp says whether muster keeps a provider App named
 // instance, the name agent-manager's grant_required answer and its
 // registration's auth.providerApps carry, from which muster builds the
-// sign-in link: one provider App per instance (apps), or the pinned github
-// App kept as the provider App github beside the pin while devctl is on.
+// sign-in link: one the workspace-manager's registration names (apps), or
+// the pinned github App kept as the provider App github beside the pin while devctl is on.
 // The pin alone keeps no provider App, and muster answers an App it does
 // not keep with an error instead of a link.
 func musterKeepsProviderApp(cfg *config.Config, grant *workspaceGrantValues, apps []string, instance string) bool {

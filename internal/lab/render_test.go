@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 
 	"github.com/giantswarm/agentlab/internal/config"
@@ -798,14 +799,30 @@ func TestKagentServiceMonitorStaysOff(t *testing.T) {
 	}
 }
 
-// The lab runs no OTLP gateway, so the platform values empty the chart's
-// default collector endpoint whether or not platform.observability brings the
-// Prometheus stack: every `auto` exporter (Substrate's included) resolves off
+// With the lab's OTLP receiver the platform values leave the chart's
+// collector endpoint and kagent's exporters alone, so agents carry an
+// installation's telemetry settings. Without it (platform.observability off,
+// the 3.x line) they empty the endpoint and turn kagent's exporters off,
 // instead of logging resolver errors for the kube-system otlp-gateway.
-func TestPlatformValuesExportNoOTLP(t *testing.T) {
-	for _, observability := range []bool{true, false} {
+func TestPlatformValuesOTLP(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		observability bool
+		chartVersion  string
+		exports       bool
+	}{
+		{"case 0: observability on", true, "", true},
+		{"case 1: observability off", false, "", false},
+		{"case 2: the 3.x line", true, legacyChartVersion, false},
+	} {
 		cfg := config.Default()
-		cfg.Platform.Observability = observability
+		cfg.Platform.Observability = c.observability
+		if c.chartVersion != "" {
+			cfg.Platform.ChartVersion = c.chartVersion
+		}
+		if cfg.OTLPGatewayEnabled() != c.exports {
+			t.Errorf("%s: OTLPGatewayEnabled = %v, want %v", c.name, !c.exports, c.exports)
+		}
 		out, err := renderTemplate(cfg, "agent-platform-values.yaml.tmpl", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -818,13 +835,50 @@ func TestPlatformValuesExportNoOTLP(t *testing.T) {
 					} `yaml:"traces"`
 				} `yaml:"observability"`
 			} `yaml:"global"`
+			Kagent map[string]any `yaml:"kagent"`
 		}
 		if err := yaml.Unmarshal(out, &values); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		if got, ok := values.Global.Observability.Traces.OTLP["endpoint"]; !ok || got != "" {
-			t.Errorf("observability=%v: global.observability.traces.otlp.endpoint = %v (set: %v), want \"\"", observability, got, ok)
+		got, set := values.Global.Observability.Traces.OTLP["endpoint"]
+		if set == c.exports || (set && got != "") {
+			t.Errorf("%s: global.observability.traces.otlp.endpoint = %q (set: %v), want it left to the chart: %v", c.name, got, set, c.exports)
 		}
+		if _, off := values.Kagent["otel"]; off == c.exports {
+			t.Errorf("%s: kagent.otel set: %v, want %v", c.name, off, !c.exports)
+		}
+	}
+}
+
+// The receiver answers at the chart's default collector address: the Service
+// otlp-gateway in kube-system, port 4317, in front of its own pods.
+func TestOTLPGatewayManifest(t *testing.T) {
+	out, err := renderTemplate(config.Default(), otlpGatewayTemplate, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs, err := decodeManifests(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]map[string]any{}
+	for _, o := range objs {
+		if o.GetName() != "otlp-gateway" || o.GetNamespace() != "kube-system" {
+			t.Errorf("%s %s/%s, want otlp-gateway in kube-system", o.GetKind(), o.GetNamespace(), o.GetName())
+		}
+		kinds[o.GetKind()] = o.Object
+	}
+	selector, _, _ := unstructured.NestedStringMap(kinds["Service"], "spec", "selector")
+	podLabels, _, _ := unstructured.NestedStringMap(kinds["Deployment"], "spec", "template", "metadata", "labels")
+	if len(selector) == 0 || !reflect.DeepEqual(selector, podLabels) {
+		t.Errorf("the Service selects %v, the pods carry %v", selector, podLabels)
+	}
+	ports, _, _ := unstructured.NestedSlice(kinds["Service"], "spec", "ports")
+	if len(ports) != 1 || fmt.Sprint(ports[0].(map[string]any)["port"]) != "4317" {
+		t.Errorf("the Service's ports are %v, want 4317", ports)
+	}
+	if _, ok := kinds["ConfigMap"]; !ok {
+		t.Error("no ConfigMap with the receiver's pipeline")
 	}
 }
 
@@ -940,6 +994,9 @@ func TestPlatformValuesLegacyChartShape(t *testing.T) {
 	delete(expectedAuth, "jwksURL")
 	delete(expectedAuth, "jwksAllowHTTP")
 	expectedKagent["serviceMonitor"].(map[string]any)["enabled"] = legacy.Platform.Observability
+	// The 3.x line has no OTLP receiver in the lab: its exporters are off.
+	expected["global"].(map[string]any)["observability"].(map[string]any)["traces"] = map[string]any{"otlp": map[string]any{"endpoint": ""}}
+	expectedKagent["otel"] = map[string]any{"tracing": map[string]any{valuesEnabled: false}, "logging": map[string]any{valuesEnabled: false}}
 	withKagentChartDefault(t, expected, legacy.AIModel)
 	dropOverlayChecksum(t, expected)
 	if !reflect.DeepEqual(expected, legacyValues) {

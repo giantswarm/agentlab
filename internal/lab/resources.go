@@ -175,10 +175,11 @@ const (
 	// 105m/144Mi. The Prometheus server, the operator and node-exporter
 	// declare no requests at all — and the server alone uses 564Mi (the
 	// operator 46Mi, kube-state-metrics 49Mi, node-exporter 25Mi,
-	// mcp-prometheus 24Mi).
-	reqObservabilityCPU = 305
-	reqObservabilityMem = 344
-	useObservabilityMem = 710
+	// mcp-prometheus 24Mi). The OTLP receiver (otlpgateway.go) requests
+	// 10m/32Mi and uses about 25Mi.
+	reqObservabilityCPU = 315
+	reqObservabilityMem = 376
+	useObservabilityMem = 735
 	// The fleet's admission (admission.go): Kyverno reduced to its admission
 	// controller, 100m/128Mi (limit 384Mi; its init container's 10m/64Mi
 	// runs before it and is not scheduled beside it), and the kyverno app's

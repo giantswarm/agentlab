@@ -462,13 +462,13 @@ explicit Disconnect stage tests revocation.
 [the provider instance `gitlab`](#the-provider-instance-gitlab) end to end
 against a real GitLab, its Sessions on the claude Harness or the one
 `--harness` names (with `--toolchains gitlab@<version>` for a Harness image
-without glab), with muster pinning the workspace-manager to the
+without glab), with the workspace-manager receiving the grants of the
 GitLab OAuth application (`platform.workspaces.grantProvider: gitlab`), or
 keeping one provider App per instance, GitLab's beside GitHub's
 (`grantProvider: apps`, [provider Apps side by side](#provider-apps-side-by-side)),
 as the admin (granting it as `platform.workspaces.gitlab.person`) and
 `[email]` (default `dev@lab.local`, never granting it). Without the
-instance, any of its settings, or with the pin on another instance, every
+instance, any of its settings, or with the grant on another instance, every
 stage skips with the reason and the part passes: it never fails for a lab
 that has no GitLab. With `apps`, the part grants and drops GitLab's App by
 its name (`core_auth_login` / `core_auth_logout` with `app=gitlab`): the
@@ -480,7 +480,7 @@ browser); after the drop `gitlab` is not connected and every other instance
 reads as before.
 
 1. **Preconditions**: the workspace-manager reachable through muster and
-   pinned to the instance's application, the
+   receiving the grants of the instance's application, the
    [Session admission](#the-session-admission), the claude Agent Ready, both
    people signed in to muster.
 2. **Not connected**: `[email]`, who has not granted GitLab's application,
@@ -689,21 +689,24 @@ instance and nothing else, and [the lab's Organization](#the-labs-organization).
 ### The person's grant, muster's
 
 From workspace-manager 0.10.0 a person's sign-in at a provider is muster's:
-muster pins the manager's registration to one instance's App
-(`muster.mcpServer.auth` in the values), the person grants that App once
-(`core_auth_login`, `grantScope: subject`), and muster attaches the person's
-App token to every call of the manager's tools, the Dex ID token beside it.
-A person who has not granted it gets muster's sign-in link instead of a
-tool's answer; the manager stores no token and serves no sign-in pages.
+the person grants the instance's App once (`core_auth_login`), and muster
+attaches the person's App token to every call of the manager's tools, the Dex
+ID token beside it. The manager stores no token and serves no sign-in pages.
 
 The instance is `platform.workspaces.grantProvider` (`agentlab configure
 --workspaces-grant-provider <instance>`), empty for the first configured one.
-The lab pins only a manager it
-resolves to 0.10.0 or newer, the way Flux resolves
+How the registration names it (`workspace-manager.muster.mcpServer.auth` in
+the values) follows the manager the lab resolves, the way Flux resolves
 `components.workspace-manager.versionRange` (from the chart, or a range in
-`platform.valuesFiles` such as a release candidate's); an earlier manager
-keeps its own sign-in and the token exchange the lab registers for it. The
-pin's OAuth client is the instance's Secret, which carries the client id
+`platform.valuesFiles` such as a release candidate's):
+
+| workspace-manager | Registration | A person without the grant |
+|---|---|---|
+| 0.19.0 and newer | `providerApps: [<instance>]`: muster keeps the App as a provider App, which the chart derives from the instance. Granted with `core_auth_login app=<instance>`. The chart refuses a pin alone. | The tools answer; `list_providers` shows the instance not connected. |
+| 0.10.0 up to 0.19.0 | Pinned to the App: `provider` and `authorizationServer`, `grantScope: subject`. Granted with `core_auth_login server=workspace-manager`. | Gets muster's sign-in link instead of a tool's answer. |
+| before 0.10.0 | Neither: the manager keeps its own sign-in and the token exchange the lab registers for it. | |
+
+The App's OAuth client is the instance's Secret, which carries the client id
 under `client-id` for muster beside `client-secret`: the lab writes it into
 `workspace-github` or `workspace-gitlab` ahead of the install. The App's callback URL is muster's,
 `https://muster.<domain>:<gatewayPort>/oauth/proxy/callback`.
@@ -711,18 +714,17 @@ under `client-id` for muster beside `client-secret`: the lab writes it into
 #### Provider Apps side by side
 
 `platform.workspaces.grantProvider: apps` (`agentlab configure
---workspaces-grant-provider apps`, two or more instances) pins nothing: the
-lab renders no `muster.mcpServer.auth.provider`, and an agent-platform chart
+--workspaces-grant-provider apps`, two or more instances) names every
+instance in the registration's `providerApps`, and an agent-platform chart
 that keeps one muster provider App per instance
 (`agent-platform.workspaceManager.providerApps`) derives an App of each
-instance with person sign-in, GitHub's and GitLab's side by side, and the
-registration's `providerApps` naming them all. A person grants each App once
+instance with person sign-in, GitHub's and GitLab's side by side. A person grants each App once
 by name (`core_auth_login app=<instance>`), `list_providers` lists each
 instance connected or not, and `core_auth_logout app=<instance>` drops one
 App's grant and no other. The lab writes `client-id` into every instance's
-Secret. On a chart without provider Apps the registration falls back to the
-chart's single-App pin; `workspaces-test --part gitlab` then fails its
-preconditions naming the MCPServer's `providerApps`.
+Secret. When the registration does not name GitLab's App,
+`workspaces-test --part gitlab` fails its preconditions naming the
+MCPServer's `providerApps`.
 
 A person's grant of a GitHub App takes github.com's sign-in in a person's
 browser: the real GitHub App login, through a browser worker with an SSO
@@ -744,7 +746,7 @@ behind (`internal/lab/workspacefixtures.go`):
   workspace` and the run's id under `agentlab.giantswarm.io/run`; the
   manager takes no labels, so the lab sets them on its object after
   `create_workspace`.
-- Every grant of the pinned App a proof uses goes into the run's ledger and
+- Every grant of an instance's App a proof uses goes into the run's ledger and
   is dropped in muster (`core_auth_logout`) when the command ends, on a
   failure too: after `platform-test`, `workspaces-test` or
   `klaus-gateway-test` no
@@ -770,8 +772,8 @@ developers]}]`, which the chart turns into the manager's
 the workspaces values, as the subchart's own
 `workspace-manager.organizations` map. `platform-test` calls
 `list_workspaces` for `lab` as the admin, which answers, and as the viewer,
-who is kept out: refused as not a member when they hold the pinned
-provider App's grant, or asked by muster's `auth_required` and its sign-in
+who is kept out: refused as not a member, or, on a registration pinned to an
+App they have not granted, asked by muster's `auth_required` and its sign-in
 link to grant it first; the stage's note says which. A workspace a lab user
 creates names
 `organization: lab`.
@@ -854,8 +856,9 @@ GitLab's side, set up once by an administrator of the instance:
 - The lab's node reaches the GitLab host over HTTPS, and the host's
   certificate chains to a public root.
 
-With `grantProvider: gitlab`, muster's pin of the workspace-manager names
-GitLab's endpoints, `/oauth/revoke` included once the workspace-manager's
-chart renders it (0.11.0-rc.6 and newer): a disconnect in muster
+With `grantProvider: gitlab`, muster's provider App (or the pin, before
+workspace-manager 0.19.0) names GitLab's endpoints, `/oauth/revoke` included
+once the workspace-manager's chart renders it (0.11.0-rc.6 and newer): a
+disconnect in muster
 (`core_auth_logout`, muster 5.47.0 or newer) revokes the person's tokens at
 GitLab, and their next sign-in walks the application's consent again.

@@ -16,7 +16,7 @@ import (
 )
 
 // The workspace-manager's registration pinned to one provider App in muster
-// (workspace-manager 0.10.0 and newer): a person grants that App once in
+// (workspace-manager 0.10.0 up to 0.19.0): a person grants that App once in
 // muster (core_auth_login, grantScope subject), and muster attaches the
 // person's App token to every call of the manager's tools, the Dex ID token
 // beside it in X-Muster-Id-Token. A person who has not granted it gets
@@ -29,6 +29,12 @@ import (
 // and keeps each person's sign-in itself, so the lab pins only a manager
 // whose chart, resolved the way Flux resolves the component's versionRange,
 // is 0.10.0 or newer.
+//
+// workspace-manager 0.19.0 and newer take no pin either: muster keeps the
+// instance's App as a provider App and the registration names it
+// (muster.mcpServer.auth.providerApps), and the meta chart derives the App
+// from the instance (agent-platform.workspaceManager.providerApps) and
+// refuses a pin alone. A person grants the App by its name.
 
 // workspaceManagerGrantFloor is the first workspace-manager whose
 // registration muster pins to a provider App.
@@ -38,6 +44,10 @@ var workspaceManagerGrantFloor = semver.MustParse("0.10.0-0")
 // renders the pin's revocation endpoint; an earlier one's schema refuses the
 // key.
 var workspaceManagerRevocationFloor = semver.MustParse("0.11.0-rc.6")
+
+// workspaceManagerProviderAppsFloor is the first workspace-manager that is
+// registered with muster's provider Apps alone, never pinned.
+var workspaceManagerProviderAppsFloor = semver.MustParse("0.19.0-0")
 
 // workspaceGitLabScopes are the scopes the GitLab OAuth application is
 // registered with, which its authorization asks for.
@@ -68,11 +78,13 @@ type workspaceGrantValues struct {
 }
 
 // workspaceGrantFor is the pin for the rendered instances, nil when the
-// manager takes none or the instance is not rendered (a github or gitlab
-// instance whose ids or Secret are not in place yet).
+// manager takes none (before 0.10.0, and from 0.19.0 on, where
+// workspaceProviderAppsFor names the instance) or the instance is not
+// rendered (a github or gitlab instance whose ids or Secret are not in place
+// yet).
 func workspaceGrantFor(cfg *config.Config, providers []workspaceProviderValues) *workspaceGrantValues {
 	name := cfg.WorkspaceGrantProvider()
-	if name == "" || !workspaceManagerTakesGrant(cfg) {
+	if name == "" || !workspaceManagerTakesGrant(cfg) || workspaceManagerAtLeast(cfg, workspaceManagerProviderAppsFloor) {
 		return nil
 	}
 	for _, p := range providers {
@@ -87,20 +99,27 @@ func workspaceGrantFor(cfg *config.Config, providers []workspaceProviderValues) 
 	return nil
 }
 
-// workspaceProviderAppsFor are the rendered instances muster keeps a
-// provider App of each for, side by side, with the registration pinned to
-// none (config.WorkspaceProviderApps): the lab renders no pin, and the meta
-// chart derives one App per instance with person sign-in
-// (agent-platform.workspaceManager.providerApps) once there are two. Nil
-// with a pin, for a manager that takes none, and while fewer than two
-// instances render.
+// workspaceProviderAppsFor are the rendered instances whose provider App
+// muster keeps for the manager's registration, pinned to none: the values
+// name them (muster.mcpServer.auth.providerApps) and the meta chart derives
+// the App of each (agent-platform.workspaceManager.providerApps). For a
+// workspace-manager of 0.19.0 or newer it is the instance
+// config.WorkspaceGrantProvider names; with config.WorkspaceProviderApps,
+// every instance, side by side, which before 0.19.0 takes two of them. Nil
+// with a pin, for a manager that takes none, and while no instance renders.
 func workspaceProviderAppsFor(cfg *config.Config, providers []workspaceProviderValues) []string {
-	if !cfg.WorkspaceProviderApps() || len(providers) < 2 || !workspaceManagerTakesGrant(cfg) {
+	if len(providers) == 0 {
 		return nil
 	}
-	names := make([]string, len(providers))
-	for i, p := range providers {
-		names[i] = p.Name
+	appsOnly := workspaceManagerAtLeast(cfg, workspaceManagerProviderAppsFloor)
+	if !appsOnly && (!cfg.WorkspaceProviderApps() || len(providers) < 2 || !workspaceManagerTakesGrant(cfg)) {
+		return nil
+	}
+	var names []string
+	for _, p := range providers {
+		if cfg.WorkspaceProviderApps() || p.Name == cfg.WorkspaceGrantProvider() {
+			names = append(names, p.Name)
+		}
 	}
 	return names
 }

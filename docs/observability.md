@@ -11,9 +11,15 @@ much memory does pod X use?" with real PromQL (`x_prometheus_execute_query`,
 `…_execute_range_query`,
 label/metadata discovery, and the rest of its 18 read-only tools).
 
+It also brings the lab's OTLP receiver, `otlp-gateway` in `kube-system`: a
+fluent-bit that takes the platform's traces, logs and metrics over gRPC at the
+address the chart sends them to by default, and keeps none of them. So the
+platform and its agents run with an installation's telemetry settings
+([Agents](agents.md) says why that matters); there is nothing to look at.
+
 Turned off on a lab that ran it, the next `agentlab platform` removes the
-stack: the `mcp-prometheus` HelmRelease, the `kps` release and the
-`monitoring` namespace (the prometheus-operator CRDs stay, as `down` keeps
+stack: the OTLP receiver, the `mcp-prometheus` HelmRelease, the `kps` release
+and the `monitoring` namespace (the prometheus-operator CRDs stay, as `down` keeps
 them). `agentlab status` reports the stack on its `prometheus` line, and names
 one left over while the switch is off.
 
