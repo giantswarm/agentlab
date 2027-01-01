@@ -3,6 +3,8 @@ package lab
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -158,7 +160,7 @@ func TestWorkspaceGrantValues(t *testing.T) {
 
 	values, _, _, _ = renderWorkspaceTemplates(t, cfg, func(d *tmplData) { d.WorkspaceGrant = nil })
 	wm, _ = workspaceManagerBlock(t, values)
-	if auth := musterServerAuth(wm); auth["provider"] != nil || auth["authorizationServer"] != nil {
+	if auth := musterServerAuth(wm); auth["provider"] != nil || auth[testAuthorizationServerKey] != nil {
 		t.Errorf("an unpinned manager's values carry a pin: %v", auth)
 	}
 	if _, ok := wm["tokenExchange"]; !ok {
@@ -187,15 +189,106 @@ func TestWorkspaceGrantForRevocationEndpoint(t *testing.T) {
 	}
 
 	floored := source
-	floored.versionRange = ">=0.11.0-rc.6 <1.0.0"
+	floored.versionRange = ">=0.11.0-rc.6 <0.12.0"
 	stubWorkspacesChart(t, chartWorkspaces{Carries: true, Organizations: true, Manager: floored})
-	stubWorkspaceManagerTags(t)
-	listChartTags = func(url string, _ bool) ([]string, error) {
-		t.Errorf("a range floored at 0.11.0-rc.6 listed the tags of %s", url)
-		return nil, nil
-	}
+	stubWorkspaceManagerTags(t, "0.11.0")
 	if g := workspaceGrantFor(cfg, providers); g == nil || g.RevocationEndpoint != gitlab+gitlabRevokePath {
 		t.Errorf("a range floored at 0.11.0-rc.6: pin %+v, want the revocation endpoint", g)
+	}
+}
+
+const (
+	// testProviderAppsManagerRange admits only managers muster registers by
+	// provider App.
+	testProviderAppsManagerRange = ">=0.20.0 <0.21.0"
+	testAuthorizationServerKey   = "authorizationServer"
+)
+
+// A workspace-manager of 0.19.0 or newer is pinned to nothing: the values
+// name the instance's App in providerApps, the grantProvider's alone or, with
+// apps, every rendered instance's. The meta chart refuses a pin alone.
+func TestWorkspaceProviderAppsFromFloor(t *testing.T) {
+	const both = config.WorkspaceProviderGitHub + "," + config.WorkspaceProviderGitLab
+	github := workspaceProviderValues{Name: config.WorkspaceProviderGitHub, Kind: providerKindGitHub, AppID: testGrantAppID, ClientID: testGrantClientID, Secret: config.WorkspaceGitHubSecretName}
+	gitlab := workspaceProviderValues{Name: config.WorkspaceProviderGitLab, Kind: providerKindGitLab, URL: testGitLabURL, ClientID: testGrantClientID, Secret: config.WorkspaceGitLabSecretName}
+	for _, c := range []struct {
+		name, versionRange      string
+		tags                    []string
+		provider, grantProvider string
+		rendered                []workspaceProviderValues
+		pin                     string
+		apps                    []string
+	}{
+		{"case 0: the last manager with a pin", testWorkspaceManagerRange, []string{"0.18.3"}, config.WorkspaceProviderGitHub, "", []workspaceProviderValues{github}, config.WorkspaceProviderGitHub, nil},
+		{"case 1: a range resolving to 0.19.0", testWorkspaceManagerRange, []string{"0.18.3", "0.19.0"}, config.WorkspaceProviderGitHub, "", []workspaceProviderValues{github}, "", []string{config.WorkspaceProviderGitHub}},
+		{"case 2: a range floored at 0.20.0", testProviderAppsManagerRange, nil, config.WorkspaceProviderGitHub, "", []workspaceProviderValues{github}, "", []string{config.WorkspaceProviderGitHub}},
+		{"case 3: a release candidate of the floor", "0.19.0-rc.1", nil, config.WorkspaceProviderGitHub, "", []workspaceProviderValues{github}, "", []string{config.WorkspaceProviderGitHub}},
+		{"case 4: two instances, the first's grant", testProviderAppsManagerRange, nil, both, "", []workspaceProviderValues{github, gitlab}, "", []string{config.WorkspaceProviderGitHub}},
+		{"case 5: two instances, gitlab's grant", testProviderAppsManagerRange, nil, both, config.WorkspaceProviderGitLab, []workspaceProviderValues{github, gitlab}, "", []string{config.WorkspaceProviderGitLab}},
+		{"case 6: apps", testProviderAppsManagerRange, nil, both, config.WorkspaceGrantProviderApps, []workspaceProviderValues{github, gitlab}, "", []string{config.WorkspaceProviderGitHub, config.WorkspaceProviderGitLab}},
+		{"case 7: apps, one instance rendered", testProviderAppsManagerRange, nil, both, config.WorkspaceGrantProviderApps, []workspaceProviderValues{gitlab}, "", []string{config.WorkspaceProviderGitLab}},
+		{"case 8: no instance rendered", testProviderAppsManagerRange, nil, config.WorkspaceProviderGitHub, "", nil, "", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			stubWorkspacesChart(t, chartWorkspaces{Carries: true, Organizations: true,
+				Manager: componentSource{repository: testWorkspaceManagerRepository, chart: workspaceManagerMCPServer, versionRange: c.versionRange}})
+			stubWorkspaceManagerTags(t, c.tags...)
+			cfg := workspaceLab(c.provider)
+			cfg.Platform.Workspaces.GrantProvider = c.grantProvider
+			pin := ""
+			if g := workspaceGrantFor(cfg, c.rendered); g != nil {
+				pin = g.Provider
+			}
+			if pin != c.pin {
+				t.Errorf("pinned to %q, want %q", pin, c.pin)
+			}
+			if got := workspaceProviderAppsFor(cfg, c.rendered); !slices.Equal(got, c.apps) {
+				t.Errorf("provider Apps %v, want %v", got, c.apps)
+			}
+		})
+	}
+}
+
+// The live registration decides how a person grants: through the server while
+// it is pinned, a provider App beside the pin included, else each App by its
+// name; and which instance's grant it receives.
+func TestWorkspaceManagerRegistration(t *testing.T) {
+	pin := map[string]any{testAuthorizationServerKey: map[string]any{grantIssuerKey: "https://github.com/apps/" + testGrantAppID}}
+	pinBesideApp := map[string]any{testAuthorizationServerKey: pin[testAuthorizationServerKey], "providerApps": []any{config.WorkspaceProviderGitHub}}
+	app := map[string]any{"providerApps": []any{config.WorkspaceProviderGitHub}}
+	for _, c := range []struct {
+		name     string
+		auth     map[string]any
+		perApp   bool
+		pinned   string
+		receives map[string]bool
+	}{
+		{"case 0: pinned", pin, false, config.WorkspaceProviderGitHub, map[string]bool{config.WorkspaceProviderGitHub: true, config.WorkspaceProviderGitLab: false}},
+		{"case 1: pinned beside its provider App", pinBesideApp, false, config.WorkspaceProviderGitHub, map[string]bool{config.WorkspaceProviderGitHub: true, config.WorkspaceProviderGitLab: false}},
+		{"case 2: a provider App", app, true, "", map[string]bool{config.WorkspaceProviderGitHub: true, config.WorkspaceProviderGitLab: false}},
+		{"case 3: neither", map[string]any{}, false, "", map[string]bool{config.WorkspaceProviderGitHub: false}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			server := customObject(musterMCPServerGVK, platformNamespace, workspaceManagerMCPServer, nil)
+			server.Object[crSpec] = map[string]any{"auth": c.auth}
+			newFakeLab(t, server)
+			cfg := workspaceGitHubLab()
+			r, err := liveWorkspaceManagerRegistration()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.perApp() != c.perApp {
+				t.Errorf("perApp = %t, want %t (%+v)", r.perApp(), c.perApp, r)
+			}
+			if pinned, err := workspaceManagerPinnedProvider(cfg); err != nil || pinned != c.pinned {
+				t.Errorf("pinned to %q, %v; want %q", pinned, err, c.pinned)
+			}
+			for instance, want := range c.receives {
+				if err := workspaceManagerReceives(cfg, instance); (err == nil) != want {
+					t.Errorf("receives the grant of %s: %v, want %t", instance, err, want)
+				}
+			}
+		})
 	}
 }
 
@@ -223,12 +316,13 @@ func TestWorkspaceGrantValuesRevocationEndpoint(t *testing.T) {
 }
 
 // With grantProvider apps nothing is pinned: the instances are named for
-// muster's provider Apps once two render on a manager that takes a grant,
-// the values carry no pin and no token exchange, and the chart derives the
-// Apps.
+// muster's provider Apps, before workspace-manager 0.19.0 once two render on
+// a manager that takes a grant, and the values name them with no pin and no
+// token exchange.
 func TestWorkspaceProviderApps(t *testing.T) {
 	source := componentSource{repository: testWorkspaceManagerRepository, chart: workspaceManagerMCPServer, versionRange: ">=0.11.0 <1.0.0"}
 	stubWorkspacesChart(t, chartWorkspaces{Carries: true, Organizations: true, Manager: source})
+	stubWorkspaceManagerTags(t, "0.18.3")
 	providers := []workspaceProviderValues{
 		{Name: config.WorkspaceProviderGitHub, Kind: providerKindGitHub, AppID: testGrantAppID, ClientID: testGrantClientID, Secret: config.WorkspaceGitHubSecretName},
 		{Name: config.WorkspaceProviderGitLab, Kind: providerKindGitLab, URL: testGitLabURL, ClientID: testGrantClientID, Secret: config.WorkspaceGitLabSecretName},
@@ -257,8 +351,12 @@ func TestWorkspaceProviderApps(t *testing.T) {
 		d.WorkspaceGrant, d.WorkspaceProviderApps = nil, []string{config.WorkspaceProviderGitHub, config.WorkspaceProviderGitLab}
 	})
 	wm, _ := workspaceManagerBlock(t, values)
-	if auth := musterServerAuth(wm); auth["provider"] != nil || auth["authorizationServer"] != nil {
+	auth := musterServerAuth(wm)
+	if auth["provider"] != nil || auth[testAuthorizationServerKey] != nil {
 		t.Errorf("apps: the values carry a pin: %v", auth)
+	}
+	if apps, _ := auth["providerApps"].([]any); !reflect.DeepEqual(apps, []any{config.WorkspaceProviderGitHub, config.WorkspaceProviderGitLab}) {
+		t.Errorf("apps: providerApps = %v, want both instances:\n%s", auth["providerApps"], raw)
 	}
 	if _, ok := wm["tokenExchange"]; ok {
 		t.Errorf("apps: the values carry a token exchange:\n%s", raw)

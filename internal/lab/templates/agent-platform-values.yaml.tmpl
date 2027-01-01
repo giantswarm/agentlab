@@ -80,13 +80,16 @@ global:
       # not exist.
       serviceMonitor:
         enabled: {{ .Platform.Observability }}
+{{- if not .OTLPGatewayEnabled }}
     traces:
-      # No OTLP gateway in kind, with or without platform.observability (the
-      # Prometheus stack): the empty endpoint turns every `auto` exporter off
+      # No OTLP receiver without platform.observability (otlpgateway.go) or on
+      # the 3.x line: the empty endpoint turns every `auto` exporter off
       # (Substrate's, kagent's, muster's), where the chart's default
-      # kube-system otlp-gateway would only log resolver errors.
+      # kube-system otlp-gateway would only log resolver errors. With the
+      # receiver the chart's default stands, as on an installation.
       otlp:
         endpoint: ""
+{{- end }}
 
 gitops:
   # Self-management OFF — the lab shape (see the header). Never drop this on
@@ -1113,12 +1116,14 @@ kagent:
       apiFormat: responses
 {{- end }}
 {{- end }}
-  # No OTLP gateway in kind; the exporters would only log dial errors.
+{{- if not .OTLPGatewayEnabled }}
+  # No OTLP receiver in this lab; the exporters would only log dial errors.
   otel:
     tracing:
       enabled: false
     logging:
       enabled: false
+{{- end }}
 
 # The agent-manager chart's own values (the chart pins the Service name, the
 # kagent namespace, the muster registration and OAuth against global.identity;
@@ -1819,13 +1824,6 @@ workspace-manager:
 {{- end }}
 {{- end }}
 {{- end }}
-{{- with .WorkspaceProviderApps }}
-  # No pin (platform.workspaces.grantProvider: apps;
-  # workspacemustergrant.go): the chart keeps one muster provider App per
-  # instance with person sign-in ({{ join . ", " }}), side by side, and the
-  # registration receives the grants of each. A person grants each App once
-  # in muster (core_auth_login app=<instance>).
-{{- end }}
   # Same audience story as agent-manager and model-manager: the lab's person
   # tokens carry the `kubernetes` audience, which the workspace-manager
   # trusts only when it is listed here.
@@ -1834,6 +1832,14 @@ workspace-manager:
       auth:
         requiredAudiences:
           - kubernetes
+{{- with .WorkspaceProviderApps }}
+        # The instances whose grants the registration receives
+        # (platform.workspaces.grantProvider; workspacemustergrant.go): muster
+        # keeps the App of each as a provider App, which the chart derives
+        # from the instance below. A person grants each App once in muster
+        # (core_auth_login app=<instance>).
+        providerApps: [{{ join . ", " }}]
+{{- end }}
 {{- with .WorkspaceGrant }}
         # The registration pinned to the instance {{ .Provider }}'s App
         # (platform.workspaces.grantProvider; workspacemustergrant.go): a

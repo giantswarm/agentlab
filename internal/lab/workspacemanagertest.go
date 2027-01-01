@@ -150,7 +150,7 @@ func proveWorkspaceManager(cfg *config.Config) (*workspaceManagerProof, error) {
 	if err != nil {
 		return nil, err
 	}
-	if pinned, err := workspaceManagerPinnedProvider(cfg); err == nil {
+	if pinned, err := workspaceManagerPinnedProvider(cfg); err == nil && pinned != "" {
 		if stop, err := grantForStage(pinned, adminPerson); err != nil || stop != nil {
 			return &workspaceManagerProof{ungranted: stop}, err
 		}

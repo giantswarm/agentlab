@@ -166,6 +166,7 @@ func PlatformDown(cfg *config.Config) error {
 		_ = helmUninstall(observabilityNamespace, kpsRelease, false, kpsUninstallTimeout)
 	}
 	_ = deleteNamespace(ctx, observabilityNamespace)
+	_ = otlpGatewayDown(ctx)
 	if err := deleteNamespace(ctx, platformNamespace); err != nil {
 		return err
 	}

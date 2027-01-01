@@ -178,14 +178,16 @@ type tmplData struct {
 	// WorkspaceGrant is the provider App muster pins the workspace-manager's
 	// registration to (workspacemustergrant.go), nil for none.
 	WorkspaceGrant *workspaceGrantValues
-	// WorkspaceProviderApps names the instances muster keeps a provider App
-	// of each, side by side, with the registration pinned to none
+	// WorkspaceProviderApps names the instances whose provider App muster
+	// keeps for the workspace-manager's registration, pinned to none
 	// (workspaceProviderAppsFor), nil otherwise.
 	WorkspaceProviderApps []string
 	// AgentManagerCommit is agent-manager's commit mode on the person's
 	// grant of the github instance's App, released by muster's broker
 	// (agentmanagercommit.go), nil while it is off.
 	AgentManagerCommit *agentManagerCommitValues
+	// OTLPGateway names the lab's OTLP receiver (otlpgateway.go).
+	OTLPGateway otlpGatewayValues
 	// WorkspaceReleasable is the instance muster's credential provider
 	// releases while no instance renders (workspaceReleasableFor), nil with
 	// workspaces off.
@@ -407,6 +409,7 @@ func newTmplData(cfg *config.Config) (*tmplData, error) {
 		AgentgatewayDevImage:         agentgatewayDevImage(cfg),
 		ServingEnabled:               cfg.ServingEnabled(),
 		Serving:                      servingValuesFor(),
+		OTLPGateway:                  otlpGatewayValues{Name: otlpGatewayName, Namespace: kubeSystemNamespace, Image: otlpGatewayImage, Port: otlpGatewayPort},
 		WorkspacesEnabled:            cfg.WorkspacesEnabled(),
 		WorkspacesChart:              workspacesChart.Carries,
 		WorkspacesOrganizationsChart: workspacesChart.Organizations,
@@ -610,6 +613,7 @@ var manifests = map[string]struct {
 	certManagerValuesTemplate:                {out: "cert-manager-values.yaml"},
 	mcpPrometheusTemplate:                    {out: "mcp-prometheus.yaml"},
 	"observability-route.yaml.tmpl":          {out: "observability-route.yaml"},
+	otlpGatewayTemplate:                      {out: "otlp-gateway.yaml"},
 	"demo-workflow.yaml.tmpl":                {out: "demo-workflow.yaml"},
 	"oauth-fixture.yaml.tmpl":                {out: "oauth-fixture.yaml"},
 	a2aEntryTemplate:                         {out: "a2a-entry.yaml"},

@@ -581,9 +581,24 @@ func judgeReferenceCommits(log, email, session string) error {
 	return nil
 }
 
+// agentTrailersHook is the git setting that holds the agent-trailers
+// commit-msg hook's command.
+const agentTrailersHook = "hook.agent-trailers.command"
+
+// declaresAgentTrailers reports whether an environment entry of a Harness
+// defines the agent-trailers hook: the chart carries git's settings as
+// 'key'='value' pairs in GIT_CONFIG_PARAMETERS, up to agent-platform 4.210 as
+// GIT_CONFIG_KEY_<n> entries.
+func declaresAgentTrailers(name, value string) bool {
+	if name == "GIT_CONFIG_PARAMETERS" {
+		return strings.Contains(" "+value, " '"+agentTrailersHook+"'=")
+	}
+	return strings.HasPrefix(name, "GIT_CONFIG_KEY_") && value == agentTrailersHook
+}
+
 // harnessDeclaresAgentTrailers reports whether the Harness's git
-// configuration (its GIT_CONFIG_KEY_<n> entries) defines the agent-trailers
-// commit-msg hook the agent-platform chart renders with workspaces on.
+// configuration defines the agent-trailers commit-msg hook the agent-platform
+// chart renders with workspaces on.
 func harnessDeclaresAgentTrailers(ctx context.Context, name string) (bool, error) {
 	gvr, err := gvrFor("harnesses.api.kagent.dev")
 	if err != nil {
@@ -605,7 +620,7 @@ func harnessDeclaresAgentTrailers(ctx context.Context, name string) (bool, error
 		return false, err
 	}
 	for _, e := range harness.Spec.Env {
-		if strings.HasPrefix(e.Name, "GIT_CONFIG_KEY_") && e.Value == "hook.agent-trailers.command" {
+		if declaresAgentTrailers(e.Name, e.Value) {
 			return true, nil
 		}
 	}
